@@ -115,6 +115,13 @@ def _config(arguments):
         changes.update(economy_bonus=weights, economy_scales=scales, battle_record=True, day_lines=True)
     elif getattr(arguments, "economy_scales", None) is not None:
         raise ValueError("--economy-scales goes with --economy-bonus")
+    if getattr(arguments, "standing_bonus", None) is not None:
+        if not (math.isfinite(arguments.standing_bonus) and arguments.standing_bonus > 0):
+            raise ValueError("--standing-bonus takes a positive weight")
+        if getattr(arguments, "opponent", None) is not None:
+            raise ValueError("--standing-bonus is for self-play")
+        # The standing reads both armies in every day's line of the battle record.
+        changes.update(standing_bonus=arguments.standing_bonus, battle_record=True, day_lines=True)
     if getattr(arguments, "opponent", None) is not None:
         changes["opponent"] = arguments.opponent
         # The built-in opponent can hang the engine: such a game fails after this silence and is played again.
@@ -337,6 +344,11 @@ def main(argv=None):
                                       "economy every day)")
             command.add_argument("--economy-scales",
                                  help="with --economy-bonus: s_income,s_growth (default 1000,1000)")
+            command.add_argument("--standing-bonus", type=float,
+                                 help="self-play: each trained seat is paid the change of this weight x its share of the "
+                                      "two whole armies from each day to the next, settled at 1 for a winner and 0 for a "
+                                      "loser; a day-limit draw keeps its last share (heroes.standing; needs an engine "
+                                      "that can record every day)")
             command.add_argument("--stack-sizes", action="store_true",
                                  help="show the policy each visible neutral stack's size band, as its hover text "
                                       "names it (needs an engine that can; start from a checkpoint whose band "

@@ -55,6 +55,7 @@ class Game:
     defeats: dict | None = None  # with the defeat penalty: each trained seat's neutral battles lost and penalty sum
     gathering: dict | None = None  # with the gathering bonus: each trained seat's pickups and what they paid
     growth: dict | None = None  # with the growth bonus: what each trained seat was paid (heroes.growth.bonuses)
+    standing: dict | None = None  # with the standing bonus: what each trained seat was paid (heroes.standing.bonuses)
     economy: dict | None = None  # with the economy bonus: what each trained seat was paid (heroes.economy.bonuses)
     # With an engine that records the economy: each seat's income, growth value, gold and buildings on the marked days
     # (heroes.economy.marks).
@@ -284,7 +285,8 @@ def compact_recipe(trajectory):
 
 
 def play(env, model, job, directory, *, guard, on_progress=None, both_seats=False, record=False, parity=None,
-         defeat_penalty=0.0, defeat_limit=4, growth=None, economy=None, gathering=0.0, gathering_limit=30):
+         defeat_penalty=0.0, defeat_limit=4, growth=None, economy=None, gathering=0.0, gathering_limit=30,
+         standing=0.0):
     """Play one game to its end and return it with the learner's trajectory (see ``_play`` for the rest).
 
     A job with a day limit of its own is played under that limit and the
@@ -308,6 +310,9 @@ def play(env, model, job, directory, *, guard, on_progress=None, both_seats=Fals
     engine records the economy every day: each trained seat's trajectory gets its payments, and ``game.economy`` their
     summaries. With the battle record and an engine that records the economy, ``game.economy_marks`` keeps each seat's
     economy on the marked days, bonus or not.
+
+    With ``standing`` above 0 each trained seat's trajectory gets its payments for its share of the two whole armies
+    (``heroes.standing``), when the engine records a line every day, and ``game.standing`` their summaries.
     """
     limits = env.limits
     if job.max_days is not None:
@@ -330,6 +335,8 @@ def play(env, model, job, directory, *, guard, on_progress=None, both_seats=Fals
         _add_gathering(game, gathering, gathering_limit)
     if growth is not None and growth[0]:
         _add_growth(game, directory, *growth)
+    if standing:
+        _add_standing(game, directory, standing)
     if parity is not None or economy is not None:
         _add_economy(game, directory, economy)
     return game
@@ -365,6 +372,23 @@ def _add_growth(game, directory, weight, scale):
             continue
         trajectory.growth, game.growth[COLORS[player]] = growth.bonuses(
             trajectory.days, parity.read(directory, player, None), weight, scale)
+
+
+def _add_standing(game, directory, weight):
+    """Each trained seat's standing payments into its trajectory, and their summaries into ``game.standing``, from
+    the seat's line at the start of every day. A game with a winner settles at 1 for it and 0 for the loser; any other
+    end keeps the last measured standing."""
+    from . import parity, standing
+    if game.job.learner is None:
+        return
+    game.standing = {}
+    decided = game.status == "completed" and game.outcomes is not None
+    for player, trajectory in ((game.job.learner, game.trajectory), (1 - game.job.learner, game.other)):
+        if trajectory is None:
+            continue
+        outcome = game.outcomes[player] if decided and game.outcomes[player] in ("win", "loss") else None
+        trajectory.standing, game.standing[COLORS[player]] = standing.bonuses(
+            trajectory.days, parity.read(directory, player, None), weight, outcome)
 
 
 def _add_defeats(game, weight, limit=4):

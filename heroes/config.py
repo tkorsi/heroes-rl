@@ -138,6 +138,10 @@ class Config:
     # ``day_lines`` and an engine that records the economy (Engine.economy). Empty, the default, changes nothing.
     economy_bonus: tuple = ()
     economy_scales: tuple = (1000.0, 1000.0)
+    # With ``standing_bonus`` above 0, each trained seat is paid the change of ``standing_bonus × its share of the two
+    # whole armies`` from each day to the next, settled at 1 for a winner and 0 for a loser; a day-limit draw keeps its
+    # last share (heroes.standing; journal, 2026-12-12). It needs ``day_lines``. 0, the default, changes nothing.
+    standing_bonus: float = 0.0
     # Every visible neutral stack shows the policy its size band (Engine.stack_sizes; temporary restriction "No
     # neutral stack size"). A checkpoint shown bands for the first time starts with those inputs' weights at zero
     # (tools/experiments/stack_size_parent.py).

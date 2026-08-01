@@ -126,6 +126,7 @@ def _play_job(env, model, job, config, report):
                             defeat_penalty=config.defeat_penalty, defeat_limit=config.defeat_limit,
                             gathering=config.gathering_bonus, gathering_limit=config.gathering_limit,
                             growth=(config.growth_bonus, config.growth_scale) if config.growth_bonus else None,
+                            standing=config.standing_bonus,
                             economy=((tuple(config.economy_bonus), tuple(config.economy_scales))
                                      if config.economy_bonus else None))
             if config.backend == "mlx":
@@ -598,6 +599,7 @@ class Batch:
                        **({} if not self.config.defeat_penalty else {"defeats": game.defeats}),
                        **({} if not self.config.gathering_bonus else {"gathering": game.gathering}),
                        **({} if not self.config.growth_bonus else {"growth": game.growth}),
+                       **({} if not self.config.standing_bonus else {"standing": game.standing}),
                        **({} if not self.config.economy_bonus else {"economy": game.economy}),
                        **({} if game.economy_marks is None else {"economy_marks": game.economy_marks}),
                        choices=list(game.choices), samples=samples, seconds=round(game.seconds, 1),
@@ -770,6 +772,7 @@ def _train(config, games, update_policy, fresh, out, seed=None):
               defeat_penalty=config.defeat_penalty, defeat_limit=config.defeat_limit,
               gathering_bonus=config.gathering_bonus, gathering_limit=config.gathering_limit,
               growth_bonus=config.growth_bonus, growth_scale=config.growth_scale,
+              standing_bonus=config.standing_bonus,
               economy_bonus=list(config.economy_bonus), economy_scales=list(config.economy_scales),
               **({} if starts is None else {"starts": starts.shares(), "starts_file": str(config.starts)}))
     # Failed and discarded games keep their numbers, so a number never names two games.

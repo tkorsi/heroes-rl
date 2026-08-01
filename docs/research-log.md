@@ -21554,3 +21554,154 @@ committer as `145f6d6`. `python -m pytest` at `3b88f35`: 236 passed in 204 s (23
 request #41's description is brought up to date: the counts, `stop_stage.py`, reuse1's result in place of "reuse1 was
 never launched", and the test count. Nothing is merged into `main`. In this step the private storage gained only the
 checkpoint list above. The resume launch agent is still installed, and removing it is the user's decision.
+
+### 2026-12-12 — The campaign reopened; big1: a zero-sum standing between the two seats (registered before its first game)
+
+**The instruction.** On 2026-12-12 at about 00:47 EET the user wrote "continue with big experiments until success".
+
+**How it is read.** It gives the assistant permission to run training and benchmark games itself, as the campaign
+instruction of 2026-12-03 did ("Implement! Launch everything don't ask untill we have a bot that purely by selfplay is
+better then nullkillelr"). The end is the same: gate G4, a policy trained purely by self-play that wins more benchmark
+games against Nullkiller than it loses, repeated on fresh maps. This reading was stated to the user in chat. The
+campaign's limits stay:
+- Nullkiller is never a training opponent (X3 stays excluded); frozen earlier selves may be.
+- Nothing is pushed or merged without the user's word.
+- No training game is shorter than 365 days.
+- Each stage's question, readings and rule are recorded here before its first game.
+- Jobs run through `launchd_run.sh`, independently of the conversation.
+
+**Where things stand.** At update 2120 no policy of the campaign has won a benchmark game. long2-1's four arms lost
+210–214 of 236 and reached the day limit in the rest (`stages/long2-1/analysis/gates_2120.txt`). The two arms of the
+adopted rule G compare as follows:
+
+| Measure (of 236 games) | Ga-2120 | Gb-2120 |
+| --- | --- | --- |
+| At or above Nullkiller's army, day 14 | 73 | 54 |
+| At or above Nullkiller's army, day 28 | 40 | 31 |
+| Nullkiller won before day 14 | 30 | 35 |
+
+**Question.** Each seat is paid for the change in its share of the two armies, settled by the game's outcome. Does
+that make self-play train policies that hold more of the army against Nullkiller than the same arms trained on under
+rule G alone?
+
+**Why this, and why first.**
+- *The outcome is silent in most training games.* Generated maps are 71% of the training mix's starts, and only
+  11.5–14% of their games are decided. In the rest each seat is paid -1 at the day limit, whatever it did.
+- *Rule G ignores the other seat.* Its bonus pays fixed army targets by week (the parity scales), whether the other
+  seat grew more or less.
+- *The standing is zero-sum, like the outcome, but measured every day.* A game that reaches the day limit is judged by
+  its last share instead of -1 for both. Self-play then rewards outgrowing and outfighting the other seat, which is
+  what beating Nullkiller asks.
+- *It works as a baseline that sees both armies.* With γ = λ = 1 the payments telescope. From any decision on, a
+  seat's standing return is W × (end - standing on that day). The value head sees only its own seat's view and cannot
+  know the other army.
+- *The outcomes keep their order.* From a first standing s₁, a game totals W(1 - s₁) for a win, -W·s₁ for a loss and
+  W(s_last - s₁) for a draw. So loss ≤ draw ≤ win from any start.
+- *It needs no engine work.* The runtime's day line already carries both whole armies every day
+  (`heroes.parity.read`), and the growth and economy bonuses are paid from the same record.
+- *The two larger options take longer to build.* Coarser actions (X2) need an action layer in the engine adapter or in
+  Python. A larger network (X1) needs new Metal kernels, which take hidden size 32 or 64 only. Both are worked on
+  while big1 runs.
+
+**Implemented** (committed locally with this entry; not pushed).
+- `heroes/standing.py`. A seat's standing on a day is `own / (own + opponent's)`, or a half when neither has an army.
+  The army is `parity.read`'s whole measure: every hero's total strength and every town's own garrison, by VCMI's AI
+  values, read from the engine's record through the fog of war.
+  - A day without both figures is skipped.
+  - The change between two measured days is paid at the seat's first decision on or after the later day, or at its
+    last decision if it has none that late.
+  - A win settles the standing at 1 and a loss at 0, at the seat's last decision.
+  - The day limit keeps the last share.
+  - A technical cutoff adds nothing; its bootstrap stands in for the rest of the game.
+- `python -m heroes train --standing-bonus W`.
+  - It is for self-play only (refused with `--opponent`), takes a positive finite W, and turns on the battle record
+    and the day lines.
+  - `Config.standing_bonus` defaults to 0, which is off.
+  - The actor computes each learner seat's payments after the game, and `Trajectory.standing` joins the step rewards
+    beside the other bonuses.
+  - Each game record gets `standing` per seat: paid, count, first, last, end and outcome. The start record gets
+    `standing_bonus`.
+- `tools/experiments/training_readout.py`. Two new columns over the games that reached the day limit:
+  - `lead`: the mean of |standing - 0.5| on each seat's last measured day;
+  - `army_end`: the mean own whole army on that day.
+  A new table prints both per round, beside the rounds' town captures.
+
+**Tested.**
+- `tests/test_standing.py`, five tests: the shares and where they are paid, the settlement and the zero sum, skipped
+  days and refused settings, the step rewards, and the readout's columns.
+- An end-to-end `train` with the fake engine. Both seats are paid opposite amounts, the winner is settled at 1, and
+  bad settings are refused.
+- Checks that big1-1's arms are long2-1's rule-G arms, with the standing in SGa and SGb only.
+- `python -m pytest`: 242 passed in 231 s before the specification and its checks were added. The checks pass on
+  their own (19 tests in `tests/test_experiment_reports.py`).
+
+**Design.**
+- *Parents.* long2-1's Ga and Gb at update 2120. Weights SHA-256: Ga `8b3dbb37dff41216…`, Gb `57d304ee3086a5a8…`.
+  File SHA-256: Ga `a749af29f4877e78…`, Gb `da6d00aee382e2e0…`.
+- *Arms.* Ga and Gb are trained on unchanged as the controls. SGa and SGb are the same arms with
+  `--standing-bonus 2`. SGa plays Ga's job draws (seed offset 0) and SGb plays Gb's (offset 200). In round 1 each pair
+  is the same policy on the same draws, so it should play the same games.
+- *Settings.*
+  - Rule G as in growth1b's Ga and Gb: weekly parity days 7–364, weights 0.5 on days 7, 14 and 28 and 0.05 elsewhere,
+    rising scales, the field measure and the winner's completion.
+  - long2-1's common settings. `--clip-apart` moves into the common settings; the configuration is unchanged, which
+    the specification checks assert.
+  - Runtime `claude-nk-econ-v1`, as in reuse1. It plays as `claude-nk-days-v1` and also records the economy.
+  - `HEROES_SEGMENT_WINDOWS=256`, as in step1, gather1 and reuse1 after step1's memory failures at 512.
+  - The pipeline's defaults (24 slots, two updates at once) and 100 games an update.
+- *W = 2.* From an even start, with the outcome, a win totals about +2 and a loss about -2. A draw falls between -2 (a
+  loss) and 0, so even a dominant draw is worth less than any win.
+- *Seeds.* Round r of big1-1 uses 2026130524 + r, plus 200 for replicate b. These are the seeds long2-1's round 12 + r
+  would have had, as `stage.py extend` gives them. No stage has used them.
+- *Length.* Four segments of 12 rounds, updates 2121–2168:
+  - big1-1 from `experiments/big1-1.json`;
+  - big1-2 to big1-4 each from the one before by `stage.py extend`, with the same frozen source;
+  - after each segment, its follow-up (`stage.py after`) runs the training readout and benchmarks all four arms at
+    the segment's last update (2132, 2144, 2156, 2168). The benchmark uses the fixed plan (seed 2026130201, 118 fresh
+    maps × 2 sides), the training guard (reorders 2, useful windows) and the day lines.
+- *Time.* About 12.5 hours with the machine otherwise idle. At reuse1's pace with two passes, about 17 arm-updates an
+  hour, the 192 arm-updates take 11.3 hours, plus 16 benchmarks at about 3.5 minutes each.
+
+**Registered readings, for every segment and at the end.**
+1. *Validity.*
+   - The segment's training readout lists no problem beyond one failed game an update replaced by another draw
+     (`failed_allowed` 1).
+   - In big1-1, `same_games.py` compares round 1 of SGa with Ga's and of SGb with Gb's. Each pair must play the same
+     game in at least 95 of the 100 draws. If not, the pairs are read as unpaired, and the entry says so.
+2. *Described.* Each arm beside its control, rounds 1–2 against 7–12 of the segment:
+   - lead and army_end at the day limit;
+   - decided games, and towns seen and taken;
+   - parity at days 14 and 28;
+   - fights and fights lost, heroes lost, games without a recruit;
+   - the KL.
+
+   Expected, not judged: the standing arms decide more games and take more towns.
+3. *Q.* By the whole-army yardstick (0.5: 4400, 5100, 15500), the standing contrast: reported.
+4. *The benchmark.* At the segment's last update, the two pairs pooled. `gates.py`'s contrast "standing" counts the
+   map-sides where only one arm of a pair has the property.
+   - Primary measures: at or above parity at day 14 (higher is better), at or above parity at day 28 (higher), and
+     Nullkiller won before day 14 (lower).
+   - A measure *helps* when p < 0.017 and both pairs are in favour.
+   - It *harms* when p < 0.05 and both pairs are against.
+   - Wins, towns taken and recruiting are reported, not judged.
+5. *The rule.*
+   - A segment whose follow-up stops on a problem ends the chain there. The assistant reads the problem before
+     anything else runs.
+   - If any primary measure is harmed at two consecutive segments' benchmarks, big1 stops after the second, not
+     adopted.
+   - Otherwise big1 runs to 2168. There the standing is adopted if at least one primary measure helps and none harms,
+     and not adopted otherwise. Adopted means later stages pay the standing on top of rule G.
+   - The controls' own course from 2120 to 2168, more training under rule G alone, is described.
+
+**Automation.** A chain job will be written while big1-1 trains. It waits for each segment's follow-up, applies rule 5
+to the benchmark, then prepares the next segment with `stage.py extend` and starts it. Each of big1's stages goes into
+`chain/active.txt`, so that the resume agent restarts it after a restart of the machine. The chain gets its own entry
+when it is started.
+
+**Limits, known before the first game.**
+- The standing counts armies only. Towns, buildings, gold and experience are not in it, and troops kept in a garrison
+  count like troops in the field.
+- AI values are VCMI's estimate of strength, not a battle's result. The armies are read once a day, at its start.
+- Both seats are copies of one policy, so the standing is zero-sum between them. Whether that carries over to
+  Nullkiller is what the benchmark measures.
+- With two pairs, a measure needs both to point the same way. One pair alone decides nothing.

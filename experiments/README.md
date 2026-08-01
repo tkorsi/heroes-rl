@@ -26,7 +26,8 @@ under the stage's name.
 | `disc1.json` | A discount of 0.95 per game day on the arms of long2-1's B cell and of econ1, from update 2108 on their seeds, so that those stages hold the controls | 2026-12-05, "A discount per game day ..." |
 | `step1.json` | A learning rate of 1e-2 instead of 3e-3 on long2-1's four arms, from update 2108 on their seeds; stopped after two or three updates when the campaign was finalized | 2026-12-05, "A larger step for the update ..." |
 | `gather1.json` | A bonus of 0.05 for each pile, chest or mine on long2-1's four arms, from update 2108 on their seeds; stopped after four or five updates when the campaign was finalized | 2026-12-05, "The policy's heroes barely move ..." |
-| `reuse1.json` | Six epochs instead of two on long2-1's four arms, from update 2108 on their seeds; specified and tested, never prepared or launched | 2026-12-05, "More passes over each batch ..." |
+| `reuse1.json` | Six epochs instead of two on long2-1's four arms, from update 2108 on their seeds; run on 2026-12-06 at the user's instruction and closed by its rule | 2026-12-05, "More passes over each batch ...", and 2026-12-06, "reuse1 ..." |
+| `big1-1.json` | A zero-sum standing (`--standing-bonus 2`: each seat's share of the two whole armies, paid as it changes and settled by the outcome) on long2-1's rule-G arms, from update 2120, beside the same arms trained on unchanged as controls; the first of four segments of 12 rounds, the others made by `stage.py extend` | 2026-12-12, "The campaign reopened; big1 ..." |
 
 `signal1` was prepared by hand before `stage.py` existed; its file records the same configuration.
 
@@ -35,6 +36,6 @@ stage's `spec.json`, and the new stage's `spec.json` says in `extends` what it g
 stage, `long2-1`, was prepared from `growth1b.json` with four of its arms (Ba, Bb, Ga, Gb), and `daily1c`, daily1's
 missing controls, with two others (La, Lb). The long run's later stages would have been made by `extend`; none was.
 
-The campaign that ran these stages was finalized on 2026-12-05, before the project moves to another platform. No
-stage is running, and none is set to start. The journal's entry of that day, "The campaign of 2026-12-03 to
-2026-12-05, closed ...", summarizes every stage's outcome.
+The campaign that ran these stages was finalized on 2026-12-05, before the project moves to another platform. The
+journal's entry of that day, "The campaign of 2026-12-03 to 2026-12-05, closed ...", summarizes every stage's
+outcome. The campaign was reopened on 2026-12-12 at the user's instruction, with big1.

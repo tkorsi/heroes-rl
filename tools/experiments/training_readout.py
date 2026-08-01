@@ -59,7 +59,7 @@ DAYS = ("7", "14", "28")
 COLUMNS = ("Q", "army7", "army14", "army28", "field7", "field14", "field28", "heroes_lost", "fights", "fights_lost",
            "never_recruited", "decided", "day_limit", "days", "saw_town", "kl", "explained", "policy_step", "growth",
            "dwelling", "buildings", "economy", "income28", "growth28", "gold112", "piles", "mines", "pile7",
-           "gathering")
+           "gathering", "lead", "army_end", "took_town")
 
 
 def load(path):
@@ -136,7 +136,18 @@ def round_metrics(games, update, prefix, yardstick=None, limit=None):
     chosen = [game for game in admitted if (game.get("start") or "").startswith(prefix)]
     bonuses, armies, fields, seats, grown = [], {day: [] for day in DAYS}, {day: [] for day in DAYS}, [], []
     developed, incomes, growths, golds, gathered = [], [], [], [], []
+    leads, ends = [], []  # day-limit games: each seat's lead in the standing and whole army on its last measured day
     for game in chosen:
+        if game.get("reason") == "game_day_limit":
+            for seat in SEATS:
+                measured = (game.get("parity") or {}).get(seat) or {}
+                found = [(int(day), pair) for day, pair in measured.items()
+                         if pair is not None and len(pair) == 2 and None not in pair]
+                if found:
+                    own, other = max(found)[1]
+                    total = max(0, own) + max(0, other)
+                    leads.append(abs((0.5 if total <= 0 else max(0, own) / total) - 0.5))
+                    ends.append(own)
         for seat in SEATS:
             paid = (game.get("parity_bonuses") or {}).get(seat)
             measured = (game.get("parity") or {}).get(seat) or {}
@@ -196,6 +207,7 @@ def round_metrics(games, update, prefix, yardstick=None, limit=None):
                       for seat in seats),
         "pile7": mean((seat.get("first_visit_day") or {}).get("resource:neutral", 366) <= 7 for seat in seats),
         "gathering": mean(gathered),
+        "lead": mean(leads), "army_end": mean(ends),
     }
     if update:
         row.update(kl=update.get("approximate_kl"), steps=update.get("optimizer_steps"),
@@ -414,6 +426,12 @@ def main(arguments=None):
         for r, row in rows.items():
             print(f"  {r:5d} {show(row['piles'], '17.2f')} {show(row['mines'], '12.2f')} {show(row['pile7'], '16.1%')} "
                   f"{show(row['gathering'], '15.3f')}")
+        # Day-limit games: the mean lead |share - 1/2| of a seat's standing and its whole army on its last measured
+        # day (heroes.standing reads the same armies); and the share of seats that took an enemy town.
+        print("  round  lead at the day limit  whole army then  took a town")
+        for r, row in rows.items():
+            print(f"  {r:5d} {show(row['lead'], '22.3f')} {show(row['army_end'], '16.0f')} "
+                  f"{show(row['took_town'], '12.1%')}")
         a, b = over(rows, early, "Q"), over(rows, late, "Q")
         print(f"  Q over rounds {options.early}: {show(a, '.3f')}; over rounds {options.late}: {show(b, '.3f')}; rise "
               f"{show(None if a is None or b is None else b - a, '+.3f')}")

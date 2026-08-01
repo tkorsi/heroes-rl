@@ -593,6 +593,47 @@ def test_the_growth_bonus_pays_every_day_and_reaches_the_log(fake_engine, tmp_pa
         assert refused.value.code == 2
 
 
+def test_the_standing_bonus_pays_both_seats_opposite_amounts_and_settles_the_winner(fake_engine, tmp_path):
+    from pathlib import Path
+    from heroes.engine import process
+    engine = fake_engine(days=15, winner=1)  # the scripted record: whole armies red 1100 + 100 a day, blue 900 + 150
+    plugins = Path(engine.binary).parent / "AI"
+    plugins.mkdir()
+    (plugins / "libExplorerRL.dylib").write_bytes(b"EXPLORER_RL_BATTLE_RECORD\0EXPLORER_RL_DAY_LINES")
+    process.records_battles.cache_clear()
+    process.records_every_day.cache_clear()
+    main(["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--both-seats",
+          "--standing-bonus", "2", "--state", str(tmp_path / "state"), "--legacy", str(tmp_path / "legacy"),
+          "--vcmi", str(engine.binary), "--game-data", str(engine.data), "--backend", "torch"])
+    records = [json.loads(line) for line in (tmp_path / "state" / "log.jsonl").read_text().splitlines()]
+    start = records[0]
+    assert (start["standing_bonus"], start["battle_record"], start["day_lines"], start["parity_bonus"],
+            start["growth_bonus"]) == (2.0, True, True, 0.0, 0.0)
+    assert Config().standing_bonus == 0
+    games = [record for record in records if record["event"] == "game"]
+    assert len(games) == 2 and any(record["event"] == "update" for record in records)
+
+    def share(day):
+        red, blue = 1100 + 100 * day, 900 + 150 * day
+        return red / (red + blue)
+
+    for game in games:
+        assert game["outcomes"] == ["loss", "win"]
+        red, blue = game["standing"]["red"], game["standing"]["blue"]
+        assert red["outcome"] == "loss" and blue["outcome"] == "win" and (red["end"], blue["end"]) == (0.0, 1.0)
+        first_day, last_day = red["first"][0], red["last"][0]
+        assert red["first"][1] == pytest.approx(share(first_day), abs=1e-6)
+        assert red["last"][1] == pytest.approx(share(last_day), abs=1e-6)
+        assert red["paid"] == pytest.approx(2 * (0 - share(first_day)), abs=1e-5)
+        assert blue["paid"] == pytest.approx(2 * (1 - (1 - share(first_day))), abs=1e-5)
+        assert red["paid"] == pytest.approx(-blue["paid"], abs=1e-5)  # zero-sum
+    for bad in (["--standing-bonus", "0"], ["--standing-bonus", "-1"],
+                ["--standing-bonus", "1", "--opponent", "nullkiller"]):
+        with pytest.raises(SystemExit) as refused:
+            main(["train", "2", *bad, "--state", str(tmp_path / "unused")])
+        assert refused.value.code == 2
+
+
 def test_the_economy_bonus_pays_every_day_and_reaches_the_log(fake_engine, tmp_path):
     import math
     from pathlib import Path

@@ -810,7 +810,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     seen = []
     monkeypatch.setattr(heroes.train, "train", lambda config, games, **options: seen.append((config, games, options)))
     artifacts = tmp_path / "artifacts"
-    plans, trunks, aparts, updates, growths, economies, gatherings = {}, {}, {}, {}, {}, {}, {}
+    plans, trunks, aparts, updates, growths, economies, gatherings, standings = {}, {}, {}, {}, {}, {}, {}, {}
     for path in sorted((REPOSITORY / "experiments").glob("*.json")):
         spec = stage.read_spec(path, artifacts, artifacts / "claude-curriculum")
         for arm in spec["arms"]:
@@ -824,6 +824,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
             growths[(spec["name"], arm["name"])] = (config.growth_bonus, config.growth_scale, config.day_lines)
             economies[(spec["name"], arm["name"])] = (config.economy_bonus, config.economy_scales, config.engine().economy)
             gatherings[(spec["name"], arm["name"])] = (config.gathering_bonus, config.gathering_limit)
+            standings[(spec["name"], arm["name"])] = (config.standing_bonus, config.day_lines)
             assert config.battle_record and config.parity_plan().day_weights()
     later, field, base = plans[("growth1", "GLa")], plans[("growth1", "Fb")], plans[("signal1", "Ba")]
     assert (base.measure, base.days, base.day_weights(), base.complete, base.every_day) == (
@@ -845,7 +846,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     # The value head is clipped apart from the policy in growth1's arms (and in the arms that train growth1's rule
     # on); A1's arms and growth1t's keep one norm.
     assert {name for (name, arm), apart in aparts.items() if apart and not name.startswith("plancheck")} == {
-        "growth1", "growth1b", "step1", "gather1", "reuse1"}
+        "growth1", "growth1b", "step1", "gather1", "reuse1", "big1-1"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "step1"} == {"SGa", "SGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "gather1"} == {"PGa", "PGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "reuse1"} == {"RGa", "RGb"}
@@ -993,3 +994,28 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert reused["common"] == stepped["common"] and reused["vcmi"] == stepped["vcmi"]
     assert reused["contrasts"] == {}  # the controls train in long2-1; pair_read.py reads the pairs
     assert {key for key, ppo in updates.items() if ppo.epochs == 6} == {("reuse1", arm) for arm in passes}
+    # big1-1 trains long2-1's Ga and Gb on from 2120 as controls, unchanged, beside SGa and SGb, the same arms with
+    # the zero-sum standing: the same parents, update, bonus plans and seeds, so that each treatment arm plays its
+    # control's job draws, on the seeds an extension of long2-1 would have had. Only SGa and SGb are paid the standing.
+    big = stage.read_spec(REPOSITORY / "experiments/big1-1.json", artifacts, artifacts / "claude-curriculum")
+    assert [arm["name"] for arm in big["arms"]] == ["Ga", "SGa", "Gb", "SGb"]
+    big_arms = {arm["name"]: arm for arm in big["arms"]}
+    for name in ("Ga", "Gb"):
+        arm, control = big_arms[name], by_name[name]
+        assert updates[("big1-1", name)] == updates[("growth1b", name)]
+        assert plans[("big1-1", name)] == plans[("growth1b", name)]
+        # --clip-apart is in big1-1's common settings, and in growth1b's G arms' own.
+        assert arm["settings"] + " --clip-apart" == control["settings"]
+        assert arm.get("seed_offset", 0) == control["seed_offset"]
+        assert arm["parent"] == {"state": f"stages/long2-1/arms/{name}", "updates": 2120}
+        treated = big_arms["S" + name]
+        assert treated["settings"] == arm["settings"] + " --standing-bonus 2"
+        assert (treated["parent"], treated.get("seed_offset", 0)) == (arm["parent"], arm.get("seed_offset", 0))
+        assert updates[("big1-1", "S" + name)] == updates[("big1-1", name)]
+        assert plans[("big1-1", "S" + name)] == plans[("big1-1", name)]
+    assert (big["seed_base"], big["rounds"], big["evaluate"]["updates"]) == (further["seed_base"] + 12, 12, [2132])
+    assert big["common"] == stepped["common"] + " --clip-apart" and big["vcmi"] == stepped["vcmi"]
+    assert big["evaluate"]["guard"] == stepped["evaluate"]["guard"] and big["readout"] == stepped["readout"]
+    assert big["contrasts"] == {"standing": [["SGa", "Ga"], ["SGb", "Gb"]]}
+    assert {key: value for key, value in standings.items() if value[0]} == {
+        ("big1-1", "SGa"): (2.0, True), ("big1-1", "SGb"): (2.0, True)}

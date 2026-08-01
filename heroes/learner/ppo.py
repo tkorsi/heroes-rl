@@ -132,6 +132,9 @@ class Trajectory:
     # The bonus for piles, chests and mines gathered on the map in the same form (``heroes.gathering``). Empty, the
     # default, changes nothing.
     gathering: tuple = ()
+    # The zero-sum standing between the seats in the same form (``heroes.standing``). Empty, the default, changes
+    # nothing.
+    standing: tuple = ()
 
     def __post_init__(self):
         count = len(self.decisions)
@@ -152,6 +155,7 @@ class Trajectory:
         check_bonuses(self.growth, count)
         check_bonuses(self.economy, count)
         check_bonuses(self.gathering, count)
+        check_bonuses(self.standing, count)
 
     @property
     def window_penalty(self):
@@ -162,7 +166,8 @@ class Trajectory:
         rewards[-1] = self.reward
         for index in self.window_repeat_indices[:MAX_PENALIZED_WINDOW_REPEATS]:
             rewards[index] += WINDOW_REPEAT_PENALTY
-        for extra in (self.bonuses, self.penalties, self.growth, self.economy, self.gathering):  # heroes.actor.play
+        for extra in (self.bonuses, self.penalties, self.growth, self.economy, self.gathering,
+                      self.standing):  # heroes.actor.play
             check_bonuses(extra, len(self.decisions))
             for index, bonus in extra:
                 rewards[index] += bonus
