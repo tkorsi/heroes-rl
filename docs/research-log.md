@@ -21705,3 +21705,35 @@ when it is started.
 - Both seats are copies of one policy, so the standing is zero-sum between them. Whether that carries over to
   Nullkiller is what the benchmark measures.
 - With two pairs, a measure needs both to point the same way. One pair alone decides nothing.
+
+### 2026-12-12 — big1-1 and its segment chain launched (under the instruction above)
+
+- *Prepared* by `stage.py prepare experiments/big1-1.json --commit 3d59ea5`. The frozen source is `src-big1-1`
+  (90 files, commit `3d59ea525da0`). The arms Ga, SGa, Gb and SGb start from long2-1's Ga and Gb at 2120, with the
+  registered weights. The job script was read before the start:
+  - SGa and SGb carry `--standing-bonus 2`;
+  - Gb and SGb have seed offset 200;
+  - the seed base is 2026130524.
+- *Tested.* `python -m pytest` at `3d59ea5`: 242 passed in 216 s.
+- *Started* at 01:13:13 EET through `launchd_run.sh`, labels `local.heroes.big1-1` (training) and
+  `local.heroes.big1-1ev` (follow-up). Only the user's own processes share the machine. `big1-1` was added to
+  `chain/active.txt`.
+- *The chain.* `tools/experiments/segments.py` (commit `3df748d`; six tests against fake stage folders) waits for each
+  segment's follow-up, applies rule 5 and makes and starts the next segment. Frozen as `chain/tools-3df748d5a0ac`.
+  Started at about 01:14 as `local.heroes.big1chain`, with:
+  - `--segments 4 --contrast standing`;
+  - the three registered primary measures;
+  - `--pairs SGa:Ga,SGb:Gb` for round 1's comparison.
+
+  Its output goes to `chain/big1chain.log` and its notes to `stages/big1-1/segments.status`. It was added to
+  `chain/active_jobs.txt`. A dry run just before the start found big1-1's follow-up not yet ended.
+- *Rule 5 as the chain applies it.* "Harmed at two consecutive segments' benchmarks" means the same primary measure
+  harmed at both. This is a reading of the registered words, not a change.
+- *Observed: round 1 (update 2121), 01:13–01:30.*
+  - No arm had a failed game.
+  - SGa played the same game as Ga in 100 of 100 draws, and SGb as Gb in 100 of 100 (`same_games.py`; the registered
+    threshold is 95). Round 1 is valid.
+  - The standing was paid in all 200 games of SGa and SGb. The mean absolute payment per seat was 0.68 and 0.77, and
+    22 games of each arm were settled by a winner.
+  - The first update's value loss was 0.53 (SGa) and 0.43 (SGb), against 0.24 for both controls: the value head does
+    not yet predict the new term. The approximate KL was 0.0003–0.0005 in all four arms.
