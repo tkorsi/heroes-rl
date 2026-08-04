@@ -78,7 +78,9 @@ def play(arguments, job_fields, copy, queue):
     config = _config(arguments)
     config = replace(config, state=Path(arguments.state) / f"one-game-{os.getpid()}", backend="mlx")
     engine = config.engine()
-    native = config.ppo.games_per_minibatch is not None and NativeEnv.usable(engine)
+    from heroes.game import guard as interaction_guard
+    native = (config.ppo.games_per_minibatch is not None and NativeEnv.usable(engine)
+              and not interaction_guard.tour(config.guard))  # the tour: Python seats only
     env = (NativeEnv if native else Env)(engine, config.limits)
     model = checkpoint.load_model(checkpoint.latest(Path(arguments.state))).freeze()
     job = Job(**job_fields)

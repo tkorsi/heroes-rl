@@ -138,9 +138,10 @@ def _config(arguments):
         changes["imitation_start"] = arguments.imitation_start
     budgets = {name: getattr(arguments, name, None) for name in ("stack_moves", "windows", "decisions", "reorders")}
     useful_windows = bool(getattr(arguments, "useful_windows", False))
-    if useful_windows or any(value is not None for value in budgets.values()):
+    touring = bool(getattr(arguments, "tour", False))
+    if useful_windows or touring or any(value is not None for value in budgets.values()):
         from .game import guard
-        changes["guard"] = guard.version(**budgets, useful_windows=useful_windows)
+        changes["guard"] = guard.version(**budgets, useful_windows=useful_windows, tour=touring)
     ppo = {name: getattr(arguments, name) for name in ("windows_per_minibatch", "windows_per_game", "learning_rate",
                                                          "games_per_minibatch", "epochs", "target_kl", "value_trunk", "momentum",
                                                          "gae_lambda", "day_discount", "day_lambda", "win_discount")
@@ -205,6 +206,10 @@ def main(argv=None):
             command.add_argument("--useful-windows", action="store_true",
                                  help="open a building only while it can be built, and do not reopen a stack whose "
                                       "window showed no upgrade until something changes")
+            command.add_argument("--tour", action="store_true",
+                                 help="coarser actions: the guard walks each town's windows once a day and when a "
+                                      "hero arrives, and the policy only answers what they offer, moves heroes and "
+                                      "ends its turn (heroes.game.guard; Python seats only)")
             command.add_argument("--games-per-minibatch", type=int,
                                  help="trajectories per optimizer step, 0 for every one of the batch (default 10): "
                                       "a step uses all loss windows of its games; a game gives one trajectory, "

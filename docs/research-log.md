@@ -21737,3 +21737,89 @@ when it is started.
     22 games of each arm were settled by a winner.
   - The first update's value loss was 0.53 (SGa) and 0.43 (SGb), against 0.24 for both controls: the value head does
     not yet predict the new term. The approximate KL was 0.0003–0.0005 in all four arms.
+
+### 2026-12-12 — Coarser actions (X2): the guard's tour rule, and tourcheck (registered before its first game)
+
+**The question.** This is the campaign's second big change, under the instruction of 00:47. Can self-play learn the
+economy when the policy is asked only the decisions that change the game? The guard's new tour rule walks each town's
+windows for the seat. The policy is left the choices those windows offer, its heroes' moves and the end of its turn.
+This is option X2 (coarser actions). It changes only the mask the policy samples under. The model, the recording and
+the rewards stay as they are.
+
+**Why.**
+- In big1-1's first round, a seat answered a median of 27,941 decisions per game (Ga) and 21,524 (Gb). That is 89
+  and 74 per game day. The parents are long2-1's Ga and Gb at 2120, under the current guard.
+  - A seat built a mean of 11.6 (Ga) and 6.9 (Gb) buildings in the whole game.
+  - It recruited a median of 1,085 and 672 creatures. 21 and 54 of the 200 seats recruited nothing.
+- In the kept econcheck game (2026-12-04), 780 of player 0's 33,930 decisions had an effect in the game. A third of
+  them opened windows, a third closed them, and 23% swapped stacks.
+- An update moves the policy very little: the approximate KL was about 0.0004 at big1-1's update 2121. On 2026-12-03,
+  fewer decisions per game moved the policy about 70 times as far in one update (0.0219 against 0.0003).
+- An outcome's credit is spread over every decision of the game. Without the decisions that lead nowhere, more of each
+  update's gradient falls on the decisions that matter.
+
+**The rule** (`heroes/game/guard.py`, guard name suffix `+tour-1`, option `--tour`).
+- *The walk.* Each own town is walked once a game day, and again when a hero arrives in it. The walk opens the town,
+  then its hall, each of its recruitment panels and its tavern, in that order. It skips a panel the useful-windows
+  rule saw empty since the last progress. In a building panel the policy opened, the walk builds; when the building
+  cannot be built, the walk goes back.
+- *Forced steps.* At a step of the walk, the step is the only permitted action. The decision is sampled with
+  probability one and gives no policy gradient; the value head still learns from it.
+- *What the policy chooses.*
+  - In the hall: which building to open, or back.
+  - In a recruitment panel: which creature and how many, or back.
+  - In the tavern: whom to hire, or back.
+  - In the town overview after the walk: to close it, or to move stacks between the garrison and a visiting hero.
+  - On the map: its heroes' moves and the end of its turn.
+  - Dialogs and mandatory panels, as before.
+- *Never opened:* hero windows, stack windows (so no upgrades) and optional capability panels (marketplace,
+  purchases, artifacts, spellbook). An exchange between heroes that the engine opens may only be closed. Stacks are
+  not reordered inside one army.
+- *Safeguards.*
+  - A step is forced only while the engine's offers permit it.
+  - A step the engine refused is not forced again that day.
+  - A town's walk starts at most four times a day (`TOUR_LIMIT`).
+- *Seats.* Only the Python seats implement the rule, and `native.seat` refuses a guard that has it. Training,
+  `match.py` and `tools/perf/one_game.py` play such games on the Python seats. The Nullkiller benchmark always does.
+- *Record.* Each training game record gets `tour_steps`: each seat's decisions that were a step of the walk.
+
+**Tested.**
+- `tests/test_guard.py`, five new tests, which cover:
+  - the name, and the native seats' refusal;
+  - a whole walk, and what the policy may do after it;
+  - a walk again when a hero arrives, and on the next day;
+  - the building panel and the hall's choices;
+  - the bound on walks, and steps the engine refused;
+  - a hall seen empty is skipped.
+- `tests/test_train.py`: an MLX training run with `--tour` on the fake engine plays on the Python seats, logs the
+  guard and `tour_steps`, and updates.
+- `tools/experiments/tour_report.py` (new, read-only) pairs two arms' games by job draw. It counts per seat the
+  decisions, the walk's steps, buildings, recruits and hires, and the seconds per game. From kept games it also counts
+  the result statuses and the windows shown. It has its own test; the spec test covers tourcheck.
+- `python -m pytest` on the final code: 255 passed in 304 s, while big1-1 trained.
+
+**tourcheck** (a check, not an experiment of the tree; `experiments/tourcheck.json`).
+- *Arms.* Two arms from long2-1's Ga at 2120 with big1's rule-G settings. They play the same 12 job draws (seed base
+  2026131900), one round each, six games at a time:
+  - TC with `--tour` (and `--keep-game-files`);
+  - NC without it.
+- *Questions.*
+  - Does the walk run in the real engine?
+  - How many decisions does a seat take with it?
+  - What does the parent, never trained with it, build, recruit and hire when the walk asks?
+  - How long does a game take on the Python seats?
+- *Go on to a stage if:*
+  1. TC has no failed game and its update runs;
+  2. TC's median decisions per seat per game are at most half of NC's on the same draws.
+- If TC's median game takes more than three times NC's, the walk is first implemented in the native seats.
+- *Described, not gated:*
+  - the share of forced steps;
+  - buildings, recruits and hires per seat, TC against NC;
+  - the result statuses of TC's kept games.
+
+**Limits known before the check.**
+- No upgrades, artifacts, spells, marketplace trades or exchanges between heroes.
+- The walk opens every recruitment panel. One where nothing can be bought still costs a forced step and a choice.
+- The parent was trained without the tour. The check describes the mechanics, not what a policy trained with the tour
+  would do.
+- big1-1 runs at the same time. The check's times compare only its own two arms.

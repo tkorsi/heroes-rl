@@ -239,3 +239,165 @@ def test_a_hall_with_nothing_to_build_is_not_opened_again_until_something_change
         assert support.permits(enter, overview, overview_offers) is not blocked
         seat.day = 2  # a new day: the town may have what a building needs
         assert seat.decide_in(overview, overview_offers).permits(enter, overview, overview_offers)
+
+
+TOUR = guard.version(reorders=2, useful_windows=True, tour=True)
+
+
+def _tour_map(hero_at=(0, 0, 0)):
+    """The map with one own town, town-0 at (1, 1), and one hero, hero-1, at ``hero_at``."""
+    tiles = tuple(c.Tile((x, y, 0), 1, 0, False, False) for y in range(4) for x in range(4))
+    objects = (c.ObjectView("object-0", (1, 1, 0), 98, 0, "self"),)
+    observation = c.Observation((4, 4, 1), tiles, objects, (5000, 10, 10, 5, 5, 5, 5),
+                                (c.Hero("hero-1", hero_at, 1500, 1500, False),), (c.Town("town-0", (1, 1, 0)),),
+                                army_information=c.OWN_ARMY_INFORMATION,
+                                own_armies=(c.OwnArmy("hero-1", "hero", ()), c.OwnArmy("town-0", "town_garrison", ())))
+    return observation, c.Offers.from_observation(observation, schema=SCHEMA.action_schema)
+
+
+def _tour_overview():
+    """town-0's overview with a hall, two recruitment panels and a tavern; hero-1 visits with one stack."""
+    observation, _ = _town("overview")
+    controls = (c.PanelControl("hall", "panel-0"), c.PanelControl("recruitment", "panel-1"),
+                c.PanelControl("recruitment", "panel-2"), c.PanelControl("tavern", "panel-3"))
+    window = c.Window(observation.window.context, observation.window.army, faction=0,
+                      town_panel=c.TownPanel("overview", controls=controls), armies=observation.window.armies,
+                      capability_controls=())
+    observation = c.Observation(observation.size, observation.tiles, observation.objects, observation.resources,
+                                observation.heroes, observation.towns, window)
+    return observation, c.Offers.from_observation(observation, schema=SCHEMA.action_schema)
+
+
+def _building(status):
+    details = c.BuildingDetails("building-0", "building.core.castle.dwellingLvl2.name",
+                                "building.core.castle.dwellingLvl2.description", status, (0, 0, 0, 0, 0, 0, 1000))
+    observation, _ = _town("hall")
+    window = c.Window(c.Context("town", "town-0", "building", "building-0"), None,
+                      town_panel=c.TownPanel("building", building=details), armies=(), capability_controls=())
+    observation = c.Observation(observation.size, observation.tiles, observation.objects, observation.resources,
+                                observation.heroes, observation.towns, window)
+    return observation, c.Offers.from_observation(observation, schema=SCHEMA.action_schema)
+
+
+def _do(kind, subject=None, **values):
+    return c.Action(kind, subject, schema=SCHEMA.action_schema, **values)
+
+
+def test_the_tour_is_a_rule_of_the_guards_name_and_only_python_seats_play_it():
+    assert TOUR == guard.VERSION + "+reorders-2+useful-windows-1+tour-1"
+    assert guard.tour(TOUR) and not guard.tour(guard.VERSION) and not guard.tour(None)
+    assert guard.rules(TOUR) == (2, True) and guard.budgets(TOUR) == (32, None, None)
+    assert guard.version(tour=True) == guard.VERSION + "+tour-1" and guard.Tracker(TOUR).tour
+    for bad in (guard.VERSION + "+tour-0", guard.VERSION + "+tour-2", guard.VERSION + "+tour-1+useful-windows-1"):
+        with pytest.raises(ValueError, match="Unsupported interaction guard"):
+            guard.Tracker(bad)
+    from heroes.model import native
+    with pytest.raises(ValueError, match="tour rule"):
+        native.seat(None, None, None, 1, TOUR, False)
+
+
+def test_the_tour_walks_each_town_once_a_day_and_leaves_the_policy_what_the_windows_offer():
+    seat = TownSeat(TOUR)
+    on_map, map_offers = _tour_map()
+    support = seat.decide_in(on_map, map_offers)
+    enter = _do("open_town", "town-0")
+    assert support.tour_step == ("open_town", "town-0", "", "")
+    assert support.permits(enter, on_map, map_offers)
+    assert not support.permits(_do("end_turn"), on_map, map_offers)
+    assert not support.permits(_do("move_to", "hero-1", x=0, y=1), on_map, map_offers)
+    seat.answer(enter)
+    overview, offers = _tour_overview()
+    steps = []
+    for panel, selection in (("hall", None), ("recruitment", "panel-1"), ("recruitment", "panel-2"), ("tavern", None)):
+        support = seat.decide_in(overview, offers)
+        chosen = _do("open_panel", "town-0", panel=panel, selection=selection)
+        steps.append(support.tour_step)
+        assert support.permits(chosen, overview, offers)
+        assert not support.permits(_do("close"), overview, offers)  # the walk goes on first
+        seat.answer(chosen)
+    assert steps == [("open_panel", "town-0", "hall", ""), ("open_panel", "town-0", "recruitment", "panel-1"),
+                     ("open_panel", "town-0", "recruitment", "panel-2"), ("open_panel", "town-0", "tavern", "")]
+    assert seat.tracker.tour_steps == 5  # the town opened, then its four panels
+    # The walk is over: the policy closes the town or moves stacks between the garrison and the hero.
+    support = seat.decide_in(overview, offers)
+    assert support.tour_step is None and support.permits(_do("close"), overview, offers)
+    assert support.permits(_swap(0, 8), overview, offers)          # garrison to the hero
+    assert not support.permits(_swap(0, 1), overview, offers)      # one army reordered
+    assert not support.permits(_do("open_stack", "town-0", selection="army-slot-0"), overview, offers)
+    assert not support.permits(_do("open_panel", "town-0", panel="hall"), overview, offers)
+    seat.answer(_do("close"))
+    seat.frame("result", result=c.Result("closed", True), decision_seq=seat.frames - 3)
+    # Back on the map the town has been walked today: the policy moves its hero or ends its turn.
+    support = seat.decide_in(on_map, map_offers)
+    assert support.tour_step is None
+    assert support.permits(_do("end_turn"), on_map, map_offers)
+    assert support.permits(_do("move_to", "hero-1", x=0, y=1), on_map, map_offers)
+    assert not support.permits(enter, on_map, map_offers) and not support.permits(_do("open_hero", "hero-1"),
+                                                                                    on_map, map_offers)
+    # A hero arriving in the town has it walked again; so does the next day.
+    arrived, arrived_offers = _tour_map(hero_at=(1, 1, 0))
+    assert seat.decide_in(arrived, arrived_offers).tour_step == ("open_town", "town-0", "", "")
+    seat.day = 2
+    assert seat.decide_in(on_map, map_offers).tour_step == ("open_town", "town-0", "", "")
+
+
+def test_in_the_tour_a_building_the_policy_opened_is_built_and_the_panels_offer_only_their_choices():
+    for status, step in (("allowed", ("construct", "town-0", "", "building-0")), ("no_resources", ("back", "town-0", "", ""))):
+        seat = TownSeat(TOUR)
+        observation, offers = _building(status)
+        support = seat.decide_in(observation, offers)
+        assert support.tour_step == step
+        assert support.permits(_do("back", "town-0"), observation, offers) is (status != "allowed")
+    buildings = (c.BuildingChoice("building-0", "building.core.castle.dwellingLvl2.name", "allowed"),
+                 c.BuildingChoice("building-1", "building.core.castle.dwellingLvl3.name", "no_resources"))
+    hall, hall_offers = _town("hall", buildings=buildings)
+    support = TownSeat(TOUR).decide_in(hall, hall_offers)
+    assert support.tour_step is None
+    assert support.permits(_do("open_building", "town-0", selection="building-0"), hall, hall_offers)
+    assert not support.permits(_do("open_building", "town-0", selection="building-1"), hall, hall_offers)
+    assert support.permits(_do("back", "town-0"), hall, hall_offers)
+
+
+def test_a_town_whose_window_does_not_stay_open_is_walked_a_bounded_number_of_times_and_a_refused_step_once():
+    seat = TownSeat(TOUR)
+    on_map, offers = _tour_map()
+    for _ in range(guard.TOUR_LIMIT):
+        support = seat.decide_in(on_map, offers)
+        assert support.tour_step == ("open_town", "town-0", "", "")
+        seat.answer(_do("open_town", "town-0"))
+        seat.frame("result", result=c.Result("opened", True), decision_seq=seat.frames - 3)
+    support = seat.decide_in(on_map, offers)  # the map again: the engine closed the window each time
+    assert support.tour_step is None and support.permits(_do("end_turn"), on_map, offers)
+    seat.day = 2
+    assert seat.decide_in(on_map, offers).tour_step == ("open_town", "town-0", "", "")
+    seat.answer(_do("open_town", "town-0"))
+    seat.frame("result", result=c.Result("rejected", False), decision_seq=seat.frames - 3)
+    support = seat.decide_in(on_map, offers)
+    assert support.tour_step is None and support.permits(_do("end_turn"), on_map, offers)
+    # A refused construct is left to the policy, whose exact repeat the guard already excludes.
+    seat = TownSeat(TOUR)
+    building, building_offers = _building("allowed")
+    assert seat.decide_in(building, building_offers).tour_step == ("construct", "town-0", "", "building-0")
+    seat.answer(_do("construct", "town-0", selection="building-0"))
+    seat.frame("result", result=c.Result("rejected", False), decision_seq=seat.frames - 3)
+    support = seat.decide_in(building, building_offers)
+    assert support.tour_step is None and support.permits(_do("back", "town-0"), building, building_offers)
+    assert not support.permits(_do("construct", "town-0", selection="building-0"), building, building_offers)
+
+
+def test_the_walk_skips_a_hall_the_useful_windows_rule_saw_empty():
+    seat = TownSeat(TOUR)
+    overview, offers = _tour_overview()
+    assert seat.decide_in(overview, offers).tour_step == ("open_panel", "town-0", "hall", "")
+    seat.answer(_do("open_panel", "town-0", panel="hall"))
+    seat.frame("result", result=c.Result("opened", True), decision_seq=seat.frames - 3)
+    empty, empty_offers = _town("hall", buildings=(
+        c.BuildingChoice("building-1", "building.core.castle.dwellingLvl3.name", "no_resources"),))
+    support = seat.decide_in(empty, empty_offers)
+    assert support.tour_step is None and support.permits(_do("back", "town-0"), empty, empty_offers)
+    seat.answer(_do("back", "town-0"))
+    seat.frame("result", result=c.Result("opened", True), decision_seq=seat.frames - 3)
+    assert seat.decide_in(overview, offers).tour_step == ("open_panel", "town-0", "recruitment", "panel-1")
+    # The town is walked again the same day (a hero arrived): its hall, seen empty, is not opened again.
+    seat.tracker.tour_town = None
+    assert seat.decide_in(overview, offers).tour_step == ("open_panel", "town-0", "recruitment", "panel-1")

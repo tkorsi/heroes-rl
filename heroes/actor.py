@@ -56,6 +56,7 @@ class Game:
     gathering: dict | None = None  # with the gathering bonus: each trained seat's pickups and what they paid
     growth: dict | None = None  # with the growth bonus: what each trained seat was paid (heroes.growth.bonuses)
     standing: dict | None = None  # with the standing bonus: what each trained seat was paid (heroes.standing.bonuses)
+    tour: tuple | None = None  # with the guard's tour rule: Red's and Blue's decisions that were a step of the walk
     economy: dict | None = None  # with the economy bonus: what each trained seat was paid (heroes.economy.bonuses)
     # With an engine that records the economy: each seat's income, growth value, gold and buildings on the marked days
     # (heroes.economy.marks).
@@ -503,7 +504,7 @@ def _play(env, model, job, directory, *, guard, on_progress=None, both_seats=Fal
     if job.learner is None:
         return Game(job, status, reason, state.outcomes, detail, env.day,
                     tuple(len(item.choices) for item in seats), time.monotonic() - started, None,
-                    gold_mine_captures=env.gold_mine_captures, mechanics=_mechanics(env))
+                    gold_mine_captures=env.gold_mine_captures, mechanics=_mechanics(env), tour=_tour_steps(seats))
     if status in ("completed", "truncated"):
         day_limit_draw = reason == "game_day_limit" and env.limits.max_days == TRAINING_DAY_LIMIT
         collect_both = both_seats or day_limit_draw
@@ -532,7 +533,13 @@ def _play(env, model, job, directory, *, guard, on_progress=None, both_seats=Fal
     return Game(job, status, reason, state.outcomes, detail, env.day,
                 tuple(len(item.choices) for item in seats), time.monotonic() - started,
                 built.get(job.learner), other=built.get(1 - job.learner),
-                gold_mine_captures=env.gold_mine_captures, mechanics=_mechanics(env))
+                gold_mine_captures=env.gold_mine_captures, mechanics=_mechanics(env), tour=_tour_steps(seats))
+
+
+def _tour_steps(seats):
+    """Each seat's decisions whose one permitted action was a step of the guard's tour; None without the rule."""
+    trackers = [seat.encoder.guard_tracker for seat in seats]
+    return tuple(tracker.tour_steps for tracker in trackers) if all(tracker.tour for tracker in trackers) else None
 
 
 def play_builtin(env, model, job, directory, *, guard, on_progress=None, record=False, teacher=False):

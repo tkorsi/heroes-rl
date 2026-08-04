@@ -810,7 +810,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     seen = []
     monkeypatch.setattr(heroes.train, "train", lambda config, games, **options: seen.append((config, games, options)))
     artifacts = tmp_path / "artifacts"
-    plans, trunks, aparts, updates, growths, economies, gatherings, standings = {}, {}, {}, {}, {}, {}, {}, {}
+    plans, trunks, aparts, updates, growths, economies, gatherings, standings, guards = {}, {}, {}, {}, {}, {}, {}, {}, {}
     for path in sorted((REPOSITORY / "experiments").glob("*.json")):
         spec = stage.read_spec(path, artifacts, artifacts / "claude-curriculum")
         for arm in spec["arms"]:
@@ -825,6 +825,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
             economies[(spec["name"], arm["name"])] = (config.economy_bonus, config.economy_scales, config.engine().economy)
             gatherings[(spec["name"], arm["name"])] = (config.gathering_bonus, config.gathering_limit)
             standings[(spec["name"], arm["name"])] = (config.standing_bonus, config.day_lines)
+            guards[(spec["name"], arm["name"])] = config.guard
             assert config.battle_record and config.parity_plan().day_weights()
     later, field, base = plans[("growth1", "GLa")], plans[("growth1", "Fb")], plans[("signal1", "Ba")]
     assert (base.measure, base.days, base.day_weights(), base.complete, base.every_day) == (
@@ -846,7 +847,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     # The value head is clipped apart from the policy in growth1's arms (and in the arms that train growth1's rule
     # on); A1's arms and growth1t's keep one norm.
     assert {name for (name, arm), apart in aparts.items() if apart and not name.startswith("plancheck")} == {
-        "growth1", "growth1b", "step1", "gather1", "reuse1", "big1-1"}
+        "growth1", "growth1b", "step1", "gather1", "reuse1", "big1-1", "tourcheck"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "step1"} == {"SGa", "SGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "gather1"} == {"PGa", "PGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "reuse1"} == {"RGa", "RGb"}
@@ -1019,3 +1020,55 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert big["contrasts"] == {"standing": [["SGa", "Ga"], ["SGb", "Gb"]]}
     assert {key: value for key, value in standings.items() if value[0]} == {
         ("big1-1", "SGa"): (2.0, True), ("big1-1", "SGb"): (2.0, True)}
+    # tourcheck's two arms are big1-1's Ga on twelve draws of their own, with and without the guard's tour rule.
+    from heroes.game import guard as interaction_guard
+    check = stage.read_spec(REPOSITORY / "experiments/tourcheck.json", artifacts, artifacts / "claude-curriculum")
+    assert [arm["name"] for arm in check["arms"]] == ["TC", "NC"] and check["common"] == big["common"]
+    assert check["arms"][0]["settings"] == big_arms["Ga"]["settings"] + " --tour --keep-game-files"
+    assert check["arms"][1]["settings"] == big_arms["Ga"]["settings"]
+    assert updates[("tourcheck", "TC")] == updates[("tourcheck", "NC")] == updates[("big1-1", "Ga")]
+    assert {key for key, name in guards.items() if interaction_guard.tour(name)} == {("tourcheck", "TC")}
+    assert guards[("tourcheck", "NC")] == guards[("big1-1", "Ga")] == interaction_guard.version(reorders=2,
+                                                                                                useful_windows=True)
+
+
+def test_the_tour_report_pairs_two_arms_by_draw_and_counts_what_the_kept_games_resolved(tmp_path, capsys):
+    import tour_report
+
+    rounds = [[(0.2, 0.4), (0.6, 0.8), (1.5, 1.5)]]
+    write_arm(tmp_path, "T", 10, rounds)
+    write_arm(tmp_path, "N", 10, rounds)
+
+    def counted(scale, walked):
+        def change(record):
+            if record["event"] == "game":
+                record["choices"] = [scale * (record["number"] + 1), 2 * scale * (record["number"] + 1)]
+                record["seconds"] = 10.0 * scale
+                if walked:
+                    record["tour_steps"] = {"red": record["number"] + 1, "blue": 0}
+        return change
+
+    edit_log(tmp_path / "arms/T/log.jsonl", counted(100, True))
+    edit_log(tmp_path / "arms/N/log.jsonl", counted(400, False))
+    engine = tmp_path / "kept" / "game-0000001" / "engine"
+    engine.mkdir(parents=True)
+    records = [{"kind": "result", "result": {"status": "opened", "accepted": True}},
+               {"kind": "context", "context": {"kind": "town", "subject": "town-0", "panel": "overview"}},
+               {"kind": "result", "result": {"status": "recruited", "accepted": True}}]
+    messages = [{"kind": "init"}, {"kind": "message", "player": 0, "seq": 1,
+                                   "message": {"type": "contextual", "records": records}},
+                {"kind": "message", "player": 1, "seq": 2, "message": {"type": "contextual", "records": records[:1]}}]
+    (engine / "contextual-replay.jsonl").write_text("".join(json.dumps(item) + "\n" for item in messages))
+    out = tmp_path / "tour.json"
+    assert tour_report.main([str(tmp_path / "arms/T/log.jsonl"), str(tmp_path / "arms/N/log.jsonl"), "--update", "11",
+                             "--kept", str(tmp_path / "kept"), "--json", str(out)]) == 0
+    report = json.loads(out.read_text())
+    assert report["paired"] == {"draws": 3, "decision_share": 0.25, "seconds_share": 0.25}
+    tour, control = report["tour"], report["control"]
+    assert (tour["seats"], tour["decisions"], control["decisions"]) == (6, 250.0, 1000.0)
+    assert (tour["tour_steps"], control["tour_steps"], control["tour_share"]) == (0.5, None, None)
+    assert (tour["built"], tour["built_mean"], tour["recruited"], tour["recruited_none"], tour["hired"]) == (2.0, 2, 5.0, 1, 0)
+    assert (tour["seconds"], control["seconds"], tour["days"]) == (1000.0, 4000.0, 366)
+    assert report["kept"] == {"games": 1, "statuses": [{"opened": 1, "recruited": 1}, {"opened": 1}],
+                              "windows": [{"town/overview": 1}, {}]}
+    assert "a seat's decisions with the tour as a share of without, median 0.25" in capsys.readouterr().out

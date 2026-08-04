@@ -161,6 +161,25 @@ def test_clipping_the_value_head_apart_reaches_the_update_and_the_log(config):
         assert rest >= 0 and head > 0 and (rest ** 2 + head ** 2) ** 0.5 == pytest.approx(step[-1], rel=1e-4)
 
 
+def test_the_tour_rule_trains_on_python_seats_and_reaches_the_log(config):
+    mx = pytest.importorskip("mlx.core")
+    if not mx.metal.is_available():
+        pytest.skip("the MLX update needs an Apple GPU")
+    from heroes.game import guard
+    # The MLX update by whole games would play on native seats; with the tour the Python seats play (native.seat
+    # refuses the rule, so a game played on them would fail).
+    main(["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--games-per-minibatch", "1",
+          "--legacy", str(config.legacy), "--vcmi", str(config.vcmi), "--game-data", str(config.game_data),
+          "--backend", "mlx", "--reorders", "2", "--useful-windows", "--tour", "--state", str(config.state)])
+    records = _log(config)
+    assert records[0]["guard"] == guard.version(reorders=2, useful_windows=True, tour=True)
+    games = [record for record in records if record["event"] == "game"]
+    assert len(games) == 2 and all(game["status"] != "failed" for game in games)
+    # The fake engine's seats own no town: nothing is walked, and the count says so.
+    assert all(game["tour_steps"] == {"red": 0, "blue": 0} for game in games)
+    assert any(record["event"] == "update" for record in records)
+
+
 def test_mirror_blue_reaches_the_engine_and_the_log(config):
     from pathlib import Path
     from heroes.engine import process

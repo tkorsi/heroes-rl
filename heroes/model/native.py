@@ -160,6 +160,8 @@ def seat(policy, model, producer, seed, guard, record):
     """
     from . import fast
     from ..game import guard as interaction_guard
+    if guard is not None and interaction_guard.tour(guard):
+        raise ValueError("Native seats do not implement the guard's tour rule; Python seats play it")
     lib = fast.library()
     addresses = tuple(ctypes.cast(getattr(lib, name), ctypes.c_void_p).value for name in _ADDRESSES)
     limits = None

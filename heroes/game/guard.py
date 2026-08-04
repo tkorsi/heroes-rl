@@ -38,6 +38,18 @@ decisions):
   be opened again until the visible world changes
 * ``reorders``: swaps and splits between two slots of one and the same army
   per day; moving a stack between armies and merging are not counted
+
+A third rule, ``tour``, coarsens what the policy is asked (journal, 2026-12-12,
+"Coarser actions ..."). Each own town is walked once a day, and again when a
+hero arrives in it: the guard opens it, then its hall, each of its recruitment
+panels and its tavern, one after another, and in a building panel the policy
+opened it builds. Those steps leave the seat one permitted action each. The
+policy still chooses what to build, what and how many to recruit, whom to hire,
+which stacks move between the garrison and a visiting hero, where heroes go and
+when the turn ends. Hero, stack and exchange windows and optional capability
+panels are never opened (an open one may only be closed), stacks are not
+reordered inside one army, and answers to dialogs are left to the policy. Every
+step of a walk is an action the engine offers; nothing is answered for the seat.
 """
 from collections import Counter
 from dataclasses import dataclass
@@ -48,10 +60,10 @@ VERSION = "visible-interaction-budget-hero-relative-stack-cycle-v1"
 NAVIGATION_LIMIT = 2
 MANAGEMENT_LIMIT = 32
 _BUDGETS = ("stack-moves", "windows", "decisions")
-_RULES = ("reorders", "useful-windows")  # after the budgets in a name; "useful-windows" is on or absent (1)
+_RULES = ("reorders", "useful-windows", "tour")  # after the budgets in a name; the last two are on (1) or absent
 
 
-def version(*, stack_moves=None, windows=None, decisions=None, reorders=None, useful_windows=False):
+def version(*, stack_moves=None, windows=None, decisions=None, reorders=None, useful_windows=False, tour=False):
     """The guard's name with these daily budgets and rules: ``VERSION`` itself for the standard guard."""
     name = VERSION
     for label, value in zip(_BUDGETS, (stack_moves, windows, decisions)):
@@ -65,6 +77,8 @@ def version(*, stack_moves=None, windows=None, decisions=None, reorders=None, us
         name += f"+reorders-{reorders}"
     if useful_windows:
         name += "+useful-windows-1"
+    if tour:
+        name += "+tour-1"
     return name
 
 
@@ -76,12 +90,13 @@ def _parsed(name):
         values[label] = int(value) if value.isdigit() else None
     found = (values["stack-moves"] or MANAGEMENT_LIMIT, values["windows"], values["decisions"])
     rules = (values["reorders"], values["useful-windows"] == 1)
+    touring = values["tour"] == 1
     # Only the one spelling ``version`` gives is a name: the same guard never has two.
     if (base != VERSION or 0 in found or 0 in rules[:1] or version(
             stack_moves=found[0], windows=found[1], decisions=found[2], reorders=rules[0],
-            useful_windows=rules[1]) != name):
+            useful_windows=rules[1], tour=touring) != name):
         raise ValueError(f"Unsupported interaction guard {name!r}; this code implements {VERSION}")
-    return found, rules
+    return found, rules, touring
 
 
 def budgets(name):
@@ -92,6 +107,11 @@ def budgets(name):
 def rules(name):
     """``(reorders, useful windows)`` of a guard name: the daily limit or None, and whether the rule is on."""
     return _parsed(name)[1]
+
+
+def tour(name):
+    """Whether a guard name has the tour rule (the module's description). Only the Python seats implement it."""
+    return name is not None and _parsed(name)[2]
 
 
 NAVIGATION_KINDS = frozenset({
@@ -297,6 +317,37 @@ def _swapped_layouts(layout, armies):
     return _SWAPPED[cache_key][1]
 
 
+TOUR_LIMIT = 4  # walks of one town a day; past it the town counts as walked (a window the engine keeps closing)
+
+
+def _tour_key(action):
+    """The identity of a step of the tour: kind, subject, panel and selection."""
+    return (action.kind, action.subject or "", action.panel or "", action.selection or "")
+
+
+def _visitors(observation, town):
+    """The heroes visiting ``town`` (standing on it, not in its garrison), as a frozenset of handles."""
+    place = next((item.position for item in observation.towns if item.handle == town), None)
+    return frozenset(hero.handle for hero in observation.heroes if hero.position == place and not hero.in_garrison)
+
+
+def _tour_action(step, schema):
+    """The action of a step of the tour (``_tour_key``)."""
+    kind, subject, panel, selection = step
+    return c.Action(kind, subject, panel=panel or None, selection=selection or None, schema=schema)
+
+
+def _tour_panels(offers):
+    """The town panels a walk opens, in its order: the hall, each recruitment panel, the tavern; as (panel key, step)."""
+    town, controls = offers.context.subject, offers.panel.controls if offers.panel is not None else ()
+    found = [(("hall",), ("open_panel", town, "hall", "")) for control in controls if control.panel == "hall"][:1]
+    recruitment = [control for control in controls if control.panel == "recruitment"]
+    found += [(("recruitment", str(index)), ("open_panel", town, "recruitment", control.ref))
+              for index, control in enumerate(recruitment)]
+    found += [(("tavern",), ("open_panel", town, "tavern", "")) for control in controls if control.panel == "tavern"][:1]
+    return found
+
+
 @dataclass(frozen=True)
 class GuardSupport:
     blocked_navigation: tuple[tuple[str, ...], ...] = ()
@@ -309,6 +360,8 @@ class GuardSupport:
     exhausted: bool = False  # the seat is past its daily decision budget
     blocked_reorders: tuple[str, ...] = ()  # armies past their daily swaps within themselves
     useful_windows: bool = False  # a building is opened only while it can be built
+    tour: bool = False  # the tour rule (the module's description)
+    tour_step: tuple[str, ...] | None = None  # the walk's next step, the one permitted action (``_tour_key``)
 
     def permits(self, action, observation, offers):
         kind = action.kind if type(action) is c.Action else None
@@ -339,6 +392,10 @@ class GuardSupport:
                     return False
         if not offers.permits(action):
             return False
+        if self.tour and not _mandatory(offers):
+            verdict = self._tour_permits(action, offers)
+            if verdict is not None:
+                return verdict
         if _mandatory(offers) or action.kind in ("close", "back", "close_capability"):
             return True
         if self.exhausted:
@@ -367,6 +424,30 @@ class GuardSupport:
             return False  # no hero can be hired here now, whichever is looked at
         key = nav_key(action, observation, offers)
         return key not in self.blocked_navigation and (key is None or key[1] not in self.blocked_window_subjects)
+
+    def _tour_permits(self, action, offers):
+        """Under the tour rule: True or False when the rule decides, None when the other rules do."""
+        kind, context = action.kind, offers.context
+        if self.tour_step is not None:
+            # A step of the walk is the only choice, whatever the other rules would say of the navigation.
+            return _tour_key(action) == self.tour_step
+        if context.kind == "map":
+            return None if kind in ("move_to", "end_turn") else False
+        if context.kind != "town":
+            return kind in ("close", "back", "close_capability")  # windows the walk never opens: only the way out
+        panel = context.panel
+        if panel == "overview":
+            if kind in ("close", "swap_garrison", "transfer_stack"):
+                return None
+            if kind in _ARRANGEMENTS:
+                # Stacks move between the garrison and a visiting hero; one army is not reordered.
+                left, _ = c.army_slot(offers.armies or (), action.selection)
+                right, _ = c.army_slot(offers.armies or (), action.destination)
+                return None if left is not None and right is not None and left.subject != right.subject else False
+            return False  # the panels were opened by the walk; stack windows are not opened
+        allowed = {"hall": ("open_building", "back"), "recruitment": ("select_recruit", "recruit", "back"),
+                   "tavern": ("select_hero", "hire_hero", "back"), "building": ("construct", "back")}
+        return None if kind in allowed.get(panel, ("back",)) else False
 
     def _repeats_command(self, action, observation, offers):
         return (self.previous_command is not None and self.previous_command[0] == action.kind
@@ -476,6 +557,15 @@ class Tracker:
         self.management_limit, self.window_limit, self.decision_limit = (
             (MANAGEMENT_LIMIT, None, None) if version is None else budgets(version))
         self.reorder_limit, self.useful_windows = (None, False) if version is None else rules(version)
+        self.tour = tour(version)
+        self.toured = {}  # town -> the heroes visiting it when its walk ended, for the towns walked today
+        self.tours = Counter()  # walks started today, by town
+        self.present = {}  # town -> the heroes visiting it at the seat's last decision on the map or the walk's end
+        self.tour_town = None  # the town whose window is open, and the panels its walk opened
+        self.tour_opened = set()
+        self.tour_forced = None  # the step forced at the decision being answered
+        self.tour_refused = set()  # steps the engine did not accept today: they are not forced again
+        self.tour_steps = 0  # decisions whose one permitted action was a step of the walk, over the game
         self.reorders = Counter()  # swaps inside one army today, by army
         self.empty_windows = set()  # navigation that showed a window with nothing to do, since the last progress
         self.navigated = None  # the navigation key of the action consumed last
@@ -498,6 +588,42 @@ class Tracker:
         self.consumed = False
         self.epoch = 0
         self.action_epoch = None
+
+    def _tour_step(self, frame):
+        """The walk's next step at a decision (``_tour_key``), or None where the policy chooses."""
+        offers, observation = frame.offers, frame.observation
+        context = offers.context
+        if _mandatory(offers):
+            return None
+        if context.kind == "map":
+            self.tour_town, self.tour_opened = None, set()
+            steps = []
+            for town in offers.town_refs:
+                visitors = _visitors(observation, town)
+                if visitors - self.present.get(town, frozenset()):
+                    self.toured.pop(town, None)  # a hero arrived: the town is walked again
+                self.present[town] = visitors
+                if town not in self.toured and self.tours[town] < TOUR_LIMIT:
+                    steps.append(("open_town", town, "", ""))
+        elif context.kind != "town":
+            return None
+        else:
+            town = context.subject
+            if self.tour_town != town:
+                self.tour_town, self.tour_opened = town, set()
+            if context.panel == "overview":
+                # A panel the useful-windows rule saw empty since the last progress is not opened again.
+                steps = [step for panel, step in _tour_panels(offers) if panel not in self.tour_opened
+                         and ("open_panel", town, *panel) not in self.empty_windows]
+            elif context.panel == "building":
+                building = offers.panel.building
+                steps = [("construct", town, "", building.ref) if building.status == "allowed"
+                         else ("back", town, "", "")]
+            else:
+                steps = []
+        # A step is only ever an action the engine offers now and has not refused today; otherwise the policy chooses.
+        return next((step for step in steps if step not in self.tour_refused
+                     and offers.permits(_tour_action(step, offers.schema))), None)
 
     def _progress(self):
         self.navigation.clear()
@@ -523,6 +649,9 @@ class Tracker:
             self.windows.clear()
             self.reorders.clear()
             self.decisions = 0
+            self.toured.clear()
+            self.tours.clear()
+            self.tour_refused.clear()
             self._progress()
         if frame.observation is not None:
             world = _world(frame.observation)
@@ -548,6 +677,8 @@ class Tracker:
                 navigation.update(("open_town", subject) for subject in frame.offers.town_refs)
             self.army_layouts.add(_army_layout(frame.observation, frame.offers.armies or ()))
             blocked_swaps = _blocked_swaps(frame.observation, frame.offers, self.army_layouts)
+            step = self.tour_forced = self._tour_step(frame) if self.tour else None
+            self.tour_steps += step is not None
             return GuardSupport(
                 tuple(sorted(navigation)),
                 tuple(sorted(subject for subject, count in self.management.items() if count >= self.management_limit)),
@@ -557,7 +688,7 @@ class Tracker:
                 self.decision_limit is not None and self.decisions >= self.decision_limit,
                 () if self.reorder_limit is None else
                 tuple(sorted(subject for subject, count in self.reorders.items() if count >= self.reorder_limit)),
-                self.useful_windows)
+                self.useful_windows, self.tour, step)
         if frame.kind == "submitted":
             self.action = frame.action
         elif frame.kind == "consumed":
@@ -571,6 +702,12 @@ class Tracker:
                                   if self.action.kind == "move_to" else None)
             key = nav_key(self.action, obs, offers)
             self.navigated = key
+            if self.tour and self.action.kind == "open_panel" and offers.context.kind == "town":
+                found = {step: panel for panel, step in _tour_panels(offers)}.get(_tour_key(self.action))
+                if found is not None:
+                    self.tour_opened.add(found)
+            if self.tour and self.action.kind == "open_town":
+                self.tours[self.action.subject] += 1  # bounds the walks of a town whose window does not stay open
             if key is not None:
                 self.navigation[key] += 1
                 self.windows[key[1]] += 1
@@ -587,11 +724,17 @@ class Tracker:
             self._progress()
         elif frame.kind == "result" and self.action is not None and self.consumed:
             result = frame.result
+            if self.tour and not result.accepted and self.tour_forced == _tour_key(self.action):
+                self.tour_refused.add(self.tour_forced)
             if result.accepted:
                 # Only a resolved player choice advances this cooldown. Changes
                 # in the visible world may reset the separate navigation budget.
                 self.town_reopen_blocked = (self.action.kind == "close" and result.status == "closed"
                                             and self.decision.offers.context.kind == "town")
+                if self.tour and self.town_reopen_blocked:
+                    town = self.decision.offers.context.subject
+                    self.toured[town] = self.present[town] = _visitors(self.decision.observation, town)
+                    self.tour_town, self.tour_opened = None, set()
             if (result.accepted and (result.status in ("built", "recruited", "hired", "upgraded")
                     or result.status == "capability_applied" and self.action.kind in
                         ("trade_resource", "buy_artifact", "choose_level_up"))):

@@ -241,8 +241,9 @@ def worker(config, pipe, trainer):
     threading.Thread(target=_end_with_trainer, args=(trainer,), daemon=True).start()
     engine = config.engine()
     # Native seats play exactly as the Python ones do; they record only the arrays of the update by whole games.
+    from .game import guard as interaction_guard
     native_seats = (config.backend == "mlx" and config.ppo.games_per_minibatch is not None and config.opponent is None
-                    and NativeEnv.usable(engine))
+                    and NativeEnv.usable(engine) and not interaction_guard.tour(config.guard))  # tour: Python only
     env = (NativeEnv if native_seats else Env)(engine, config.limits)
     model = loaded = weights = None
 
@@ -596,6 +597,7 @@ class Batch:
                        gold_mine_captures=(dict(zip(COLORS, game.gold_mine_captures))
                                            if game.gold_mine_captures is not None else None),
                        **({} if game.mechanics is None else {"mechanics": dict(zip(COLORS, game.mechanics))}),
+                       **({} if game.tour is None else {"tour_steps": dict(zip(COLORS, game.tour))}),
                        **({} if not self.config.defeat_penalty else {"defeats": game.defeats}),
                        **({} if not self.config.gathering_bonus else {"gathering": game.gathering}),
                        **({} if not self.config.growth_bonus else {"growth": game.growth}),
