@@ -21823,3 +21823,96 @@ the rewards stay as they are.
 - The parent was trained without the tour. The check describes the mechanics, not what a policy trained with the tour
   would do.
 - big1-1 runs at the same time. The check's times compare only its own two arms.
+- *Started* at 01:44:00 EET through `launchd_run.sh`, labels `local.heroes.tourcheck` (training) and
+  `local.heroes.tourcheckev` (follow-up). The source is the frozen `src-tourcheck` (92 files, commit `e10544f6e6f3`).
+  Both arms' `latest.json` name the registered parent's weights (`8b3dbb37…`). TC's settings carry `--tour` and
+  `--keep-game-files`, NC's neither. `tourcheck` was added to `chain/active.txt`.
+
+### 2026-12-12 — tourcheck observed: a third of the decisions and seven times the KL; tour1 registered (before its first game)
+
+**tourcheck, observed** (01:44:00–01:47:40; `stages/tourcheck`; `analysis/tour_report.json` from
+`tour_report.py TC NC --update 2121 --kept TC/kept-games`).
+- Both arms played their 12 games with none failed, and both updates ran (4 optimizer steps; the first-step check
+  passed).
+- Per seat per game, medians over 24 seats:
+
+  | | TC (tour) | NC |
+  | --- | --- | --- |
+  | Decisions | 9,666 | 25,146 |
+  | Steps of the walk | 1,441 (16.7% of the decisions) | – |
+  | Buildings | 6 (mean 7.8) | 8 (mean 11.2) |
+  | Creatures recruited | 938 (none in 2 seats) | 1,096 (none in 1) |
+  | Hero hires | 8 | 12.5 |
+  | Seconds per game | 49 | 35 |
+
+- Paired by draw, a seat's decisions with the tour were a median 0.33 of those without it, and a game took 1.30 times
+  as long.
+- The update with the tour moved the policy seven times as far: approximate KL 0.0037 against 0.0005, clip fraction
+  0.039 against 0.0045. It had 209,090 samples against 668,277 and took 10 s against 17 s.
+- No TC game reopened an empty window; NC's games did so 8,942 times.
+- In TC's kept games the seats were shown town panels and the map only. Swaps were 57% (player 0) and 44%
+  (player 1) of the resolved actions; there was no `transfer_stack` at all. The policy moved troops between garrison
+  and hero by swaps, up to the 32 stack moves a day the guard allows.
+- *The gates.* (1) No failed game, and the update ran. (2) 0.33 is at most half. A game took 1.30 times, under three
+  times: the walk stays in the Python seats.
+- *The follow-up stopped* on a validity problem of the training readout: "TC update 2121: Adam counted 0 steps for
+  4". In TC's checkpoint, the one parameter whose Adam step count stayed at 1480 is `window_memory.weight`, a scalar
+  that weights the memory of reopened empty windows. No TC game reopened one, so no decision reached the weight and
+  it had no gradient; every other parameter took the four steps. This is not a training fault. The check had no
+  benchmark to run, so the stop cost nothing.
+  - *Fixed in the code:* the update record now names the parameters that did not step (`adam_unstepped`). The
+    readout accepts only `window_memory.weight`, and only when the round's games reopened no empty window, the weight
+    is unchanged and every other parameter took every step. Anything else is still a problem. Two tests cover this.
+- *Reading.* The walk runs in the real engine. It cut a seat's decisions to a third and made one update move the
+  policy seven times as far. The parent was never trained with the tour; with it, it built and recruited a little
+  less. Most of what the walk freed went into swaps between garrison and hero.
+
+**tour1, registered before its first game.**
+- *The question.* Does training with coarser actions bring a policy closer to Nullkiller than the adopted rule G,
+  from the same parents and on the same job draws?
+- *Arms* (`experiments/tour1-1.json`): Ta and Tb are big1-1's Ga and Gb (long2-1's Ga and Gb at 2120, rule G) with
+  `--tour --stack-moves 4`.
+  - They use big1-1's seed base and seed offsets, so each tour arm plays its control's job draws. big1-1's Ga and Gb,
+    already training, are the controls. Their games differ from round 1 on, since the guard differs.
+  - The stage has 12 rounds of 100 games, from 2120 to 2132, 12 game slots and one update at a time, beside big1.
+- *Why four stack moves a day.* Under the tour, swaps took about half of a seat's actions (above). On 2026-12-03 a
+  budget of 4 stack moves alone left a frozen policy's economy no worse than the standard guard, on the same draws.
+  It had 1,766 buildings against 1,546, 341,953 creatures against 242,168, and a median day-14 army of 5,116 against
+  4,754. The arms therefore differ from their controls in two settings, the tour and the budget. A result belongs to
+  the two together.
+- *The benchmark* at 2132: Ta-2132 and Tb-2132 against Nullkiller on the fixed plan, as big1's (plan seed
+  2026130201, 118 maps from both sides), under the guard they train with
+  (`…+stack-moves-4+reorders-2+useful-windows-1+tour-1`). The controls are benchmarked under theirs, so the contrast
+  compares agents, a policy with its guard, which is what the goal asks of one.
+- *The reading.* It runs once both stages' evaluations at 2132 exist:
+
+  ```
+  gates.py big1-1/evals/nk-2026130201-Ga-2132 big1-1/evals/nk-2026130201-Gb-2132
+      tour1-1/evals/nk-2026130201-Ta-2132 tour1-1/evals/nk-2026130201-Tb-2132
+      --contrast tour=Ta-2132:Ga-2132,Tb-2132:Gb-2132
+  ```
+
+  - The primary measures are big1's: at or above parity on day 14 (+), on day 28 (+), and Nullkiller won before
+    day 14 (−).
+  - A measure *helps* at p < 0.017 (the pooled sign test) when both pairs point the same way. It *harms* at p < 0.05,
+    with both pairs the same way.
+- *The rule, as big1's.*
+  - A validity problem or a stopped follow-up ends the stage.
+  - Otherwise the tour arms go on for 12 more rounds at a time (`stage.py extend`). Each segment is read against
+    big1's Ga and Gb at the same update; if big1 has stopped, a continuation of Ga and Gb alone is registered first.
+  - The same primary measure harmed at two consecutive segments stops it.
+  - At 2168 the tour is adopted if a measure helps and none harms.
+  - There is no chain script, because the controls live in another stage; each extension is started by hand from the
+    reading.
+- *Described, not decisive:*
+  - wins, losses and Nullkiller towns taken;
+  - "recruited anything" and "no hero at day 7";
+  - in training, each seat's decisions and walk steps, buildings, recruits and hires, and the KL of every update.
+- *Limits.*
+  - Two settings change at once.
+  - The controls' games are other games from round 1 on.
+  - The tour plays on the Python seats.
+  - Both stages share the machine, so their times are not a speed measurement.
+- *Tested before the start.* `python -m pytest`: 257 passed in 328 s. The spec test checks that Ta and Tb are
+  big1-1's Ga and Gb with `--tour --stack-moves 4`, on their parents and seeds, and that their benchmark uses the
+  guard they train with.

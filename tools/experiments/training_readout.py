@@ -271,7 +271,16 @@ def check(arm, starts, games, updates, parent, expected_games, failed_allowed=0)
             said.append("no optimizer step")
         before, after = update.get("adam_steps_before"), update.get("adam_steps_after")
         if before and after and after[0] - before[0] != update.get("optimizer_steps"):
-            said.append(f"Adam counted {after[0] - before[0]} steps for {update.get('optimizer_steps')}")
+            # The one parameter allowed not to step: the window memory's weight, in an update whose games reopened no
+            # empty window (the guard's tour), so that nothing reached it; every other parameter took every step.
+            repeats = sum(sum((game.get("window_repeats") or {}).values()) for game in admitted)
+            if (update.get("adam_unstepped") == ["window_memory.weight"] and not repeats
+                    and after[-1] - before[-1] == update.get("optimizer_steps")
+                    and update.get("window_memory_weight_after") == update.get("window_memory_weight_before")):
+                notes.append(f"{arm} update {number}: the window memory's weight had no gradient (no game reopened an "
+                             f"empty window), and Adam did not count its steps")
+            else:
+                said.append(f"Adam counted {after[0] - before[0]} steps for {update.get('optimizer_steps')}")
         if update.get("initial_check") is not None and not update["initial_check"].get("passed"):
             said.append("the first-step check did not pass")
         if previous is not None and update.get("weights_before") != previous:

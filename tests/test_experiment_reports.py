@@ -118,6 +118,46 @@ def test_the_training_readout_reports_an_update_that_is_not_valid(tmp_path, caps
     assert "A and C round 2: the same seed and other job draws" in printed
 
 
+def test_only_the_window_memory_may_miss_adam_steps_and_only_when_no_window_was_reopened(tmp_path, capsys):
+    import training_readout
+
+    rounds = [[(0.2, 0.4), (0.6, 0.8)]]
+    for arm in ("T", "U", "V"):
+        write_arm(tmp_path, arm, 10, rounds)
+
+    def lagging(name, repeats):
+        def change(record):
+            if record["event"] == "update":  # every parameter took the 20 steps but one, which took none
+                record.update(adam_steps_after=[0, 20], adam_unstepped=[name], window_memory_weight_before=0.04,
+                              window_memory_weight_after=0.04)
+            if record["event"] == "game":
+                record["window_repeats"] = {"red": repeats, "blue": 0}
+        return change
+
+    edit_log(tmp_path / "arms/T/log.jsonl", lagging("window_memory.weight", 0))  # the guard's tour: allowed
+    edit_log(tmp_path / "arms/U/log.jsonl", lagging("value.bias", 0))
+    edit_log(tmp_path / "arms/V/log.jsonl", lagging("window_memory.weight", 1))
+    out = tmp_path / "out.json"
+    assert training_readout.main([str(tmp_path), "--parent-updates", "10", "--games", "2", "--json", str(out)]) == 1
+    problems = json.loads(out.read_text())["problems"]
+    assert problems == ["U update 11: Adam counted 0 steps for 20", "V update 11: Adam counted 0 steps for 20"]
+    assert "T update 11: the window memory's weight had no gradient" in capsys.readouterr().out
+
+
+def test_adam_steps_are_named_per_parameter_and_one_no_gradient_reached_keeps_its_count():
+    import torch
+    from heroes.train import _adam_step_of
+
+    model = torch.nn.Module()
+    model.used, model.idle = torch.nn.Parameter(torch.ones(2)), torch.nn.Parameter(torch.ones(1))
+    optimizer = torch.optim.Adam(model.parameters(), lr=0.1)
+    for both in (True, False, False):
+        optimizer.zero_grad(set_to_none=True)
+        ((model.used ** 2).sum() + ((model.idle ** 2).sum() if both else 0)).backward()
+        optimizer.step()
+    assert _adam_step_of(model, optimizer) == {"used": 3, "idle": 1}
+
+
 def test_a_failed_game_that_was_replaced_is_a_note_within_the_allowance(tmp_path, capsys):
     import training_readout
 
@@ -847,7 +887,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     # The value head is clipped apart from the policy in growth1's arms (and in the arms that train growth1's rule
     # on); A1's arms and growth1t's keep one norm.
     assert {name for (name, arm), apart in aparts.items() if apart and not name.startswith("plancheck")} == {
-        "growth1", "growth1b", "step1", "gather1", "reuse1", "big1-1", "tourcheck"}
+        "growth1", "growth1b", "step1", "gather1", "reuse1", "big1-1", "tourcheck", "tour1-1"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "step1"} == {"SGa", "SGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "gather1"} == {"PGa", "PGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "reuse1"} == {"RGa", "RGb"}
@@ -1027,9 +1067,26 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert check["arms"][0]["settings"] == big_arms["Ga"]["settings"] + " --tour --keep-game-files"
     assert check["arms"][1]["settings"] == big_arms["Ga"]["settings"]
     assert updates[("tourcheck", "TC")] == updates[("tourcheck", "NC")] == updates[("big1-1", "Ga")]
-    assert {key for key, name in guards.items() if interaction_guard.tour(name)} == {("tourcheck", "TC")}
+    assert {key for key, name in guards.items() if interaction_guard.tour(name)} == {
+        ("tourcheck", "TC"), ("tour1-1", "Ta"), ("tour1-1", "Tb")}
     assert guards[("tourcheck", "NC")] == guards[("big1-1", "Ga")] == interaction_guard.version(reorders=2,
                                                                                                 useful_windows=True)
+    # tour1-1's arms are big1-1's Ga and Gb with the tour and four stack moves a day, on their job draws (big1-1's Ga
+    # and Gb are the controls), and their benchmark uses the guard they train with.
+    tour = stage.read_spec(REPOSITORY / "experiments/tour1-1.json", artifacts, artifacts / "claude-curriculum")
+    assert [arm["name"] for arm in tour["arms"]] == ["Ta", "Tb"]
+    for name, control in (("Ta", "Ga"), ("Tb", "Gb")):
+        arm = next(arm for arm in tour["arms"] if arm["name"] == name)
+        assert arm["settings"] == big_arms[control]["settings"] + " --tour --stack-moves 4"
+        assert (arm["parent"], arm.get("seed_offset", 0)) == (big_arms[control]["parent"],
+                                                              big_arms[control].get("seed_offset", 0))
+        assert updates[("tour1-1", name)] == updates[("big1-1", control)]
+        assert plans[("tour1-1", name)] == plans[("big1-1", control)]
+        assert guards[("tour1-1", name)] == interaction_guard.version(**tour["evaluate"]["guard"]) == (
+            interaction_guard.version(stack_moves=4, reorders=2, useful_windows=True, tour=True))
+    assert (tour["seed_base"], tour["rounds"], tour["games"]) == (big["seed_base"], big["rounds"], big["games"])
+    assert (tour["common"], tour["vcmi"], tour["readout"]) == (big["common"], big["vcmi"], big["readout"])
+    assert {**tour["evaluate"], "guard": big["evaluate"]["guard"]} == big["evaluate"] and tour["contrasts"] == {}
 
 
 def test_the_tour_report_pairs_two_arms_by_draw_and_counts_what_the_kept_games_resolved(tmp_path, capsys):

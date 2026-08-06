@@ -694,6 +694,14 @@ def _adam_steps(optimizer):
     return sorted({int(entry["step"]) for entry in optimizer.state_dict()["state"].values() if "step" in entry})
 
 
+def _adam_step_of(model, optimizer):
+    """Each parameter's Adam step count, by the parameter's name; a parameter without Adam state is left out."""
+    names = {id(parameter): name for name, parameter in model.named_parameters()}
+    return {names.get(id(parameter), f"{group_index}.{index}"): int(optimizer.state[parameter]["step"])
+            for group_index, group in enumerate(optimizer.param_groups) for index, parameter in enumerate(group["params"])
+            if parameter in optimizer.state and "step" in optimizer.state[parameter]}
+
+
 class _UpdateTurn:
     """A fixed number of updates at a time on this machine's GPU, among the training runs that name the same lock.
 
@@ -819,6 +827,7 @@ def _train(config, games, update_policy, fresh, out, seed=None):
                 with open(os.path.join(keep, f"update-{update:06d}.pkl"), "wb") as stream:
                     pickle.dump(trajectories, stream, protocol=pickle.HIGHEST_PROTOCOL)
             # What the update started from and what it trained on, for whoever checks the round afterwards.
+            stepped_before = _adam_step_of(state.model, state.optimizer)
             audit = {"weights_before": weights_sha256(state.model), "adam_steps_before": _adam_steps(state.optimizer),
                      "window_memory_weight_before": state.model.window_memory.weight.item(),
                      "played_with": sorted({str(game.weights) for game in batch}), "trajectories": len(trajectories),
@@ -848,6 +857,12 @@ def _train(config, games, update_policy, fresh, out, seed=None):
             audit.update(weights_after=weights_sha256(state.model), adam_steps_after=_adam_steps(state.optimizer),
                          window_memory_weight_after=state.model.window_memory.weight.item(),
                          steps=report.steps, initial_check=report.initial_check)
+            # A parameter no decision of the batch reached has no gradient, and Adam does not count its steps: under the
+            # guard's tour no empty window is reopened, so the window memory's weight is never used (journal, 2026-12-12).
+            unstepped = sorted(name for name, step in _adam_step_of(state.model, state.optimizer).items()
+                               if name in stepped_before and step == stepped_before[name])
+            if unstepped and report.optimizer_steps:
+                audit["adam_unstepped"] = unstepped
             state.progress = {"updates": update, "games": state.progress["games"] + len(batch),
                               "decisions": state.progress["decisions"] + report.samples,
                               "optimizer_steps": state.progress["optimizer_steps"] + report.optimizer_steps}
