@@ -21916,3 +21916,15 @@ the rewards stay as they are.
 - *Tested before the start.* `python -m pytest`: 257 passed in 328 s. The spec test checks that Ta and Tb are
   big1-1's Ga and Gb with `--tour --stack-moves 4`, on their parents and seeds, and that their benchmark uses the
   guard they train with.
+
+### 2026-12-12 — tour1-1 launched (under the instruction of 00:47)
+
+- *Prepared* by `stage.py prepare experiments/tour1-1.json --commit HEAD`, commit `42c6cec`. The frozen source is
+  `src-tour1-1` (92 files, `42c6cec7a76d`). Read before the start:
+  - Ta's and Tb's settings end in `--tour --stack-moves 4`;
+  - the seed base is 2026130524, and Tb's seed offset is 200;
+  - Ta's weights are long2-1's Ga at 2120 (`8b3dbb37…`), Tb's are long2-1's Gb at 2120 (`57d304ee…`);
+  - the benchmark at 2132 uses the guard `{stack_moves 4, reorders 2, useful_windows, tour}`.
+- *Started* at 01:59:02 EET through `launchd_run.sh`, labels `local.heroes.tour1-1` (training) and
+  `local.heroes.tour1-1ev` (follow-up), beside big1-1 (then at update 2122–2123). `tour1-1` was added to
+  `chain/active.txt`.
