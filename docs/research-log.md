@@ -21928,3 +21928,16 @@ the rewards stay as they are.
 - *Started* at 01:59:02 EET through `launchd_run.sh`, labels `local.heroes.tour1-1` (training) and
   `local.heroes.tour1-1ev` (follow-up), beside big1-1 (then at update 2122–2123). `tour1-1` was added to
   `chain/active.txt`.
+- *Observed: round 1 (update 2121), 01:59–02:10.*
+  - Neither arm had a failed game.
+  - Results (red / blue wins / day limit): Ta 9/12/79, Tb 15/10/75.
+  - A seat's decisions, median: Ta 5,428 and Tb 4,302, against 27,941 and 21,524 for big1-1's Ga and Gb in their
+    round 1 on the same draws. Steps of the walk, median: 1,471 and 1,104.
+  - The updates had 1.22 M and 0.98 M samples, against 5.81 M for big1-1's arms.
+  - Ta's approximate KL was 0.0063 over the full 20 steps. Tb's was 0.090: the target-KL rule ended its update after
+    one epoch (10 steps).
+  - The first-step check recomputed the games' log-probabilities to within 1e-5 in both arms. The learner thus
+    applies the guard's mask as the games did, and the KL is the policy's own movement.
+  - In each arm the one parameter that did not step was `window_memory.weight`, with no window reopened: the case the
+    readout accepts.
+  - Seats that recruited nothing: Ta 34 of 200, Tb 59 of 200, against 21 and 54 for big1-1's Ga and Gb.
