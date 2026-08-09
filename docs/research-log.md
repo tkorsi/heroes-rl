@@ -21941,3 +21941,15 @@ the rewards stay as they are.
   - In each arm the one parameter that did not step was `window_memory.weight`, with no window reopened: the case the
     readout accepts.
   - Seats that recruited nothing: Ta 34 of 200, Tb 59 of 200, against 21 and 54 for big1-1's Ga and Gb.
+- *Correction to the bullet above.* big1-1's updates at 2121 had 5.81 M samples (Ga) and 4.52 M (Gb), not 5.81 M
+  each.
+- *A check before the benchmark at 2132 (registered before it ran).*
+  - No benchmark has yet played the walk. tourcheck ran none, and the tests' scripted engine shows no town to walk.
+  - By the code, the benchmark (`nullkiller.py`) builds the same Python seat as training (`actor.Seat`, whose encoder
+    reads the rule from the guard's name). It receives `--guard` from `stage.py after` with tour1-1's guard.
+  - If a benchmark game fails, the follow-up stops, and by the rule above that ends the stage. So two benchmark games
+    are played first: Ta at 2121, the plan's first map from both sides, with the benchmark's settings and the guard
+    `…+stack-moves-4+reorders-2+useful-windows-1+tour-1`. They use the stage's frozen source, through `launchd_run.sh`
+    (label `local.heroes.toursmoke`), and write to `claude-curriculum/analysis/tour-nk-smoke`.
+  - *Passes* if neither game fails. The seat's decisions per game day should be of the order seen in tour1-1's
+    training, not the control's. Nothing in this check is a strength reading.
