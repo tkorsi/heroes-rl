@@ -178,7 +178,8 @@ class Config:
         return Engine(self.vcmi, self.game_data, self.game_map, replay_ledger=self.keep_game_files,
                       mirrored=(1,) if self.mirror_blue else (), seat_relative=self.seat_relative,
                       battle_record=self.battle_record, day_lines=self.day_lines, stack_sizes=self.stack_sizes,
-                      threat_levels=self.threat_levels, economy=bool(self.economy_bonus))
+                      threat_levels=self.threat_levels, economy=bool(self.economy_bonus),
+                      hero_threats=guard.fights(self.guard) > 0)
 
     def parity_plan(self):
         """What the start-of-day record is used for (heroes.parity.Plan); None without the record."""

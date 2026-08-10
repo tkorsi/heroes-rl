@@ -150,10 +150,12 @@ def _config(arguments):
     touring = bool(getattr(arguments, "tour", False))
     targeting = bool(getattr(arguments, "targets", False))
     resting = getattr(arguments, "restless", None) or 0
-    if useful_windows or touring or targeting or resting or any(value is not None for value in budgets.values()):
+    fighting = getattr(arguments, "fights", None)
+    if (useful_windows or touring or targeting or resting or fighting is not None
+            or any(value is not None for value in budgets.values())):
         from .game import guard
         changes["guard"] = guard.version(**budgets, useful_windows=useful_windows, tour=touring, targets=targeting,
-                                         restless=resting)
+                                         restless=resting, fights=fighting)
     ppo = {name: getattr(arguments, name) for name in ("windows_per_minibatch", "windows_per_game", "learning_rate",
                                                          "games_per_minibatch", "epochs", "target_kl", "step_kl_stop",
                                                          "adam_update_limit", "value_trunk", "momentum",
@@ -250,6 +252,11 @@ def main(argv=None):
                                       "movement left has not tried a move today and has a permitted target; "
                                       "with 2, a hero in one of the seat's towns while an enemy hero is in view may "
                                       "stay (heroes.game.guard; Python seats only)")
+            command.add_argument("--fights", type=int, choices=range(2, 13), metavar="LEVEL",
+                                 help="no hopeless fights: a hero may not be moved onto a visible neutral stack whose "
+                                      "threat level against it, as VCMI's popup names it (2 'very weak' to 12 "
+                                      "'impossible'), is LEVEL or more, nor next to one; needs an engine that sends "
+                                      "each hero's levels (heroes.game.guard; Python seats only)")
             command.add_argument("--games-per-minibatch", type=int,
                                  help="trajectories per optimizer step, 0 for every one of the batch (default 10): "
                                       "a step uses all loss windows of its games; a game gives one trajectory, "

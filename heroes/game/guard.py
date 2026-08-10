@@ -76,6 +76,19 @@ town has to leave it every day, and Nullkiller took towns left empty. Under the
 second, a hero standing in one of the seat's own towns while an enemy hero is in
 view need not move: the policy may hold the town or leave it. When no enemy
 hero is in view, every hero still tries a move a day.
+
+A sixth rule, ``fights``, keeps heroes out of fights they cannot win (journal,
+2026-12-13, "fights ..."). On the benchmark the policies' heroes lost every
+fight against a neutral stack that VCMI's popup names "challenging" or worse
+against them, and nine in ten of those it names "much stronger". With the rule
+at level L a hero may not be moved onto a visible neutral stack whose threat
+level against that very hero is L or more, nor onto the eight tiles around it,
+where the stack would attack it (VCMI's guard zone: a path stops at the first
+guarded tile, so these are the only moves that start such a fight). The levels
+are those of the popup, 1 "effortless" to 12 "impossible", which a player sees
+for the selected hero; the engine sends them for each hero of the seat on the
+map (``ObjectView.threats``, EXPLORER_RL_HERO_THREAT=1). The policy is not shown
+them. A hero with no other target counts as having none under the restless rule.
 """
 from collections import Counter
 from dataclasses import dataclass
@@ -86,12 +99,13 @@ VERSION = "visible-interaction-budget-hero-relative-stack-cycle-v1"
 NAVIGATION_LIMIT = 2
 MANAGEMENT_LIMIT = 32
 _BUDGETS = ("stack-moves", "windows", "decisions")
-_RULES = ("reorders", "useful-windows", "tour", "targets", "restless")  # after the budgets in a name
+_RULES = ("reorders", "useful-windows", "tour", "targets", "restless", "fights")  # after the budgets in a name
 HERO_OBJECT = 34  # VCMI's object id of a hero (heroes.mechanics.HERO)
+MONSTER_OBJECT = 54  # VCMI's object id of a neutral stack (Obj::MONSTER)
 
 
 def version(*, stack_moves=None, windows=None, decisions=None, reorders=None, useful_windows=False, tour=False,
-            targets=False, restless=False):
+            targets=False, restless=False, fights=None):
     """The guard's name with these daily budgets and rules: ``VERSION`` itself for the standard guard."""
     name = VERSION
     for label, value in zip(_BUDGETS, (stack_moves, windows, decisions)):
@@ -113,6 +127,10 @@ def version(*, stack_moves=None, windows=None, decisions=None, reorders=None, us
         if restless is not True and (type(restless) is not int or restless not in (1, 2)):
             raise ValueError("The restless rule has the forms 1 and 2")
         name += f"+restless-{int(restless)}"
+    if fights is not None:
+        if type(fights) is not int or not 2 <= fights <= c.THREAT_LEVELS:
+            raise ValueError(f"The fights rule takes a threat level from 2 to {c.THREAT_LEVELS}")
+        name += f"+fights-{fights}"
     return name
 
 
@@ -126,12 +144,13 @@ def _parsed(name):
     rules = (values["reorders"], values["useful-windows"] == 1)
     touring, targeting = values["tour"] == 1, values["targets"] == 1
     resting = values["restless"] if values["restless"] in (1, 2) else 0
+    fighting = values["fights"] if values["fights"] in range(2, c.THREAT_LEVELS + 1) else None
     # Only the one spelling ``version`` gives is a name: the same guard never has two.
     if (base != VERSION or 0 in found or 0 in rules[:1] or version(
             stack_moves=found[0], windows=found[1], decisions=found[2], reorders=rules[0],
-            useful_windows=rules[1], tour=touring, targets=targeting, restless=resting) != name):
+            useful_windows=rules[1], tour=touring, targets=targeting, restless=resting, fights=fighting) != name):
         raise ValueError(f"Unsupported interaction guard {name!r}; this code implements {VERSION}")
-    return found, rules, touring, targeting, resting
+    return found, rules, touring, targeting, resting, fighting or 0
 
 
 def budgets(name):
@@ -160,6 +179,28 @@ def restless(name):
     return 0 if name is None else _parsed(name)[4]
 
 
+def fights(name):
+    """The threat level of a guard name's fights rule (the module's description), 2 to 12, or 0 without the rule.
+    Only the Python seats implement it, and only on an engine that sends each hero's levels."""
+    return 0 if name is None else _parsed(name)[5]
+
+
+def _hopeless(observation, hero, level):
+    """Under the fights rule at ``level``: the tiles of the level ``hero`` (an observed ``Hero``) stands on that it
+    may not be moved to, as a frozenset of ``(x, y)``: each visible neutral stack whose threat level against it is
+    ``level`` or more, and the eight tiles around it. A stack sent without levels refuses nothing."""
+    level_of_hero = hero.position[2]
+    refused = set()
+    for item in observation.objects:
+        if item.kind != MONSTER_OBJECT or not item.threats or item.position[2] != level_of_hero:
+            continue
+        threat = next((value for subject, value in item.threats if subject == hero.handle), 0)
+        if threat >= level:
+            x, y, _ = item.position
+            refused.update((x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+    return frozenset(refused)
+
+
 def _defenders(observation):
     """Under the restless rule's second form: the seat's heroes standing in one of its own towns while an enemy hero
     is in view, as a frozenset of handles; none while no enemy hero is."""
@@ -170,7 +211,8 @@ def _defenders(observation):
 
 
 def python_only(name):
-    """Whether a guard name has a rule the native seats do not implement: the tour, targets or restless rule."""
+    """Whether a guard name has a rule the native seats do not implement: the tour, targets, restless or fights
+    rule."""
     return name is not None and any(_parsed(name)[2:])
 
 
@@ -424,6 +466,7 @@ class GuardSupport:
     tour_step: tuple[str, ...] | None = None  # the walk's next step, the one permitted action (``_tour_key``)
     targets: bool = False  # the targets rule (the module's description)
     restless_heroes: tuple[str, ...] = ()  # under the restless rule: heroes on the map that have not tried a move today
+    hopeless: tuple[tuple[str, frozenset], ...] = ()  # under the fights rule: (hero, the tiles it may not be moved to)
 
     def permits(self, action, observation, offers):
         kind = action.kind if type(action) is c.Action else None
@@ -468,7 +511,8 @@ class GuardSupport:
             return not self._restless(observation, offers)
         if action.kind == "move_to":
             return self._permits_movement(action.subject, action.x, action.y,
-                                          self._revealed_coordinates(action.subject, observation))
+                                          self._revealed_coordinates(action.subject, observation),
+                                          self._refused(action.subject))
         if action.kind == "swap_stacks":
             if self.blocked_swaps and (swap_key if swap_key is not None else
                                        _swap_key(offers.armies, action.selection, action.destination)) in self.blocked_swaps:
@@ -543,19 +587,24 @@ class GuardSupport:
             return _targets(observation, hero)
         return _revealed(observation.tiles, level)
 
-    def _permits_movement(self, subject, x, y, revealed):
+    def _refused(self, subject):
+        """Under the fights rule: the tiles hero ``subject`` may not be moved to (``_hopeless``); none otherwise."""
+        return next((tiles for hero, tiles in self.hopeless if hero == subject), frozenset())
+
+    def _permits_movement(self, subject, x, y, revealed, refused=frozenset()):
         return (subject in self.movable_heroes
                 and (subject, x, y) not in self.blocked_coordinates
-                and (x, y) in revealed)
+                and (x, y) in revealed and (x, y) not in refused)
 
     def movement_coordinates(self, subject, observation, offers):
         """The coordinates the hero may move to, as row-major indices in ascending order."""
         width, height, _ = offers.size
         revealed = self._revealed_coordinates(subject, observation)
+        refused = self._refused(subject)
         return (index for index in _row_major(revealed, width)
                 if offers.permits(c.Action("move_to", subject, index % width, index // width,
                                            schema=offers.schema))
-                and self._permits_movement(subject, index % width, index // width, revealed))
+                and self._permits_movement(subject, index % width, index // width, revealed, refused))
 
 
 _ROW_MAJOR = {}  # (id of a set of revealed cells, width) -> (the set, its cells as row-major indices in ascending order)
@@ -681,6 +730,7 @@ class Tracker:
         self.tour = tour(version)
         self.targets = targets(version)
         self.restless = restless(version)
+        self.fights = fights(version)
         self.tried = set()  # heroes whose move the engine consumed today
         self.toured = {}  # town -> the heroes visiting it when its walk ended, for the towns walked today
         self.tours = Counter()  # walks started today, by town
@@ -720,6 +770,14 @@ class Tracker:
             return ()
         staying = _defenders(observation) if self.restless == 2 else frozenset()
         return tuple(subject for subject in movable if subject not in self.tried and subject not in staying)
+
+    def _hopeless_tiles(self, observation, movable):
+        """Under the fights rule: ``(hero, the tiles it may not be moved to)`` for each hero that may move
+        (``_hopeless``)."""
+        if not self.fights:
+            return ()
+        heroes = {hero.handle: hero for hero in observation.heroes}
+        return tuple((subject, _hopeless(observation, heroes[subject], self.fights)) for subject in movable)
 
     def _tour_step(self, frame):
         """The walk's next step at a decision (``_tour_key``), or None where the policy chooses."""
@@ -822,7 +880,8 @@ class Tracker:
                 () if self.reorder_limit is None else
                 tuple(sorted(subject for subject, count in self.reorders.items() if count >= self.reorder_limit)),
                 self.useful_windows, self.tour, step, self.targets,
-                self._restless_heroes(frame.observation, movable))
+                self._restless_heroes(frame.observation, movable),
+                self._hopeless_tiles(frame.observation, movable))
         if frame.kind == "submitted":
             self.action = frame.action
         elif frame.kind == "consumed":
