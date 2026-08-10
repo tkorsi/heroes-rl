@@ -24702,3 +24702,36 @@ registered reading). `analysis/fights/rule_levels-TTb.txt`, the same 236 games b
 `-dft`, guard `…+restless-2+fights-8+towns-8`, runtime `claude-nk-fights-v3`, 118 maps, the two contrasts as
 registered). The launchd job `townplay` (in `chain/active_jobs.txt`) waits for fightplay's end mark, then runs it;
 the machine is already running five training stages and fightplay's games.
+
+### 2026-12-13 — fightplay read: under the restless rule the fights rule helped both parity measures; alone it moved none (observed)
+
+**What ran.** fightplay's four benchmark sets on the fixed plan (236 games each), from `src-fightplay2` (e0871af) on
+`claude-nk-fights-v2`: TTa-2180-df 16:46:50, TTb-2180-df 17:04:57, TTa-2180-f 17:18:05, TTb-2180-f 17:29:16, then
+`gates.py` at 17:40:51 (`analysis/fightplay/reading.txt`). Every battle report passed its checks; one game failed
+(TTa-2180-df, 9000212, the rare protocol error).
+
+**The registered contrasts** (map-sides with the change only / without it only, two pairs pooled; a primary measure
+is helped at p < 0.017 and harmed at p < 0.05, each with both pairs pointing the same way):
+
+| Contrast | parity d14 | parity d28 | Nullkiller won before d14 |
+| --- | --- | --- | --- |
+| fights: `-df` against restplay2's `-d` | 75/46 (p 0.011), 2/0: helps | 59/28 (p 0.001), 2/0: helps | 24/30 (p 0.50), 1/1 |
+| combined: `-df` against targets1-1's 2180 | 77/75 (p 0.94), 1/1 | 65/37 (p 0.007), 2/0: helps | 44/23 (p 0.014), 2/0: harms |
+| alone: `-f` against targets1-1's 2180 | 30/25 (p 0.59), 2/0 | 40/24 (p 0.060), 2/0 | 10/4 (p 0.18), 2/0 |
+
+- Under the restless rule, the fights rule also cut the games with no hero at day 7 (9/31, p 0.001) and day 14
+  (11/31, p 0.003), and raised the games with a Nullkiller town taken (61/36, p 0.014).
+- The combined harm on Nullkiller's early wins is the restless rule's (restplay2 found it); the fights rule did not
+  add to it (24/30 beside the restless rule alone).
+- Wins: TTa-2180-df 2, TTb-2180-df 1, TTa-2180-f and TTb-2180-f none.
+
+**The fights rule alone** (`-f`, no restless rule; `analysis/fights/rule_levels-TTa-f.txt`, `-TTb-f.txt`, beside
+targets1-1's own benchmark at 2180): fights against stacks at level 8 or more went from 159 (156 lost) to 25 (23
+lost) for TTa and from 119 (115 lost) to 40 (37 lost) for TTb; assaults on neutral towns at 8 or more from 23 to 28
+and from 21 to 8. With the restless rule alone they were 13 (TTa) and 12 (TTb). The turn to neutral towns comes
+with the two rules together (162 and 31); why was not examined further, the towns rule being the remedy either way.
+
+**Decision.** The implementation check failed (the previous entries), so, as registered, the fights rule is not
+trained alone: fights1-1 stays unprepared. The rule's measured help under the restless rule is the reason to try it
+with the towns rule: townplay (started at 17:40:52, when fightplay ended) reads it with the `both` contrast against
+the restless rule alone, under the decision registered in the towns entry.
