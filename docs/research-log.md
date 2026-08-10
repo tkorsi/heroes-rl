@@ -25141,3 +25141,28 @@ policies against their parents (`analysis/targets1t-described-2192.txt`, from `s
   did not change them.
 - Limits: two readings of 236 games each, described, not registered as a decision. The restless line's seats are
   left without a hero early far more often (no hero at day 7 and 14), likely where the remaining harm comes from.
+
+### 2026-12-14 — Where the restless line's early losses come from (described)
+
+The one harm left in restless1's reading at 2192 is Nullkiller's wins before day 14. The four policies' game records
+(`games.jsonl` of RTa-2192, RTb-2192, TTa-2192 and TTb-2192; the `mechanics` that `heroes/mechanics.py` derives)
+show how those games ended. A battle is `defended` when it starts without the seat's hero having just visited
+something that day, so the opponent attacked; `town:self` when the hero had just entered its own town.
+
+| Policy | lost before d14 | own town taken | the hero attacked and beaten (`defended:lost`) | lost at its own town | lost to neutrals | recruited nothing |
+| --- | --- | --- | --- | --- | --- | --- |
+| RTa-2192 | 30 | 30 | 21 | 8 | 12 | 9 |
+| RTb-2192 | 37 | 37 | 34 | 0 | 18 | 16 |
+| TTa-2192 | 28 | 28 | 15 | 9 | 2 | 16 |
+| TTb-2192 | 21 | 21 | 14 | 10 | 5 | 13 |
+
+- Every early loss is the same end: the seat's hero is beaten and its only town taken, in 74 of 116 on the very day
+  the game ends. Under the restless rule the hero is caught away from home more often: Nullkiller attacked and beat
+  it in 55 of 67 early losses against 29 of 49 for targets1-2, and a hero was also lost to neutral stacks in 30
+  against 7.
+- Over all 236 games the restless policies recruit far more often (seats that recruited nothing: 32 and 66 against
+  96 and 103). In the early losses this is not the difference: 25 of 67 recruited nothing, against 29 of 49.
+- So the remaining harm sits in the first two weeks, when a hero the rule keeps moving meets Nullkiller's stronger
+  hero, or a neutral stack too strong for it, and the town behind it is empty. The fights rule (fights2) refuses the
+  second kind; nothing in the guard refuses the first. The counts are per game, not paired by map-side, and the
+  hero's position when it was attacked was not read.
