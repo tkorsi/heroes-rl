@@ -2241,8 +2241,10 @@ class Frame:
     accepted: bool | None = None
     # A decision's per-hero threat levels, sent only with EXPLORER_RL_HERO_THREAT=1: ``(stack, hero, level)`` for each
     # visible neutral stack and each of the seat's heroes on the map, the level VCMI's popup names with that hero
-    # selected, 1 "effortless" to 12 "impossible", from their strengths at the decision. The guard's fights rule
-    # reads them (heroes.game.guard); the policy is not shown them. None otherwise.
+    # selected, 1 "effortless" to 12 "impossible", from their strengths at the decision. With
+    # EXPLORER_RL_TOWN_THREAT=1, ``(town, hero, level)`` for each visible neutral town too, the level of a stack as
+    # strong as its garrison. The guard's fights and towns rules read them (heroes.game.guard); the policy is not
+    # shown them. None otherwise.
     hero_threats: tuple[tuple[str, str, int], ...] | None = None
     schema: str = SCHEMA
 

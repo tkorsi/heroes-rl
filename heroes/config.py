@@ -179,7 +179,7 @@ class Config:
                       mirrored=(1,) if self.mirror_blue else (), seat_relative=self.seat_relative,
                       battle_record=self.battle_record, day_lines=self.day_lines, stack_sizes=self.stack_sizes,
                       threat_levels=self.threat_levels, economy=bool(self.economy_bonus),
-                      hero_threats=guard.fights(self.guard) > 0)
+                      hero_threats=guard.fights(self.guard) > 0, town_threats=guard.towns(self.guard) > 0)
 
     def parity_plan(self):
         """What the start-of-day record is used for (heroes.parity.Plan); None without the record."""

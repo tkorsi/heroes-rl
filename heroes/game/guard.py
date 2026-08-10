@@ -84,12 +84,23 @@ against them, and nine in ten of those it names "much stronger". With the rule
 at level L a hero may not be moved onto a visible neutral stack whose threat
 level against that very hero is L or more, nor onto the eight tiles around it,
 where the stack would attack it (VCMI's guard zone: a path stops at the first
-guarded tile, so these are the only moves that start such a fight). The levels
-are those of the popup, 1 "effortless" to 12 "impossible", which a player sees
-for the selected hero; the engine sends them with each decision, for each hero
-of the seat on the map, from the strengths at the decision
-(``Frame.hero_threats``, EXPLORER_RL_HERO_THREAT=1). The policy is not shown
-them. A hero with no other target counts as having none under the restless rule.
+guarded tile, so for a stack in view these are the only moves that start such a
+fight). The levels are those of the popup, 1 "effortless" to 12 "impossible",
+which a player sees for the selected hero; the engine sends them with each
+decision, for each hero of the seat on the map, from the strengths at the
+decision (``Frame.hero_threats``, EXPLORER_RL_HERO_THREAT=1). The policy is not
+shown them. A hero with no other target counts as having none under the
+restless rule. The engine plans a move on what the seat knows, so a stack first
+seen on the way can still be met; and a stack may be stronger when its battle
+starts than at the decision (journal, 2026-12-13, "fightplay ...").
+
+A seventh rule, ``towns``, does the same for neutral towns (journal,
+2026-12-13, "fightplay ..."): under the fights rule the heroes kept from
+hopeless stacks went on to assault neutral towns they could not take. With the
+rule at level L a hero may not be moved onto a visible neutral town, its gate,
+whose level against that very hero is L or more: the level the popup would name
+for a neutral stack as strong as the town's garrison. The engine sends these
+with each decision too (EXPLORER_RL_TOWN_THREAT=1).
 """
 from collections import Counter
 from dataclasses import dataclass
@@ -100,13 +111,14 @@ VERSION = "visible-interaction-budget-hero-relative-stack-cycle-v1"
 NAVIGATION_LIMIT = 2
 MANAGEMENT_LIMIT = 32
 _BUDGETS = ("stack-moves", "windows", "decisions")
-_RULES = ("reorders", "useful-windows", "tour", "targets", "restless", "fights")  # after the budgets in a name
+_RULES = ("reorders", "useful-windows", "tour", "targets", "restless", "fights", "towns")  # after the budgets
 HERO_OBJECT = 34  # VCMI's object id of a hero (heroes.mechanics.HERO)
 MONSTER_OBJECT = 54  # VCMI's object id of a neutral stack (Obj::MONSTER)
+TOWN_OBJECT = 98  # VCMI's object id of a town (Obj::TOWN)
 
 
 def version(*, stack_moves=None, windows=None, decisions=None, reorders=None, useful_windows=False, tour=False,
-            targets=False, restless=False, fights=None):
+            targets=False, restless=False, fights=None, towns=None):
     """The guard's name with these daily budgets and rules: ``VERSION`` itself for the standard guard."""
     name = VERSION
     for label, value in zip(_BUDGETS, (stack_moves, windows, decisions)):
@@ -132,6 +144,10 @@ def version(*, stack_moves=None, windows=None, decisions=None, reorders=None, us
         if type(fights) is not int or not 2 <= fights <= c.THREAT_LEVELS:
             raise ValueError(f"The fights rule takes a threat level from 2 to {c.THREAT_LEVELS}")
         name += f"+fights-{fights}"
+    if towns is not None:
+        if type(towns) is not int or not 2 <= towns <= c.THREAT_LEVELS:
+            raise ValueError(f"The towns rule takes a threat level from 2 to {c.THREAT_LEVELS}")
+        name += f"+towns-{towns}"
     return name
 
 
@@ -146,12 +162,14 @@ def _parsed(name):
     touring, targeting = values["tour"] == 1, values["targets"] == 1
     resting = values["restless"] if values["restless"] in (1, 2) else 0
     fighting = values["fights"] if values["fights"] in range(2, c.THREAT_LEVELS + 1) else None
+    sieging = values["towns"] if values["towns"] in range(2, c.THREAT_LEVELS + 1) else None
     # Only the one spelling ``version`` gives is a name: the same guard never has two.
     if (base != VERSION or 0 in found or 0 in rules[:1] or version(
             stack_moves=found[0], windows=found[1], decisions=found[2], reorders=rules[0],
-            useful_windows=rules[1], tour=touring, targets=targeting, restless=resting, fights=fighting) != name):
+            useful_windows=rules[1], tour=touring, targets=targeting, restless=resting, fights=fighting,
+            towns=sieging) != name):
         raise ValueError(f"Unsupported interaction guard {name!r}; this code implements {VERSION}")
-    return found, rules, touring, targeting, resting, fighting or 0
+    return found, rules, touring, targeting, resting, fighting or 0, sieging or 0
 
 
 def budgets(name):
@@ -186,18 +204,35 @@ def fights(name):
     return 0 if name is None else _parsed(name)[5]
 
 
-def _hopeless(decision, hero, level):
-    """Under the fights rule at ``level``: the tiles of the level ``hero`` (an observed ``Hero``) stands on that it
-    may not be moved to at ``decision`` (a decision frame), as a frozenset of ``(x, y)``: each visible neutral stack
-    whose threat level against it is ``level`` or more, and the eight tiles around it. A decision sent without levels
-    refuses nothing, nor does a stack without one against the hero."""
-    stacks = {item.handle: item.position for item in decision.observation.objects if item.kind == MONSTER_OBJECT}
+def towns(name):
+    """The threat level of a guard name's towns rule (the module's description), 2 to 12, or 0 without the rule.
+    Only the Python seats implement it, and only on an engine that sends each hero's levels against neutral towns."""
+    return 0 if name is None else _parsed(name)[6]
+
+
+def _hopeless(decision, hero, level, towns=0):
+    """Under the fights rule at ``level`` and the towns rule at ``towns`` (0: off, as ``level`` 0 is): the tiles of
+    the level ``hero`` (an observed ``Hero``) stands on that it may not be moved to at ``decision`` (a decision
+    frame), as a frozenset of ``(x, y)``: each visible neutral stack whose threat level against it is ``level`` or
+    more, and the eight tiles around it; each visible neutral town whose level against it is ``towns`` or more, its
+    gate. A decision sent without levels refuses nothing, nor does an object without one against the hero."""
+    stacks, gates = {}, {}
+    for item in decision.observation.objects:
+        if level and item.kind == MONSTER_OBJECT:
+            stacks[item.handle] = item.position
+        elif towns and item.kind == TOWN_OBJECT and item.owner == "neutral":
+            gates[item.handle] = item.position
     refused = set()
-    for stack, subject, threat in decision.hero_threats or ():
-        position = stacks.get(stack)
-        if subject == hero.handle and threat >= level and position is not None and position[2] == hero.position[2]:
+    for subject, hero_handle, threat in decision.hero_threats or ():
+        if hero_handle != hero.handle:
+            continue
+        position = stacks.get(subject)
+        if position is not None and threat >= level and position[2] == hero.position[2]:
             x, y, _ = position
             refused.update((x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+        position = gates.get(subject)
+        if position is not None and threat >= towns and position[2] == hero.position[2]:
+            refused.add(tuple(position[:2]))
     return frozenset(refused)
 
 
@@ -211,8 +246,8 @@ def _defenders(observation):
 
 
 def python_only(name):
-    """Whether a guard name has a rule the native seats do not implement: the tour, targets, restless or fights
-    rule."""
+    """Whether a guard name has a rule the native seats do not implement: the tour, targets, restless, fights or
+    towns rule."""
     return name is not None and any(_parsed(name)[2:])
 
 
@@ -466,7 +501,7 @@ class GuardSupport:
     tour_step: tuple[str, ...] | None = None  # the walk's next step, the one permitted action (``_tour_key``)
     targets: bool = False  # the targets rule (the module's description)
     restless_heroes: tuple[str, ...] = ()  # under the restless rule: heroes on the map that have not tried a move today
-    hopeless: tuple[tuple[str, frozenset], ...] = ()  # under the fights rule: (hero, the tiles it may not be moved to)
+    hopeless: tuple[tuple[str, frozenset], ...] = ()  # fights and towns rules: (hero, the tiles it may not be moved to)
 
     def permits(self, action, observation, offers):
         kind = action.kind if type(action) is c.Action else None
@@ -588,7 +623,8 @@ class GuardSupport:
         return _revealed(observation.tiles, level)
 
     def _refused(self, subject):
-        """Under the fights rule: the tiles hero ``subject`` may not be moved to (``_hopeless``); none otherwise."""
+        """Under the fights or the towns rule: the tiles hero ``subject`` may not be moved to (``_hopeless``); none
+        otherwise."""
         return next((tiles for hero, tiles in self.hopeless if hero == subject), frozenset())
 
     def _permits_movement(self, subject, x, y, revealed, refused=frozenset()):
@@ -731,6 +767,7 @@ class Tracker:
         self.targets = targets(version)
         self.restless = restless(version)
         self.fights = fights(version)
+        self.towns = towns(version)
         self.tried = set()  # heroes whose move the engine consumed today
         self.toured = {}  # town -> the heroes visiting it when its walk ended, for the towns walked today
         self.tours = Counter()  # walks started today, by town
@@ -772,12 +809,12 @@ class Tracker:
         return tuple(subject for subject in movable if subject not in self.tried and subject not in staying)
 
     def _hopeless_tiles(self, decision, movable):
-        """Under the fights rule: ``(hero, the tiles it may not be moved to)`` for each hero that may move at
-        ``decision`` (``_hopeless``)."""
-        if not self.fights:
+        """Under the fights or the towns rule: ``(hero, the tiles it may not be moved to)`` for each hero that may
+        move at ``decision`` (``_hopeless``)."""
+        if not (self.fights or self.towns):
             return ()
         heroes = {hero.handle: hero for hero in decision.observation.heroes}
-        return tuple((subject, _hopeless(decision, heroes[subject], self.fights)) for subject in movable)
+        return tuple((subject, _hopeless(decision, heroes[subject], self.fights, self.towns)) for subject in movable)
 
     def _tour_step(self, frame):
         """The walk's next step at a decision (``_tour_key``), or None where the policy chooses."""

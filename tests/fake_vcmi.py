@@ -63,7 +63,9 @@ with their size bands, which change with the day. Told EXPLORER_RL_THREAT=1, it
 shows them with threat levels, which change with the day and differ by seat.
 Told EXPLORER_RL_HERO_THREAT=1, it shows them, and each decision carries their
 threat levels against a hero "hero-0" (``Frame.hero_threats``), which change
-with the day and the seat.
+with the day and the seat. Told EXPLORER_RL_TOWN_THREAT=1, a full map also
+shows a neutral town "neutral-town" (object kind 98), and each decision carries
+its level against "hero-0" after the stacks' (if any), changing the same way.
 
 With EXPLORER_RL_BUILTIN_OPPONENT=Nullkiller and one seat in
 EXPLORER_RL_PLAYERS, only that seat connects and decides; the other seat's
@@ -120,6 +122,7 @@ ECONOMY = SCRIPT.get("economy", False)  # day lines with both players' economy, 
 BANDS = os.environ.get("EXPLORER_RL_STACK_SIZE") == "1"
 THREATS = os.environ.get("EXPLORER_RL_THREAT") == "1"
 HERO_THREATS = os.environ.get("EXPLORER_RL_HERO_THREAT") == "1"
+TOWN_THREATS = os.environ.get("EXPLORER_RL_TOWN_THREAT") == "1"
 
 
 def battle_side(relation, strength, hero=None):
@@ -151,6 +154,8 @@ def observation(day, player):
                                       30 + index, "neutral", 1 + (day + 4 * index) % 9 if BANDS else None,
                                       1 + (day + 5 * index + player) % 12 if THREATS else None)
                          for index in range(2))
+    if TOWN_THREATS:  # a neutral town, whose levels the decisions carry
+        objects += (c.ObjectView("neutral-town", (11 % SIDE, 7 % SIDE, 0), 98, 2, "neutral"),)
     resources = (1000 * day % 20011, day % 17, day % 13, (day + player) % 11, day % 7, day % 5, day % 3)
     tiles = TILES
     if FLICKER:  # the tiles at two places that move with the day are blocked
@@ -255,7 +260,10 @@ class Seat:
             self.seen = seen, day
         offers = c.Offers.from_observation(seen, schema=PROFILE.action_schema)
         levels = (tuple((f"stack-{index}", "hero-0", 1 + (day + 3 * index + self.player) % 12) for index in range(2))
-                  if HERO_THREATS else None)
+                  if HERO_THREATS else ())
+        if TOWN_THREATS:
+            levels += (("neutral-town", "hero-0", 1 + (day + 7 + self.player) % 12),)
+        levels = levels or None
         decision = self.history.emit("decision", day=day, observation=seen, offers=offers,
                                      revision=self.history.revision + 1, hero_threats=levels)
         record = {"kind": "decision", "day": day, "decision_id": decision.seq, "revision": decision.revision}

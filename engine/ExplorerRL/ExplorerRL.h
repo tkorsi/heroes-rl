@@ -153,6 +153,11 @@ private:
 	/// (writeHeroThreats). For the policy's guard (its fights rule), which refuses moves into fights a hero cannot
 	/// win; the policy is not shown them. Off by default; set before the first pack.
 	bool heroThreats = false;
+	/// EXPLORER_RL_TOWN_THREAT=1: each decision record's "hero_threats" also carries each visible neutral town's level
+	/// against each of the player's heroes on the map: the level VCMI's popup would name for a neutral stack as strong
+	/// as the town's garrison (writeHeroThreats). For the policy's guard (its towns rule); the policy is not shown
+	/// them. Off by default; set before the first pack.
+	bool townThreats = false;
 	int64_t visibleCaptureMicros = 0; ///< since the last profiled message, protected by stateMutex
 	int64_t visibleCaptures = 0; ///< protected by stateMutex
 	/// Engine-side replay evidence (VCMI_EXPERIMENT_REPLAY=1): the pack position
@@ -261,7 +266,7 @@ private:
 	JsonNode contextualObservation(explorer_rl::VisibleMap & map, bool mapRead = false);
 	/// Stable game state and stateMutex held. The visible tiles and objects, taking the objects' handles.
 	void readVisibleMap(explorer_rl::VisibleMap & map);
-	/// Stable game state and stateMutex held, heroThreats on. A decision record's "hero_threats".
+	/// Stable game state and stateMutex held, heroThreats or townThreats on. A decision record's "hero_threats".
 	void writeHeroThreats(JsonNode & record);
 	/// Stable game state and stateMutex held, map context. Fills ``map``; empty when a stack is not one
 	/// contextualObservation accepts, which is then left to refuse it.

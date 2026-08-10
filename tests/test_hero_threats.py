@@ -52,13 +52,15 @@ def test_a_decision_carries_per_hero_threat_levels_only_where_they_are_sent():
     assert policy.ContextualEncoder().encode(shown).semantics == policy.ContextualEncoder().encode(plain).semantics
 
 
-def _engine_with_hero_threats(fake_engine, **script):
+def _engine_with_hero_threats(fake_engine, towns=False, **script):
     engine = fake_engine(**script)
     plugins = Path(engine.binary).parent / "AI"
     plugins.mkdir(exist_ok=True)
-    (plugins / "libExplorerRL.dylib").write_bytes(b"EXPLORER_RL_STACK_SIZE EXPLORER_RL_HERO_THREAT")
+    (plugins / "libExplorerRL.dylib").write_bytes(b"EXPLORER_RL_STACK_SIZE EXPLORER_RL_HERO_THREAT"
+                                                  + (b" EXPLORER_RL_TOWN_THREAT" if towns else b""))
     process.shows_stack_sizes.cache_clear()
     process.sends_hero_threats.cache_clear()
+    process.sends_town_threats.cache_clear()
     return engine
 
 
@@ -73,6 +75,15 @@ def test_per_hero_threat_levels_need_an_engine_that_sends_them(fake_engine, tmp_
     assert Config().engine().hero_threats is False  # off by default
     assert replace(Config(), guard=FIGHTS).engine().hero_threats is True  # on with the fights rule alone
     assert replace(Config(), guard=guard.version(targets=True, restless=2)).engine().hero_threats is False
+    # The towns rule's levels need an engine that sends them for neutral towns too.
+    engine = replace(engine, town_threats=True)
+    with pytest.raises(RuntimeError, match="cannot send each hero's levels against neutral towns"):
+        engine.check()
+    _engine_with_hero_threats(fake_engine, towns=True)
+    engine.check()
+    assert Config().engine().town_threats is False
+    assert replace(Config(), guard=guard.version(towns=8)).engine().town_threats is True
+    assert replace(Config(), guard=FIGHTS).engine().town_threats is False
 
 
 def test_the_engine_is_asked_for_the_levels_and_each_decision_carries_them(fake_engine, tmp_path):
@@ -91,6 +102,21 @@ def test_the_engine_is_asked_for_the_levels_and_each_decision_carries_them(fake_
                 assert all(frame.hero_threats is None for frame in request.frames[:-1])  # views carry none
             else:
                 assert stacks == [] and decision.hero_threats is None
+        finally:
+            env.close()
+    # With the towns' levels asked for too, a neutral town is shown and each decision carries its level last; asked
+    # for alone, its level alone.
+    engine = _engine_with_hero_threats(fake_engine, towns=True, days=3, map=8)
+    for stacks_too in (True, False):
+        env = Env(replace(engine, hero_threats=stacks_too, town_threats=True), Limits())
+        try:
+            request = env.reset(tmp_path / f"towns-{stacks_too}", 1, 7)
+            decision = request.frames[-1]
+            towns = [item.handle for item in decision.observation.objects if item.kind == guard.TOWN_OBJECT]
+            assert towns == ["neutral-town"]
+            assert [(subject, hero) for subject, hero, _ in decision.hero_threats] == (
+                [("stack-0", "hero-0"), ("stack-1", "hero-0")] if stacks_too else []) + [("neutral-town", "hero-0")]
+            assert all(frame.hero_threats is None for frame in request.frames[:-1])
         finally:
             env.close()
 
@@ -134,3 +160,14 @@ def test_training_with_the_fights_rule_logs_the_guard_and_needs_the_engine(fake_
     assert any(record["event"] == "update" for record in records)
     with pytest.raises(SystemExit):
         main(arguments[:-2] + ["--fights", "1", "--backend", "torch"])  # a level from 2 to 12
+    # With the towns rule too, on an engine that sends the towns' levels.
+    towns = arguments[:-2] + ["--towns", "8", "--state", str(tmp_path / "towns"), "--backend", "torch"]
+    with pytest.raises(RuntimeError, match="levels against neutral towns"):  # refused before any game
+        main(towns)
+    _engine_with_hero_threats(fake_engine, towns=True, days=4, winner=0, map=8)
+    main(towns)
+    records = [json.loads(line) for line in (tmp_path / "towns" / "log.jsonl").read_text().splitlines()]
+    assert records[0]["guard"] == guard.version(reorders=2, useful_windows=True, tour=True, targets=True, restless=2,
+                                                fights=8, towns=8)
+    games = [record for record in records if record["event"] == "game"]
+    assert len(games) == 2 and all(game["status"] != "failed" for game in games)

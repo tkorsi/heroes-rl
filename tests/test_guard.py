@@ -697,6 +697,73 @@ def test_with_the_fights_rule_a_hero_is_not_moved_onto_or_beside_a_stack_too_str
     assert _allowed(support, observation, offers, "hero-1") == {(4, 4), (5, 5), (8, 0)}
 
 
+TOWNS = guard.version(reorders=2, useful_windows=True, tour=True, targets=True, restless=2, fights=8, towns=8)
+# _fights_map's levels, and those of a neutral town at (6, 2) and of the opponent's town at (2, 6).
+SIEGES = LEVELS + (("object-5", "hero-1", 12), ("object-5", "hero-2", 7), ("object-6", "hero-1", 12))
+
+
+def _towns_map():
+    """_fights_map's with a neutral town's gate at (6, 2) and the opponent's town's at (2, 6)."""
+    import dataclasses
+    observation, _ = _fights_map()
+    observation = dataclasses.replace(observation, objects=observation.objects + (
+        c.ObjectView("object-5", (6, 2, 0), 98, 0, "neutral"), c.ObjectView("object-6", (2, 6, 0), 98, 1, "opponent")))
+    return observation, c.Offers.from_observation(observation, schema=SCHEMA.action_schema)
+
+
+def test_the_towns_rule_is_part_of_the_guards_name_with_its_level_and_only_python_seats_play_it():
+    assert TOWNS == FIGHTS + "+towns-8"
+    assert guard.towns(TOWNS) == 8 and guard.fights(TOWNS) == 8 and guard.restless(TOWNS) == 2
+    assert guard.towns(FIGHTS) == 0 and guard.towns(guard.VERSION) == 0 and guard.towns(None) == 0
+    name = guard.version(towns=9)
+    assert name == guard.VERSION + "+towns-9" and guard.towns(name) == 9 and guard.python_only(name)
+    assert guard.fights(name) == 0
+    assert guard.Tracker(TOWNS).towns == 8 and guard.Tracker(FIGHTS).towns == 0
+    for bad in (guard.VERSION + "+towns-1", guard.VERSION + "+towns-13", guard.VERSION + "+towns-8+fights-8"):
+        with pytest.raises(ValueError, match="Unsupported interaction guard"):
+            guard.Tracker(bad)
+    for bad in (1, 13, True, 8.0, "8"):
+        with pytest.raises(ValueError, match="towns rule takes a threat level from 2 to 12"):
+            guard.version(towns=bad)
+    from heroes.model import native
+    with pytest.raises(ValueError, match="towns rule"):
+        native.seat(None, None, None, 1, name, False)
+    import argparse
+    from heroes.__main__ import _config
+    configured = _config(argparse.Namespace(towns=8))
+    assert configured.guard == guard.version(towns=8)
+    assert configured.engine().town_threats and not configured.engine().hero_threats  # each level for its own rule
+    both = _config(argparse.Namespace(fights=8, towns=8)).engine()
+    assert both.hero_threats and both.town_threats
+    assert not _config(argparse.Namespace(fights=8)).engine().town_threats
+
+
+def test_with_the_towns_rule_a_hero_is_not_moved_onto_a_neutral_town_too_strong_for_it():
+    observation, offers = _towns_map()
+    hero_1, hero_2 = observation.heroes
+    beside = frozenset((x, y) for x in (3, 4, 5) for y in (3, 4, 5))
+    decision = _decision(observation, offers, SIEGES)
+    # The gate alone, and only the neutral town's: the opponent's town is no neutral town, whatever its level.
+    assert guard._hopeless(decision, hero_1, 0, 8) == frozenset({(6, 2)})
+    assert guard._hopeless(decision, hero_1, 8, 8) == beside | {(6, 2)}
+    assert guard._hopeless(decision, hero_1, 8) == beside  # the fights rule alone leaves the towns alone
+    assert guard._hopeless(decision, hero_2, 0, 8) == frozenset()
+    assert guard._hopeless(decision, hero_2, 0, 7) == frozenset({(6, 2)})  # level 7 is 7 or more
+    underground = c.Hero("hero-1", (0, 0, 1), 1500, 1500, False)
+    assert guard._hopeless(decision, underground, 0, 8) == frozenset()
+    # A level for a town out of view refuses nothing.
+    assert guard._hopeless(_decision(observation, offers, (("object-9", "hero-1", 12),)), hero_1, 0, 8) == frozenset()
+    support = TownSeat(guard.version(towns=8)).decide_in(observation, offers, SIEGES)
+    assert dict(support.hopeless) == {"hero-1": frozenset({(6, 2)}), "hero-2": frozenset()}
+    plain = TownSeat(guard.VERSION).decide_in(observation, offers)
+    assert (_allowed(plain, observation, offers, "hero-1") - _allowed(support, observation, offers, "hero-1")
+            == {(6, 2)})
+    assert _allowed(plain, observation, offers, "hero-2") == _allowed(support, observation, offers, "hero-2")
+    # At a decision sent without levels nothing is refused.
+    support = TownSeat(guard.version(towns=8)).decide_in(observation, offers)
+    assert dict(support.hopeless) == {"hero-1": frozenset(), "hero-2": frozenset()}
+
+
 def test_under_the_fights_rule_a_hero_with_only_hopeless_targets_does_not_hold_a_restless_seat():
     end = _do("end_turn")
     observation, offers = _fights_map(far_pile=False)
