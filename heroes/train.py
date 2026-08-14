@@ -260,6 +260,17 @@ class _PlaySlot:
             self.stream = None
 
 
+def native_seats(config, engine):
+    """Whether this run's actors play on native seats (``heroes.model.native``) rather than the Python ones.
+
+    Native seats play exactly as the Python seats do, under every interaction guard, and record only the arrays of
+    the MLX update by whole games; a built-in or a frozen opponent is played by the Python seats. They need an engine
+    they can read, and ``HEROES_PYTHON_SEATS=1`` keeps the Python seats (``NativeEnv.usable``).
+    """
+    return (config.backend == "mlx" and config.ppo.games_per_minibatch is not None and config.opponent is None
+            and config.frozen_opponent is None and NativeEnv.usable(engine))
+
+
 def worker(config, pipe, trainer):
     """One actor process. It plays the games it is handed, one at a time."""
     torch.set_num_threads(1)
@@ -276,12 +287,7 @@ def worker(config, pipe, trainer):
     signal.signal(signal.SIGTERM, _stop_actor)
     threading.Thread(target=_end_with_trainer, args=(trainer,), daemon=True).start()
     engine = config.engine()
-    # Native seats play exactly as the Python ones do; they record only the arrays of the update by whole games.
-    from .game import guard as interaction_guard
-    native_seats = (config.backend == "mlx" and config.ppo.games_per_minibatch is not None and config.opponent is None
-                    and config.frozen_opponent is None  # tour, targets and a frozen opponent: Python seats only
-                    and NativeEnv.usable(engine) and not interaction_guard.python_only(config.guard))
-    env = (NativeEnv if native_seats else Env)(engine, config.limits)
+    env = (NativeEnv if native_seats(config, engine) else Env)(engine, config.limits)
     model = loaded = weights = None
     frozen = frozen_weights = None
     if config.frozen_opponent is not None:  # loaded once: its weights never change

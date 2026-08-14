@@ -101,6 +101,10 @@ rule at level L a hero may not be moved onto a visible neutral town, its gate,
 whose level against that very hero is L or more: the level the popup would name
 for a neutral stack as strong as the town's garrison. The engine sends these
 with each decision too (EXPLORER_RL_TOWN_THREAT=1).
+
+Both kinds of seat play every rule. The Python seats do through this module,
+the reference; the native seats (``heroes.model.native``) through native.cpp's
+port of it, which has to answer every decision as this module does.
 """
 from collections import Counter
 from dataclasses import dataclass
@@ -183,30 +187,30 @@ def rules(name):
 
 
 def tour(name):
-    """Whether a guard name has the tour rule (the module's description). Only the Python seats implement it."""
+    """Whether a guard name has the tour rule (the module's description). The Python seats play it here; the
+    native seats (heroes.model.native) follow this module rule for rule, as they do for every rule below."""
     return name is not None and _parsed(name)[2]
 
 
 def targets(name):
-    """Whether a guard name has the targets rule (the module's description). Only the Python seats implement it."""
+    """Whether a guard name has the targets rule (the module's description)."""
     return name is not None and _parsed(name)[3]
 
 
 def restless(name):
-    """The form of the restless rule a guard name has (the module's description): 1 or 2, or 0 without the rule.
-    Only the Python seats implement it."""
+    """The form of the restless rule a guard name has (the module's description): 1 or 2, or 0 without the rule."""
     return 0 if name is None else _parsed(name)[4]
 
 
 def fights(name):
     """The threat level of a guard name's fights rule (the module's description), 2 to 12, or 0 without the rule.
-    Only the Python seats implement it, and only on an engine that sends each hero's levels."""
+    It refuses something only on an engine that sends each hero's levels."""
     return 0 if name is None else _parsed(name)[5]
 
 
 def towns(name):
     """The threat level of a guard name's towns rule (the module's description), 2 to 12, or 0 without the rule.
-    Only the Python seats implement it, and only on an engine that sends each hero's levels against neutral towns."""
+    It refuses something only on an engine that sends each hero's levels against neutral towns."""
     return 0 if name is None else _parsed(name)[6]
 
 
@@ -243,12 +247,6 @@ def _defenders(observation):
         return frozenset()
     towns = frozenset(town.position for town in observation.towns)
     return frozenset(hero.handle for hero in observation.heroes if hero.position in towns)
-
-
-def python_only(name):
-    """Whether a guard name has a rule the native seats do not implement: the tour, targets, restless, fights or
-    towns rule."""
-    return name is not None and any(_parsed(name)[2:])
 
 
 NAVIGATION_KINDS = frozenset({

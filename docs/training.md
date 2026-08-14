@@ -20,7 +20,7 @@ Supply a compatible Heroes III installation so that its original `Data` folder i
 python3 tools/freeze_runtime.py "$HEROES_ARTIFACTS/runtime/local-v8-native-selfplay-v1"
 ```
 
-The default MLX update by whole games uses a native C++ actor on Apple silicon. The learner builds its extension on first use with the installed C++ compiler. Set `HEROES_NATIVE_SEAT=0` to select the Python actor for comparison.
+The default MLX update by whole games uses a native C++ actor on Apple silicon, under every interaction guard (`heroes.game.guard`). The learner builds its extension on first use with the installed C++ compiler. Set `HEROES_PYTHON_SEATS=1` to select the Python actor instead, the reference the native one is tested against, for training, `tools/experiments/match.py` and `tools/perf/one_game.py`; the older `HEROES_NATIVE_SEAT=0` does the same.
 
 To use a different prepared runtime, set `HEROES_VCMI` to its patched `vcmiclient` executable. For the Torch reference backend, install [the base learner lock](../dependencies/learner.lock) and pass `--backend torch` to both the check and train commands.
 
