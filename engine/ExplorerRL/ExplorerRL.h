@@ -120,9 +120,15 @@ public:
 		uint64_t packs = 0, neutral = 0, unseenMoves = 0, keepingMap = 0, gaps = 0;
 		uint64_t captures = 0, skipped = 0, sameState = 0, sameStateViews = 0, mapsKept = 0, mapsRead = 0;
 		uint64_t printEqual = 0, builtEqual = 0, views = 0;
+		uint64_t viewBytes = 0, baseBytes = 0; ///< the views' JSON as written; of it, text kept from the view before
+		uint64_t requests = 0; ///< requests sent to the server
 		std::map<uint16_t, uint64_t> spoilers; ///< packs after which the map is read again, by type
+		std::map<std::string, uint64_t> actions; ///< the policy's actions executed, by kind
 	};
 	CaptureCounts counts; ///< stateMutex
+	std::atomic<uint64_t> sentMessages{0}; ///< messages to the policy, and their bytes on the wire
+	std::atomic<uint64_t> sentBytes{0};
+	std::atomic<uint64_t> receivedMessages{0}; ///< the policy's answers
 	std::string captureCountsPath;
 	void writeCaptureCounts(int day); ///< stateMutex held
 	uint64_t notifiedPacks = 0; ///< the pack index at the latest packApplied (stateMutex)

@@ -26030,3 +26030,31 @@ then no longer be the proof.
 update took its 100 games besides it (16 won by red, 18 by blue, 66 at the day limit); the segment's validity is
 read when its follow-up writes it. It is a failure of the baseline source (`37a529f`, Python seats), to be
 counted with the series' failures and looked for in the comparison's games.
+
+### 2026-12-15 — Counters of messages, bytes, requests and actions; runtime `claude-games10x-v4` (compiled, not run)
+
+**Question.** Stage 1 of the program above must size every layer between the rules and the policy from real games:
+how many messages a game sends and how many bytes they are, how much of a view's JSON is text kept from the view
+before, how many of the policy's actions become a request to the server (three thread wake-ups each), and which
+kinds of action a game is made of. The counters of `claude-games10x-v3` count packs and captures only.
+
+**Implemented** (`engine/ExplorerRL/ExplorerRL.h`, `ExplorerRL.cpp`, `Contextual.cpp`). With
+`HEROES_CAPTURE_COUNTS=FILE` a seat's line now also carries `view_bytes` (the views' JSON as written) and
+`base_bytes` (of it, text kept from the view before), `requests` (requests sent to the server),
+`sent_messages`, `sent_bytes` and `received_messages` (the transport's own figures), and an object `actions`
+with the executed actions by kind. Without the variable the plugin does three relaxed atomic additions a message
+more than before and nothing else; no message, record or decision reads a counter. The private summary
+`games-10x/tool/capture_counts.py` prints the new fields (tried on one made-up line, not on a game's file).
+
+**Built and frozen; not run.** `ninja` built all targets (exit 0) and `tools/prepare_vcmi.py --check` verified
+exact agreement of the checkout with the canonical files. Runtime
+`~/Projects/Heroes-artifacts/runtime/claude-games10x-v4` was frozen at 02:10 EET. Compared file by file with
+the baseline `claude-nk-econ-v1`: `vcmiclient`, `vcmiserver`, `vcmimapgen`, `libvcmi.dylib` and the four other
+AI libraries are byte-identical, `config` and `Mods` are equal; `AI/libExplorerRL.dylib` differs (SHA-256
+`1d3d3d965eec72f3…`; v3's was `c0e04bd3414ae220…`) and so does `vcmireplay`, which compiles the plugin's sources.
+
+**What it changes in the registration.** Nothing but the name: the "new version" of the registered comparison
+is now `v4` (source `4620e1b` with runtime v4) and the engine-only version is `e4` (baseline source with runtime
+v4); `v3` and `e3` stay pinned. Acceptance, games, slots and order are as registered on 2026-12-14. No real game
+has been played by v1 to v4: the savings, the counters and the check mode are all still untested on the engine,
+and the first run after the queue is the check mode.
