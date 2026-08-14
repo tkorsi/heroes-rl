@@ -25516,3 +25516,29 @@ stkl1-1.
   minutes in stand2 and 16 in walk2. At that pace walk2-3 ends near 21:30 and stand2-3 near 23:30, so walk2 reaches
   2240 before stand2 reaches 2204, and stand2 then has the machine to itself until 2240. This changes no reading or
   rule: the decisive readings use the benchmarks at 2204 and 2240, whenever each is ready.
+
+### 2026-12-14 — The user's priority: stand2 and walk2 run to 2240 untouched and nothing is added; the placement rule is suspended (recorded before the first decisive reading)
+
+**The instruction** (the user, 2026-12-14 about 15:45, in Russian; summarised):
+- Bring the series already started, walk2 and stand2, to 2240 with their planned checks and benchmarks. Do not
+  interrupt them, do not change their settings, add no new series.
+- After that the one priority is to make VCMI produce training games ten times faster, compared as complete games
+  usable for training an hour on the same machine, with the same maps, seeds, model, rules, limits and checks and a
+  comparable load, counting failures and game length, without simplifying the game.
+- The launch rule stands: this allows no new launch, profile, benchmark or publication by the assistant. Where a
+  check needs one, the exact command is prepared for the user.
+
+**What it changes in the registration of stand2 and walk2** (the entry of this day, commit `37a529f`).
+- *Unchanged:* the stages, their settings, seeds and chains (stand2 to stand2-6, walk2 to walk2-3); each segment's
+  readout and benchmark; the readings, decisive at 2204 and 2240 and described at 2180, 2192, 2216 and 2228, with
+  the same measures and thresholds; each line's course.
+- *Suspended:* the rule's consequence. A line that wins at 2204 does not take the machine: no stop file is written,
+  and both chains run to their last segment. No segment is placed after 2240, for either line or any other, until
+  the user says so. A reading still says which line won; it places nothing.
+- This narrows the instruction of 2026-12-12 ("continue with big experiments until success"): from now the
+  assistant starts no training, benchmark or check game beyond what the two chains and their follow-ups already
+  hold.
+
+**State when this was written** (15:48): stand2-1 had ended ten of twelve rounds for SGa and nine for SGb, walk2-1
+ten for RTa and nine for RTb; every round ended with status 0. A round of both arms takes about 22 minutes in
+stand2 and 23 in walk2 while the lines share the machine (the first round's 19 and 16 minutes were not typical).
