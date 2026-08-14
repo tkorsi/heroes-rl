@@ -25616,3 +25616,64 @@ logs and process records, and `sample` reports saved on 2026-11-30 and 2026-12-0
    existing capture check extended to prove each reuse; then cheaper text for unchanged parts.
 3. The native actor's per-frame work, once the port has landed (the same file).
 4. A comparison tool that plays the same games with two versions under the same load and reports the measure.
+
+### 2026-12-14 — The user's second instruction: profiling and comparative benchmarks after the queue; what stays out of commits; the matched baseline preserved
+
+**The instruction** (about 16:40 EET, after the user set the session's model to Fable 5.2 themself). In the user's
+words: replies "exclusively in English"; "The user explicitly authorizes you to profile and run comparative VCMI
+benchmarks on the local M4 Max only after the full existing queue finishes, including walk2 and stand2
+evaluations. No new training, paid resources or publication. Keep tests and benchmark tooling local and out of
+commits and PRs. Preserve a matched baseline, measure valid full games per hour and verify correctness against
+the 10× goal." The running experiments are not to be interrupted.
+
+**What it changes.** The entry above said the assistant starts none of the comparison. From the end of the queue
+(both chains through their last benchmark; expected about 11:00 EET on 2026-12-15) profiling and comparative
+benchmarks of game generation on this machine are the assistant's to run. Nothing else is: no training, no
+checkpoint is updated or published, nothing is pushed. Until the queue has ended the earlier limits stand
+unchanged: code, tests on the scripted engine at low priority, building, and reading existing logs.
+
+**Out of commits.** The comparison tool written in the afternoon (`tools/perf/games_per_hour.py`, its tests and a
+README section) had been committed locally as `e09eda9`. That commit was taken off the branch again, unpushed as
+it was; the tool and its tests stay in the working tree as local files that Git is told to leave alone
+(`.git/info/exclude`), and the README section went to private notes. From here on tests and benchmark tooling of
+this work are local only. My reading, not the user's words: engine and actor code and this journal are still
+committed locally.
+
+**The tool** (local; three tests on the scripted engine pass). `play` plays the recorded games of a training log
+again (engine seed, sampling seeds, learner seat, start position) with a given checkpoint, the run's own
+`heroes train` flags as the playing version's command line reads them, and training's own actor pool with K games
+at once; `--source TREE` chooses the source tree, so one file measures every version. Per game: status, reason,
+last day, decisions, seconds, samples and a digest of what the update reads of both seats. Per run: usable games
+(not failed, with a trajectory), failures, wall seconds, usable games an hour, days and decisions a game,
+processor seconds of all actors and engines (from the ended processes) and their split (sampled). `compare`
+checks that the runs played the same jobs, pairs each new game with the base's by digest (the same game; differing
+as the end-of-game race does; differing otherwise) and prints every run's numbers and the factor.
+
+**The matched baseline, preserved** in `~/Projects/Heroes-artifacts/games-10x/` (private storage) at 16:43 EET,
+by copying; nothing was run.
+- Source: `git archive 37a529f` of `heroes maps tools pyproject.toml` in `base/` (compared equal to the stages'
+  frozen source `src-stand2-1`). Runtime: `claude-nk-econ-v1` as frozen; `vcmiclient` sha256 `05b5d4a3…`,
+  `libvcmi.dylib` `02f098b2…`, `libExplorerRL.dylib` `783ceece…`.
+- Standing line: SGa's checkpoint of update 2168 (sha256 `897d9a9a…`) and the 300 games of its updates 2169–2171
+  as the arm's log recorded them (no failure; 273 stopped at the day limit and 27 ended; mean last day 350.0;
+  62,198 decisions a game), with the arm's settings and environment (`HEROES_SEGMENT_WINDOWS=256`).
+- Walk line: RTa's checkpoint of update 2204 (sha256 `0e54106b…`) and the 300 games of its updates 2205–2207 (no
+  failure; 151 ended and 149 at the day limit; mean last day 223.8; 18,527 decisions a game), with its settings
+  and environment (`HEROES_SEGMENT_WINDOWS=64`).
+
+**The comparison as it will be run** (registered now; it adds the numbers the entry above left open).
+- Each line by itself: its 300 recorded games, played by its checkpoint, with 24 games at once (the standing
+  line's own number of games in play, and more games than the machine has cores, so the processors are the limit
+  as they are in training), base and new alternating, two pairs. Only the games of the first update were played
+  by this checkpoint in training; the others give both versions the same further seeds.
+- Before it, on the new version alone: the engine's capture check (`HEROES_CAPTURE_CHECK=1`) on real games of both
+  lines, which builds in full every observation that a shortcut skipped or reused and stops the game on a
+  difference; and a `sample` of one engine and one actor of each version under the same load, to see where the
+  time went.
+- Read as registered above: usable games an hour, failures, days and decisions a game, processor seconds a game
+  and a decision; the factor is the new mean over the base mean; a failure in the new version that the base does
+  not have disqualifies the run; digests decide "the same games". The base run's games of the first update are
+  also compared with what training recorded for them (status, last day, decisions): the harness reproduces
+  training's games or the comparison says how it differs.
+- The goal stays ten; the entry above says why exact changes are not expected to reach it, and the measurement
+  decides.
