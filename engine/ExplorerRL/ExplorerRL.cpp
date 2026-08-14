@@ -19,6 +19,7 @@
 
 #include "SocketPolicyTransport.h"
 #include <cstdlib>
+#include <unistd.h>
 
 namespace
 {
@@ -217,6 +218,12 @@ void ExplorerRL::initGameInterface(std::shared_ptr<Environment> ENV, std::shared
 		keeping(PlayerEndsTurn());
 		keeping(DaysWithoutTown());
 		keeping(TurnTimeUpdate());
+		TryMoveHero move;
+		heroMovePackType = types.getTypeID(&move);
+		const char * unseen = std::getenv("HEROES_UNSEEN_MOVES");
+		unseenMoves = !(unseen && std::string(unseen) == "0");
+		if(const char * path = std::getenv("HEROES_CAPTURE_COUNTS"); path && *path)
+			captureCountsPath = path;
 		const char * map = std::getenv("HEROES_KEPT_MAP");
 		keptMap = !(map && std::string(map) == "0");
 		const char * check = std::getenv("HEROES_CAPTURE_CHECK");
@@ -304,6 +311,9 @@ void ExplorerRL::finish()
 		worker.join();
 	{
 		std::lock_guard lock(stateMutex);
+		if(counts.packs % 8192 != 0)
+			writeCaptureCounts(0); // the rest since the last line; the day is not asked of a game that may be gone
+		captureCountsPath.clear();
 		if(observationLedger)
 			std::fclose(observationLedger);
 		observationLedger = nullptr;
@@ -1433,16 +1443,89 @@ void ExplorerRL::packApplied()
 		// time on its network thread. A pack that is the only one since the last notification, and of a type
 		// that changes no game state, leaves the generation as it was; anything else counts as a change.
 		const auto position = experimentPackPosition();
+		// A hero's move within which this player was told of no move and of no tile (see unseenMoves). The client
+		// tells a player that has neither hero nor town of no move at all, so such a player's moves all count.
+		const bool unseenMove = unseenMoves && heroMovePackType != 0 && position.type == heroMovePackType && sightAt != position.index
+			&& (callback->howManyTowns() > 0 || callback->howManyHeroes(true) > 0);
 		std::lock_guard lock(stateMutex);
-		const bool neutral = position.index == notifiedPacks + 1
-			&& std::find(neutralPackTypes.begin(), neutralPackTypes.end(), position.type) != neutralPackTypes.end();
+		const bool alone = position.index == notifiedPacks + 1;
+		const bool unseen = alone && unseenMove;
+		const bool neutral = alone
+			&& (unseen || std::find(neutralPackTypes.begin(), neutralPackTypes.end(), position.type) != neutralPackTypes.end());
 		// A pack between two notifications has no known type: it and anything of another kind may have changed the map.
-		if(!(position.index == notifiedPacks + 1 && keepsMap(position.type)))
+		const bool keeps = alone && (unseen || keepsMap(position.type));
+		if(!keeps)
 			mapSpoiledAt = position.index;
+		if(unseen)
+			unseenMoveAt = position.index;
 		stateGeneration += neutral ? 0 : position.index - notifiedPacks;
 		notifiedPacks = position.index;
+		if(!captureCountsPath.empty())
+		{
+			++counts.packs;
+			counts.gaps += alone ? 0 : 1;
+			counts.unseenMoves += unseen ? 1 : 0;
+			counts.neutral += neutral && !unseen ? 1 : 0;
+			counts.keepingMap += keeps && !neutral ? 1 : 0;
+			if(!keeps)
+				++counts.spoilers[position.type];
+			if(counts.packs % 8192 == 0)
+				writeCaptureCounts(callback->getDate(Date::DAY));
+		}
 	}
 	visibleChangeTrigger();
+}
+
+void ExplorerRL::heroMoved(const TryMoveHero &, bool)
+{
+	sightAt = experimentPackPosition().index;
+}
+
+void ExplorerRL::tileRevealed(const FowTilesType &)
+{
+	sightAt = experimentPackPosition().index;
+}
+
+void ExplorerRL::tileHidden(const FowTilesType &)
+{
+	sightAt = experimentPackPosition().index;
+}
+
+void ExplorerRL::writeCaptureCounts(int day)
+{
+	if(captureCountsPath.empty())
+		return;
+	std::string line = "{\"pid\":" + std::to_string(static_cast<long long>(getpid())) + ",\"player\":" + std::to_string(playerID.getNum())
+		+ ",\"day\":" + std::to_string(day);
+	const auto field = [&line](const char * name, uint64_t value) { line += std::string(",\"") + name + "\":" + std::to_string(value); };
+	field("packs", counts.packs);
+	field("neutral", counts.neutral);
+	field("unseen_moves", counts.unseenMoves);
+	field("keeping_map", counts.keepingMap);
+	field("gaps", counts.gaps);
+	field("captures", counts.captures);
+	field("skipped", counts.skipped);
+	field("same_state", counts.sameState);
+	field("same_state_views", counts.sameStateViews);
+	field("maps_kept", counts.mapsKept);
+	field("maps_read", counts.mapsRead);
+	field("print_equal", counts.printEqual);
+	field("built_equal", counts.builtEqual);
+	field("views", counts.views);
+	line += ",\"spoilers\":{";
+	bool first = true;
+	for(const auto & [type, count] : counts.spoilers)
+	{
+		line += std::string(first ? "" : ",") + "\"" + std::to_string(type) + "\":" + std::to_string(count);
+		first = false;
+	}
+	line += "}}\n";
+	// One short line, one write: lines of the engines that share the file do not mix.
+	if(std::FILE * file = std::fopen(captureCountsPath.c_str(), "a"))
+	{
+		std::fwrite(line.data(), 1, line.size(), file);
+		std::fclose(file);
+	}
 }
 
 std::optional<BattleAction> ExplorerRL::makeSurrenderRetreatDecision(const BattleID &, const BattleStateInfoForRetreat &)
