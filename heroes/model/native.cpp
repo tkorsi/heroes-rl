@@ -1492,6 +1492,7 @@ struct NFrame {
     bool has_revision = false, has_command = false;
     int32_t consumer = -1, reason = -1, outcome = -1;  // strings
     int8_t accepted = -1;
+    int32_t hero_threats = -1;  // a decision's per-hero threat levels (Frame.hero_threats): a tuple of (stack, hero, level), -1 for None
 };
 
 struct Producer {
@@ -1769,10 +1770,38 @@ void producer_failure(const char *text) { PyErr_SetString(PyExc_ValueError, text
 
 PyObject *native_failure = nullptr;  // protocol.NativeFailure
 
+// A decision's per-hero threat levels, [[stack, hero, level], ...] or null (contract.Frame.hero_threats), checked as
+// contract._validate_hero_threats checks them: -1 for null, else the value of the tuple of triples.
+int32_t hero_threats_value(Json &reader) {
+    if (reader.literal("null")) return -1;
+    std::vector<int32_t> entries;
+    std::set<std::pair<int32_t, int32_t>> seen;
+    reader.expect('[');
+    if (!reader.take(']')) {
+        do {
+            int32_t names[2];
+            reader.expect('[');
+            for (int32_t &name : names) {
+                const std::string &text = reader.string();
+                if (text.empty() || std::isspace((unsigned char)text.front()) || std::isspace((unsigned char)text.back())) producer_failure("Invalid handle");
+                name = string_id(text.data(), text.size());
+                reader.expect(',');
+            }
+            const int64_t level = reader.integer();
+            reader.expect(']');
+            if (level < 1 || level > 12) producer_failure("Invalid threat level");  // contract.THREAT_LEVELS
+            if (!seen.insert({names[0], names[1]}).second) producer_failure("Duplicate stack and hero of a threat level");
+            entries.push_back(v_items(V_TUPLE, -1, {v_scalar(V_STR, 0, names[0]), v_scalar(V_STR, 0, names[1]), v_scalar(V_INT, level)}));
+        } while (reader.take(','));
+        reader.expect(']');
+    }
+    return entries.empty() ? v_empty : v_items(V_TUPLE, -1, std::move(entries));
+}
+
 void ingest_record(Producer *self, Json &reader) {
     NFrame frame;
     int64_t native_id = -1;
-    bool has_id = false, has_observation = false;
+    bool has_id = false, has_observation = false, has_threats = false;
     int kind = -1;
     reader.expect('{');
     // One pass: nothing read here depends on the kind (the decision id is mapped after the record).
@@ -1797,11 +1826,13 @@ void ingest_record(Producer *self, Json &reader) {
             else if (key == "context") frame.context = reader.record(T.context);
             else if (key == "result") frame.result = reader.record(T.result);
             else if (key == "event") frame.event = reader.record(T.event);
+            else if (key == "hero_threats") { frame.hero_threats = hero_threats_value(reader); has_threats = true; }
             else producer_failure("Unexpected or missing record fields");
         } while (reader.take(','));
         reader.expect('}');
     }
     if (kind < 0) producer_failure("Unsupported contextual record kind");
+    if (has_threats && kind != F_DECISION) producer_failure("Unexpected or missing record fields");  // a decision's alone
     frame.kind = (FKind)kind;
     frame.seq = (int32_t)self->frames->size();
     if (has_id) {
@@ -1954,6 +1985,7 @@ PyObject *python_frame(Producer *self, const NFrame &frame) {
     if (frame.reason >= 0) put("reason", string_object(frame.reason));
     if (frame.outcome >= 0) put("outcome", string_object(frame.outcome));
     if (frame.accepted >= 0) put("accepted", frame.accepted ? Py_True : Py_False);
+    if (frame.hero_threats >= 0) put("hero_threats", python_value(frame.hero_threats));
     Ref arguments(PyTuple_New(0));
     PyObject *made = PyObject_Call(vtypes[(size_t)frame_type].python, arguments.get(), keywords.get());
     if (!made) throw Fail();
@@ -2556,6 +2588,14 @@ struct SwapKey { std::string left; int64_t a; std::string right; int64_t b;
                  bool operator<(const SwapKey &o) const { return std::tie(left, a, right, b) < std::tie(o.left, o.a, o.right, o.b); }
                  bool operator==(const SwapKey &o) const { return left == o.left && a == o.a && right == o.right && b == o.b; } };
 
+// A step of the guard's tour (guard._tour_key): kind, subject, panel and selection as string ids; the id of "" for
+// an absent one. A step made of a context without a subject has -1 there, which no action's key has.
+struct TourKey { int32_t kind = -1, subject = -1, panel = -1, selection = -1;
+                 bool operator==(const TourKey &o) const { return kind == o.kind && subject == o.subject && panel == o.panel && selection == o.selection; }
+                 bool operator<(const TourKey &o) const { return std::tie(kind, subject, panel, selection) < std::tie(o.kind, o.subject, o.panel, o.selection); } };
+
+typedef std::vector<std::pair<int64_t, int64_t>> Cells;  // (x, y), sorted
+
 struct Support {
     std::vector<Key> navigation;
     std::vector<std::string> management, movable;
@@ -2567,6 +2607,13 @@ struct Support {
     bool exhausted = false;
     std::vector<std::string> reorders;  // armies past their daily swaps within themselves
     bool useful_windows = false;        // a building is opened only while it can be built
+    bool tour = false;                  // the tour rule
+    bool has_tour_step = false;         // the walk's next step is the one permitted action
+    TourKey tour_step;
+    bool targets = false;               // the targets rule
+    std::vector<std::string> restless;  // restless rule: heroes on the map that have not tried a move today
+    bool has_hopeless = false;          // fights and towns rules: for each movable hero in order, the tiles it may not be moved to
+    std::vector<Cells> hopeless;
 };
 
 struct GF {  // fields the guard reads
@@ -2575,6 +2622,7 @@ struct GF {  // fields the guard reads
     int32_t context_panel, context_subject, context_selection, army_subject, army_slots, army_role, army_requires_nonempty;
     int32_t slot_ref, slot_slot, slot_creature, slot_count, hero_position, hero_movement, own_slot_slot, own_slot_creature, own_slot_count;
     int32_t result_accepted, result_status, result_position, result_movement;
+    int32_t town_position, object_handle, object_position, object_kind, object_owner, tile_terrain, tile_blocked;
     bool ready = false;
 } G;
 
@@ -2596,6 +2644,10 @@ void prepare_guard() {
     G.own_slot_slot = field_of(own, "slot"); G.own_slot_creature = field_of(own, "creature"); G.own_slot_count = field_of(own, "count");
     G.result_accepted = field_of(T.result, "accepted"); G.result_status = field_of(T.result, "status");
     G.result_position = field_of(T.result, "position"); G.result_movement = field_of(T.result, "movement");
+    const int32_t object = type_named("ObjectView");
+    G.town_position = field_of(T.town, "position"); G.object_handle = field_of(object, "handle"); G.object_position = field_of(object, "position");
+    G.object_kind = field_of(object, "kind"); G.object_owner = field_of(object, "owner");
+    G.tile_terrain = field_of(T.tile, "terrain"); G.tile_blocked = field_of(T.tile, "blocked");
     G.ready = true;
 }
 
@@ -3001,6 +3053,145 @@ bool opened_nothing(int32_t action, int32_t offers) {  // guard._opened_nothing
     return false;
 }
 
+// -- the rules of a guard's name beyond its budgets: tour, targets, restless, fights and towns ------------------------
+// Handles are compared by their string ids (-1 for None): equal texts, equal ids.
+
+const int64_t TOUR_LIMIT = 4;  // guard.TOUR_LIMIT: walks of one town a day
+const int64_t HERO_OBJECT = 34, MONSTER_OBJECT = 54, TOWN_OBJECT = 98, WATER_TERRAIN = 8, ROCK_TERRAIN = 9;  // guard's and VCMI's
+
+bool offers_permit(int32_t offers, int32_t action);        // Offers.permits, with the walk below
+int32_t step_action(const TourKey &step, int32_t schema);  // guard._tour_action, with the actions below
+
+inline int32_t handle_id(int32_t value) { return V(value).kind == V_STR ? V(value).string : -1; }
+
+TourKey tour_key(int32_t action) {  // guard._tour_key
+    auto text = [](int32_t value) { return V(value).kind == V_STR ? V(value).string : LIT_ID(""); };
+    return TourKey{V(field(action, G.action_kind)).string, text(field(action, G.action_subject)), text(field(action, G.action_panel)),
+                   text(field(action, G.action_selection))};
+}
+
+std::vector<int32_t> visitors(int32_t observation, int32_t town) {  // guard._visitors, as sorted handles
+    int32_t place = -1;  // the first town of that handle
+    for (int32_t item : items_of(field(observation, T.o_towns)))
+        if (handle_id(field(item, T.t_handle)) == town) { place = field(item, G.town_position); break; }
+    std::vector<int32_t> out;
+    if (place < 0) return out;
+    for (int32_t hero : items_of(field(observation, T.o_heroes)))
+        if (field(hero, G.hero_position) == place && !V(field(hero, T.h_in_garrison)).number) out.push_back(handle_id(field(hero, T.h_handle)));
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+// The town panels a walk opens, in its order (guard._tour_panels): the hall (panel -1), each recruitment panel (its
+// place among them), the tavern (-2), each with its step.
+struct TourPanel { int32_t panel; TourKey step; };
+
+void tour_panels(int32_t offers, std::vector<TourPanel> &out) {
+    out.clear();
+    const int32_t panel = field(offers, G.offers_panel);
+    if (none(panel)) return;
+    const int32_t town = handle_id(field(field(offers, G.offers_context), G.context_subject));
+    const std::vector<int32_t> &controls = items_of(F(panel, "controls"));
+    const int32_t open = LIT_ID("open_panel"), empty = LIT_ID("");
+    for (int32_t control : controls)
+        if (str_is(F(control, "panel"), "hall")) { out.push_back(TourPanel{-1, TourKey{open, town, LIT_ID("hall"), empty}}); break; }
+    int32_t index = 0;
+    for (int32_t control : controls)
+        if (str_is(F(control, "panel"), "recruitment"))
+            out.push_back(TourPanel{index++, TourKey{open, town, LIT_ID("recruitment"), handle_id(F(control, "ref"))}});
+    for (int32_t control : controls)
+        if (str_is(F(control, "panel"), "tavern")) { out.push_back(TourPanel{-2, TourKey{open, town, LIT_ID("tavern"), empty}}); break; }
+}
+
+Key panel_window(int32_t town, int32_t panel) {  // ("open_panel", town, *panel key): the navigation key of opening it
+    const std::string subject = town < 0 ? NONE_ELEMENT : strings[(size_t)town];
+    if (panel == -1) return join({"open_panel", subject, "hall"});
+    if (panel == -2) return join({"open_panel", subject, "tavern"});
+    return join({"open_panel", subject, "recruitment", std::to_string(panel)});
+}
+
+bool enemy_hero_in_view(int32_t objects) {  // any visible object that is an opponent's hero
+    static std::unordered_map<int32_t, bool> known;
+    FRESH(known);
+    auto found = known.find(objects);
+    if (found != known.end()) return found->second;
+    if (known.size() >= 4096) known.clear();
+    bool seen = false;
+    for (int32_t item : items_of(objects))
+        if (num(field(item, G.object_kind)) == HERO_OBJECT && str_is(field(item, G.object_owner), "opponent")) { seen = true; break; }
+    return known[objects] = seen;
+}
+
+void defenders(int32_t observation, std::vector<int32_t> &out) {  // guard._defenders, as sorted handles
+    out.clear();
+    if (!enemy_hero_in_view(field(observation, T.o_objects))) return;
+    const std::vector<int32_t> &towns = items_of(field(observation, T.o_towns));
+    for (int32_t hero : items_of(field(observation, T.o_heroes))) {
+        const int32_t position = field(hero, G.hero_position);
+        for (int32_t town : towns)
+            if (field(town, G.town_position) == position) { out.push_back(handle_id(field(hero, T.h_handle))); break; }
+    }
+    std::sort(out.begin(), out.end());
+}
+
+// The dicts of guard._hopeless: the position of each visible neutral stack (under the fights rule) and of each visible
+// neutral town (under the towns rule) by its handle, the last object of a handle.
+struct Hazards { std::unordered_map<int32_t, int32_t> stacks, gates; };
+
+const Hazards &hazards_of(int32_t objects, bool fights, bool towns) {
+    static std::map<std::tuple<int32_t, bool, bool>, Hazards> known;
+    FRESH(known);
+    const auto key = std::make_tuple(objects, fights, towns);
+    auto found = known.find(key);
+    if (found != known.end()) return found->second;
+    if (known.size() >= 64) known.clear();
+    Hazards made;
+    for (int32_t item : items_of(objects)) {
+        const int64_t kind = num(field(item, G.object_kind));
+        if (fights && kind == MONSTER_OBJECT) made.stacks[handle_id(field(item, G.object_handle))] = field(item, G.object_position);
+        else if (towns && kind == TOWN_OBJECT && str_is(field(item, G.object_owner), "neutral"))
+            made.gates[handle_id(field(item, G.object_handle))] = field(item, G.object_position);
+    }
+    return known.emplace(key, std::move(made)).first->second;
+}
+
+// guard._hopeless: the tiles of the level ``hero`` (an observed Hero) stands on that it may not be moved to at a
+// decision of these objects and levels (``threats``: Frame.hero_threats, -1 for None), sorted.
+const Cells &hopeless_tiles(int32_t objects, int32_t threats, int32_t hero, int64_t fights, int64_t towns) {
+    static const Cells nothing;
+    if (threats < 0 || items_of(threats).empty()) return nothing;
+    static std::map<std::tuple<int32_t, int32_t, int32_t, int64_t, int64_t, int64_t>, Cells> known;
+    FRESH(known);
+    const int32_t handle = field(hero, T.h_handle);
+    const int64_t level = num(items_of(field(hero, G.hero_position))[2]);
+    const auto key = std::make_tuple(objects, threats, handle, level, fights, towns);
+    auto found = known.find(key);
+    if (found != known.end()) return found->second;
+    if (known.size() >= 256) known.clear();
+    const Hazards &hazards = hazards_of(objects, fights != 0, towns != 0);
+    Cells made;
+    for (int32_t entry : items_of(threats)) {
+        const std::vector<int32_t> &parts = items_of(entry);  // (stack or town, hero, level)
+        if (parts[1] != handle) continue;
+        const int64_t threat = num(parts[2]);
+        auto stack = hazards.stacks.find(handle_id(parts[0]));
+        if (stack != hazards.stacks.end() && threat >= fights) {
+            const std::vector<int32_t> &position = items_of(stack->second);
+            if (num(position[2]) == level)
+                for (int64_t dx = -1; dx <= 1; dx++) for (int64_t dy = -1; dy <= 1; dy++) made.push_back({num(position[0]) + dx, num(position[1]) + dy});
+        }
+        auto gate = hazards.gates.find(handle_id(parts[0]));
+        if (gate != hazards.gates.end() && threat >= towns) {
+            const std::vector<int32_t> &position = items_of(gate->second);
+            if (num(position[2]) == level) made.push_back({num(position[0]), num(position[1])});
+        }
+    }
+    std::sort(made.begin(), made.end());
+    made.erase(std::unique(made.begin(), made.end()), made.end());
+    return known.emplace(key, std::move(made)).first->second;
+}
+
 struct Tracker {
     int64_t management_limit = 32, window_limit = -1, decision_limit = -1;
     int64_t reorder_limit = -1;   // guard.rules: swaps inside one army a day, -1 for no limit
@@ -3024,8 +3215,68 @@ struct Tracker {
     Coordinate previous_move;
     int32_t decision_observation = -1, decision_offers = -1, action = -1;
     int64_t epoch = 0, action_epoch = -1;
+    // guard.tour, targets, restless (its form, 0 without), fights and towns (their threat level, 0 without)
+    bool tour = false, targets = false;
+    int64_t restless = 0, fights = 0, towns = 0;
+    std::set<int32_t> tried;                          // heroes whose move the engine consumed today
+    std::map<int32_t, std::vector<int32_t>> toured;   // town -> the heroes visiting it when its walk ended, for the towns walked today
+    std::map<int32_t, int64_t> tours;                 // walks started today, by town
+    std::map<int32_t, std::vector<int32_t>> present;  // town -> the heroes visiting it at the last decision on the map or the walk's end
+    int32_t tour_town = -1;                           // the town whose window is open, and the panels its walk opened
+    std::set<int32_t> tour_opened;
+    bool has_forced = false;                          // the step forced at the decision being answered
+    TourKey tour_forced;
+    std::set<TourKey> tour_refused;                   // steps the engine did not accept today: they are not forced again
+    int64_t tour_steps = 0;                           // decisions whose one permitted action was a step of the walk, over the game
+    std::vector<TourPanel> panels;                    // reused
+    std::vector<TourKey> steps;
+    std::vector<int32_t> staying;
 
     void progress() { navigation.clear(); empty_windows.clear(); failed.clear(); layouts.clear(); epoch++; }
+
+    bool tour_step(int32_t observation, int32_t offers, TourKey &out) {  // Tracker._tour_step; false where the policy chooses
+        if (mandatory(offers)) return false;
+        const int32_t context = field(offers, G.offers_context), context_kind = field(context, T.c_kind);
+        const int32_t empty = LIT_ID("");
+        steps.clear();
+        if (str_is(context_kind, "map")) {
+            tour_town = -1; tour_opened.clear();
+            for (int32_t ref : items_of(field(offers, G.offers_town_refs))) {
+                const int32_t town = handle_id(ref);
+                std::vector<int32_t> now = visitors(observation, town);
+                auto before = present.find(town);
+                bool arrived = false;  // a hero arrived: the town is walked again
+                for (int32_t hero : now)
+                    if (before == present.end() || !std::binary_search(before->second.begin(), before->second.end(), hero)) { arrived = true; break; }
+                if (arrived) toured.erase(town);
+                present[town] = std::move(now);
+                auto walked = tours.find(town);
+                if (!toured.count(town) && (walked == tours.end() ? 0 : walked->second) < TOUR_LIMIT)
+                    steps.push_back(TourKey{LIT_ID("open_town"), town, empty, empty});
+            }
+        } else if (!str_is(context_kind, "town")) {
+            return false;
+        } else {
+            const int32_t town = handle_id(field(context, G.context_subject)), panel = field(context, G.context_panel);
+            if (tour_town != town) { tour_town = town; tour_opened.clear(); }
+            if (str_is(panel, "overview")) {
+                // A panel the useful-windows rule saw empty since the last progress is not opened again.
+                tour_panels(offers, panels);
+                for (const TourPanel &entry : panels)
+                    if (!tour_opened.count(entry.panel) && (empty_windows.empty() || !empty_windows.count(panel_window(town, entry.panel))))
+                        steps.push_back(entry.step);
+            } else if (str_is(panel, "building")) {
+                const int32_t building = F(field(offers, G.offers_panel), "building");
+                if (str_is(F(building, "status"), "allowed")) steps.push_back(TourKey{LIT_ID("construct"), town, empty, handle_id(F(building, "ref"))});
+                else steps.push_back(TourKey{LIT_ID("back"), town, empty, empty});
+            }
+        }
+        // A step is only ever an action the engine offers now and has not refused today; otherwise the policy chooses.
+        const int32_t schema = F(offers, "schema");
+        for (const TourKey &step : steps)
+            if (!tour_refused.count(step) && offers_permit(offers, step_action(step, schema))) { out = step; return true; }
+        return false;
+    }
 
     bool observe(const NFrame &frame, Support &out) {  // Tracker.observe; true at a decision, with its support
         if (frame.seq <= last_seq) { PyErr_SetString(PyExc_ValueError, "Interaction guard requires one ordered player episode"); throw Fail(); }
@@ -3034,6 +3285,7 @@ struct Tracker {
             if (has_day && frame.day < day) { PyErr_SetString(PyExc_ValueError, "Interaction guard day cannot move backwards"); throw Fail(); }
             has_day = true; day = frame.day;
             management.clear(); windows.clear(); reorders.clear(); decisions = 0;
+            toured.clear(); tours.clear(); tour_refused.clear(); tried.clear();
             progress();
         }
         if (frame.observation >= 0) {
@@ -3078,6 +3330,25 @@ struct Tracker {
             if (window_limit >= 0) for (auto &entry : windows) if (entry.second >= window_limit) out.windows.push_back(entry.first);
             out.exhausted = decision_limit >= 0 && decisions >= decision_limit;
             if (reorder_limit >= 0) for (auto &entry : reorders) if (entry.second >= reorder_limit) out.reorders.push_back(entry.first);
+            has_forced = tour && tour_step(observation, offers, tour_forced);
+            tour_steps += has_forced;
+            out.tour = tour; out.has_tour_step = has_forced; out.tour_step = tour_forced; out.targets = targets;
+            out.restless.clear();
+            out.has_hopeless = fights || towns;
+            if (restless || out.has_hopeless) {
+                if (restless == 2) defenders(observation, staying); else staying.clear();
+                if (out.hopeless.size() < out.movable.size()) out.hopeless.resize(out.movable.size());
+                const std::vector<int32_t> &heroes = items_of(field(observation, T.o_heroes));
+                for (size_t i = 0; i < out.movable.size(); i++) {
+                    const std::string &subject = out.movable[i];
+                    const int32_t handle = string_id(subject.data(), subject.size());
+                    if (restless && !tried.count(handle) && !std::binary_search(staying.begin(), staying.end(), handle)) out.restless.push_back(subject);
+                    if (!out.has_hopeless) continue;
+                    int32_t hero = -1;  // the observation's heroes by handle: the last of a handle
+                    for (int32_t item : heroes) if (handle_id(field(item, T.h_handle)) == handle) hero = item;
+                    out.hopeless[i] = hopeless_tiles(field(observation, T.o_objects), frame.hero_threats, hero, fights, towns);
+                }
+            }
             return true;
         }
         if (frame.kind == F_SUBMITTED) {
@@ -3092,6 +3363,17 @@ struct Tracker {
             previous = command_key(action, decision_offers);
             has_move = str_is(field(action, G.action_kind), "move_to");
             if (has_move) previous_move = Coordinate{str(field(action, G.action_subject)), num(field(action, G.action_x)), num(field(action, G.action_y))};
+            if (has_move) tried.insert(handle_id(field(action, G.action_subject)));
+            if (tour && str_is(field(action, G.action_kind), "open_panel") && str_is(field(field(decision_offers, G.offers_context), T.c_kind), "town")) {
+                const TourKey taken = tour_key(action);
+                tour_panels(decision_offers, panels);
+                bool found = false;
+                int32_t opened = 0;  // the panel of that step: the last of a step
+                for (const TourPanel &entry : panels) if (entry.step == taken) { opened = entry.panel; found = true; }
+                if (found) tour_opened.insert(opened);
+            }
+            if (tour && str_is(field(action, G.action_kind), "open_town"))
+                tours[handle_id(field(action, G.action_subject))]++;  // bounds the walks of a town whose window does not stay open
             Key key;
             has_navigated = nav_key(action, decision_offers, key);
             if (has_navigated) {
@@ -3120,9 +3402,16 @@ struct Tracker {
             const bool accepted = V(field(result, G.result_accepted)).number != 0;
             const int32_t status = field(result, G.result_status);
             const int32_t kind = field(action, G.action_kind);
-            if (accepted)
+            if (tour && !accepted && has_forced && tour_forced == tour_key(action)) tour_refused.insert(tour_forced);
+            if (accepted) {
                 town_reopen_blocked = str_is(kind, "close") && str_is(status, "closed")
                                       && str_is(field(field(decision_offers, G.offers_context), T.c_kind), "town");
+                if (tour && town_reopen_blocked) {  // the walk of this town is over
+                    const int32_t town = handle_id(field(field(decision_offers, G.offers_context), G.context_subject));
+                    toured[town] = present[town] = visitors(decision_observation, town);
+                    tour_town = -1; tour_opened.clear();
+                }
+            }
             if (accepted && (str_is(status, "built") || str_is(status, "recruited") || str_is(status, "hired") || str_is(status, "upgraded")
                              || (str_is(status, "capability_applied") && (str_is(kind, "trade_resource") || str_is(kind, "buy_artifact")
                                                                            || str_is(kind, "choose_level_up")))))
@@ -3183,23 +3472,56 @@ PyObject *support_tuple(const Support &support) {  // the GuardSupport fields, i
     Ref management(text_tuple(support.management)), movable(text_tuple(support.movable)), windows(text_tuple(support.windows));
     Ref previous(support.has_previous ? key_tuple(support.previous) : (Py_INCREF(Py_None), Py_None));
     Ref reorders(text_tuple(support.reorders));
-    return Py_BuildValue("(OOOOOOOOOO)", navigation.get(), management.get(), movable.get(), blocked.get(), previous.get(), swaps.get(),
+    Ref step(support.has_tour_step ? PyTuple_New(4) : (Py_INCREF(Py_None), Py_None));  // the step's four texts
+    if (support.has_tour_step) {
+        const int32_t parts[4] = {support.tour_step.kind, support.tour_step.subject, support.tour_step.panel, support.tour_step.selection};
+        for (int i = 0; i < 4; i++) {
+            PyObject *part = parts[i] < 0 ? Py_None : string_object(parts[i]);
+            Py_INCREF(part);
+            PyTuple_SET_ITEM(step.get(), i, part);
+        }
+    }
+    Ref restless(text_tuple(support.restless));
+    Ref hopeless(PyTuple_New(support.has_hopeless ? (Py_ssize_t)support.movable.size() : 0));  // (hero, its refused tiles in order)
+    for (Py_ssize_t i = 0; i < PyTuple_GET_SIZE(hopeless.get()); i++) {
+        const Cells &cells = support.hopeless[(size_t)i];
+        Ref tiles(PyTuple_New((Py_ssize_t)cells.size()));
+        for (size_t j = 0; j < cells.size(); j++)
+            PyTuple_SET_ITEM(tiles.get(), (Py_ssize_t)j, Py_BuildValue("(LL)", (long long)cells[j].first, (long long)cells[j].second));
+        const std::string &hero = support.movable[(size_t)i];
+        PyTuple_SET_ITEM(hopeless.get(), i, Py_BuildValue("(s#O)", hero.data(), (Py_ssize_t)hero.size(), tiles.get()));
+    }
+    return Py_BuildValue("(OOOOOOOOOOOOOOO)", navigation.get(), management.get(), movable.get(), blocked.get(), previous.get(), swaps.get(),
                          windows.get(), support.exhausted ? Py_True : Py_False, reorders.get(),
-                         support.useful_windows ? Py_True : Py_False);
+                         support.useful_windows ? Py_True : Py_False, support.tour ? Py_True : Py_False, step.get(),
+                         support.targets ? Py_True : Py_False, restless.get(), hopeless.get());
 }
 
-PyObject *py_guard_supports(PyObject *, PyObject *args) {  // guard_supports(producer, management, windows, decisions[, reorders, useful]) (tests)
-    PyObject *object;
-    long long management_limit, window_limit, decision_limit, reorder_limit = -1;
-    int useful = 0;
-    if (!PyArg_ParseTuple(args, "OLLL|Lp", &object, &management_limit, &window_limit, &decision_limit, &reorder_limit, &useful)) return nullptr;
+// A guard name's settings as native.seat hands them over: (stack moves, windows or -1, decisions or -1[, reorders or -1,
+// useful windows, tour, targets, the restless rule's form or 0, the fights rule's level or 0, the towns rule's or 0]).
+bool tracker_rules(PyObject *limits, Tracker &tracker) {
+    long long management, windows, decisions, reorders = -1, restless = 0, fights = 0, towns = 0;
+    int useful = 0, tour = 0, targets = 0;
+    if (!PyArg_ParseTuple(limits, "LLL|LpppLLL", &management, &windows, &decisions, &reorders, &useful, &tour, &targets, &restless, &fights, &towns))
+        return false;
+    tracker.management_limit = management; tracker.window_limit = windows; tracker.decision_limit = decisions;
+    tracker.reorder_limit = reorders; tracker.useful_windows = useful != 0;
+    tracker.tour = tour != 0; tracker.targets = targets != 0; tracker.restless = restless; tracker.fights = fights; tracker.towns = towns;
+    return true;
+}
+
+// guard_supports(producer, management, windows, decisions[, reorders, useful, tour, targets, restless, fights, towns]):
+// the GuardSupport fields at each decision (tests)
+PyObject *py_guard_supports(PyObject *, PyObject *args) {
+    if (PyTuple_GET_SIZE(args) < 1) { PyErr_SetString(PyExc_TypeError, "a Producer and the guard's settings"); return nullptr; }
+    PyObject *object = PyTuple_GET_ITEM(args, 0);
     if (Py_TYPE(object) != &ProducerType) { PyErr_SetString(PyExc_TypeError, "a Producer"); return nullptr; }
     Producer *producer = (Producer *)object;
     try {
         prepare_guard();
         Tracker tracker;
-        tracker.management_limit = management_limit; tracker.window_limit = window_limit; tracker.decision_limit = decision_limit;
-        tracker.reorder_limit = reorder_limit; tracker.useful_windows = useful != 0;
+        Ref limits(PyTuple_GetSlice(args, 1, PyTuple_GET_SIZE(args)));
+        if (!tracker_rules(limits.get(), tracker)) return nullptr;
         Ref out(PyList_New(0));
         Support support;
         for (const NFrame &frame : *producer->frames) {
@@ -3511,6 +3833,13 @@ int32_t make_action(const ActionSpec &spec, int32_t schema) {
     return v_items(V_RECORD, T.action, std::move(items));
 }
 
+int32_t step_action(const TourKey &step, int32_t schema) {  // guard._tour_action
+    auto text = [](int32_t id) { return id < 0 ? v_none : v_scalar(V_STR, 0, id); };
+    auto optional = [&](int32_t id) { return id == LIT_ID("") ? v_none : text(id); };
+    return make_action(ActionSpec{text(step.kind), text(step.subject), v_none, v_none, optional(step.panel), optional(step.selection), v_none, v_none},
+                       schema);
+}
+
 int64_t operation_maximum(const std::string &kind, const SlotPlace &origin, const SlotPlace &target) {  // contract._operation_maximum
     if (kind == "swap_stacks") return swap_maximum(origin.army, origin.slot, target.army, target.slot);
     const int32_t source_army = origin.army, source = origin.slot, destination_army = target.army, destination = target.slot;
@@ -3719,6 +4048,94 @@ const Revealed &revealed_cells(int32_t tiles, bool has_level, int64_t level, int
     return known.emplace(key, std::move(made)).first->second;
 }
 
+// guard._frontier: each open, revealed tile of ``level``, of water if ``water`` and of land otherwise, that has a tile
+// of the map among its eight neighbours that ``tiles`` does not show; sorted.
+const Cells &frontier_cells(int32_t tiles, int64_t level, bool water, int64_t width, int64_t height) {
+    static std::map<std::tuple<int32_t, int64_t, bool, int64_t, int64_t>, Cells> known;
+    FRESH(known);
+    const auto key = std::make_tuple(tiles, level, water, width, height);
+    auto found = known.find(key);
+    if (found != known.end()) return found->second;
+    if (known.size() >= 64) known.clear();
+    if (width > 4096 || height > 4096) { PyErr_SetString(PyExc_ValueError, "Map too large for the guard's frontier"); throw Fail(); }
+    // The neighbours asked about lie on the map: a mark for each of its cells that is revealed.
+    static std::vector<uint8_t> shown;
+    shown.assign(width > 0 && height > 0 ? (size_t)(width * height) : 0, 0);
+    const std::vector<int32_t> &all = items_of(tiles);
+    for (int32_t tile : all) {
+        const auto &position = items_of(field(tile, T.tile_position));
+        const int64_t x = num(position[0]), y = num(position[1]);
+        if (num(position[2]) == level && x >= 0 && x < width && y >= 0 && y < height) shown[(size_t)(y * width + x)] = 1;
+    }
+    Cells made;
+    for (int32_t tile : all) {
+        const auto &position = items_of(field(tile, T.tile_position));
+        if (num(position[2]) != level || V(field(tile, G.tile_blocked)).number) continue;
+        const int64_t terrain = num(field(tile, G.tile_terrain));
+        if (terrain == ROCK_TERRAIN || (terrain == WATER_TERRAIN) != water) continue;
+        const int64_t x = num(position[0]), y = num(position[1]);
+        bool open = false;
+        for (int64_t dx = -1; dx <= 1 && !open; dx++)
+            for (int64_t dy = -1; dy <= 1 && !open; dy++) {
+                const int64_t nx = x + dx, ny = y + dy;
+                open = (dx || dy) && nx >= 0 && nx < width && ny >= 0 && ny < height && !shown[(size_t)(ny * width + nx)];
+            }
+        if (open) made.push_back({x, y});
+    }
+    std::sort(made.begin(), made.end());
+    made.erase(std::unique(made.begin(), made.end()), made.end());
+    return known.emplace(key, std::move(made)).first->second;
+}
+
+int32_t own_places(int32_t heroes) {  // the tiles of the seat's heroes on the map, as one value: equal sets, equal values
+    static std::unordered_map<int32_t, int32_t> known;
+    FRESH(known);
+    auto found = known.find(heroes);
+    if (found != known.end()) return found->second;
+    if (known.size() >= 4096) known.clear();
+    std::vector<int32_t> places;
+    for (int32_t hero : items_of(heroes)) if (!V(field(hero, T.h_in_garrison)).number) places.push_back(field(hero, G.hero_position));
+    std::sort(places.begin(), places.end());
+    places.erase(std::unique(places.begin(), places.end()), places.end());
+    return known[heroes] = places.empty() ? v_empty : v_items(V_TUPLE, -1, std::move(places));
+}
+
+// guard._targets and _row_major: where the targets rule lets ``hero`` (an observed Hero, -1 for none) be moved: the
+// tile of every visible object of its level but those of the seat's own heroes on the map, and the frontier of its
+// kind of terrain there. Memoised as guard._targets is, by the tiles, the objects, the hero's tile and the own
+// heroes' tiles (and the sizes read).
+const Revealed &target_cells(int32_t observation, int32_t hero, int64_t row_width) {
+    static const Revealed nothing;
+    if (hero < 0) return nothing;
+    static std::map<std::tuple<int32_t, int32_t, int32_t, int32_t, int32_t, int64_t>, Revealed> known;
+    FRESH(known);
+    const int32_t tiles = field(observation, T.o_tiles), objects = field(observation, T.o_objects), place = field(hero, G.hero_position);
+    const int32_t own = own_places(field(observation, T.o_heroes)), size = field(observation, T.o_size);
+    const auto key = std::make_tuple(tiles, objects, place, own, size, row_width);
+    auto found = known.find(key);
+    if (found != known.end()) return found->second;
+    if (known.size() >= 256) known.clear();
+    const int64_t level = num(items_of(place)[2]);
+    bool water = false;  // the hero is in a boat
+    for (int32_t tile : items_of(tiles))
+        if (field(tile, T.tile_position) == place && num(field(tile, G.tile_terrain)) == WATER_TERRAIN) { water = true; break; }
+    Revealed made;
+    const std::vector<int32_t> &mine = items_of(own);
+    for (int32_t item : items_of(objects)) {
+        const int32_t position = field(item, G.object_position);
+        const auto &parts = items_of(position);
+        if (num(parts[2]) == level && !std::binary_search(mine.begin(), mine.end(), position)) made.cells.push_back({num(parts[0]), num(parts[1])});
+    }
+    const auto &sizes = items_of(size);
+    const Cells &frontier = frontier_cells(tiles, level, water, num(sizes[0]), num(sizes[1]));
+    made.cells.insert(made.cells.end(), frontier.begin(), frontier.end());
+    std::sort(made.cells.begin(), made.cells.end());
+    made.cells.erase(std::unique(made.cells.begin(), made.cells.end()), made.cells.end());
+    for (auto &cell : made.cells) made.row_major.push_back(cell.second * row_width + cell.first);
+    std::sort(made.row_major.begin(), made.row_major.end());
+    return known.emplace(key, std::move(made)).first->second;
+}
+
 struct WalkStep {
     std::string name;
     int kind = 0;  // 0 categorical, 1 quantity, 2 coordinate
@@ -3786,11 +4203,12 @@ struct Walk {
         const auto &size = items_of(F(offers, "size"));
         const int64_t width = num(size[0]);
         const Revealed &revealed = revealed_of(subject, width);
+        const Cells *refused = refused_of(subject);
         std::vector<int64_t> out;
         for (int64_t index : revealed.row_major) {
             const int64_t x = index % width, y = index / width;
             const int32_t move = action("move_to", subject, int_value(x), int_value(y));
-            if (offers_permit(offers, move) && permits_movement(subject, x, y, revealed)) {
+            if (offers_permit(offers, move) && permits_movement(subject, x, y, revealed, refused)) {
                 out.push_back(index);
                 if (out.size() >= limit) break;
             }
@@ -3798,18 +4216,60 @@ struct Walk {
         return out;
     }
 
-    const Revealed &revealed_of(int32_t subject, int64_t width) {
-        bool has_level = false;
-        int64_t level = 0;
+    const Revealed &revealed_of(int32_t subject, int64_t width) {  // GuardSupport._revealed_coordinates, by rows too
+        int32_t found = -1;
         for (int32_t hero : items_of(field(observation, T.o_heroes)))
-            if (field(hero, T.h_handle) == subject) { has_level = true; level = num(items_of(field(hero, G.hero_position))[2]); break; }
-        return revealed_cells(field(observation, T.o_tiles), has_level, level, width);
+            if (field(hero, T.h_handle) == subject) { found = hero; break; }
+        if (guard->targets) return target_cells(observation, found, width);
+        return revealed_cells(field(observation, T.o_tiles), found >= 0, found >= 0 ? num(items_of(field(found, G.hero_position))[2]) : 0, width);
     }
 
-    bool permits_movement(int32_t subject, int64_t x, int64_t y, const Revealed &revealed) {
+    const Cells *refused_of(int32_t subject) {  // GuardSupport._refused; nullptr for none
+        if (!guard->has_hopeless) return nullptr;
+        const std::string &handle = str(subject);
+        auto found = std::lower_bound(guard->movable.begin(), guard->movable.end(), handle);
+        if (found == guard->movable.end() || *found != handle) return nullptr;
+        return &guard->hopeless[(size_t)(found - guard->movable.begin())];
+    }
+
+    bool permits_movement(int32_t subject, int64_t x, int64_t y, const Revealed &revealed, const Cells *refused) {
         const std::string &handle = str(subject);
         return sorted_has(guard->movable, handle) && !sorted_has(guard->blocked, Coordinate{handle, x, y})
-               && std::binary_search(revealed.cells.begin(), revealed.cells.end(), std::make_pair(x, y));
+               && std::binary_search(revealed.cells.begin(), revealed.cells.end(), std::make_pair(x, y))
+               && !(refused && std::binary_search(refused->begin(), refused->end(), std::make_pair(x, y)));
+    }
+
+    bool restless() {  // GuardSupport._restless: a hero that has not tried a move today still has a permitted target
+        for (const std::string &subject : guard->restless)
+            if (sorted_has(guard->movable, subject) && !coordinates(str_value(subject), 1).empty()) return true;
+        return false;
+    }
+
+    int tour_permits(int32_t candidate) {  // GuardSupport._tour_permits: 1 or 0 when the tour rule decides, -1 when the other rules do
+        const int32_t kind = field(candidate, G.action_kind);
+        // A step of the walk is the only choice, whatever the other rules would say of the navigation.
+        if (guard->has_tour_step) return tour_key(candidate) == guard->tour_step;
+        const int32_t context_kind = field(context, T.c_kind);
+        if (str_is(context_kind, "map")) return str_is(kind, "move_to") || str_is(kind, "end_turn") ? -1 : 0;
+        if (!str_is(context_kind, "town")) return in_list(kind, CLOSE_KINDS, 3);  // windows the walk never opens: only the way out
+        const int32_t panel = field(context, G.context_panel);
+        if (str_is(panel, "overview")) {
+            if (str_is(kind, "close") || str_is(kind, "swap_garrison") || str_is(kind, "transfer_stack")) return -1;
+            if (in_list(kind, ARRANGEMENT_KINDS, 3)) {
+                // Stacks move between the garrison and a visiting hero; one army is not reordered.
+                const int32_t armies = field(offers, G.offers_armies);
+                int32_t left, right;
+                return first_slot(armies, field(candidate, G.action_selection), &left) >= 0
+                       && first_slot(armies, field(candidate, G.action_destination), &right) >= 0
+                       && field(left, G.army_subject) != field(right, G.army_subject) ? -1 : 0;
+            }
+            return 0;  // the panels were opened by the walk; stack windows are not opened
+        }
+        const bool allowed = str_is(kind, "back") || (str_is(panel, "hall") && str_is(kind, "open_building"))
+                             || (str_is(panel, "recruitment") && (str_is(kind, "select_recruit") || str_is(kind, "recruit")))
+                             || (str_is(panel, "tavern") && (str_is(kind, "select_hero") || str_is(kind, "hire_hero")))
+                             || (str_is(panel, "building") && str_is(kind, "construct"));
+        return allowed ? -1 : 0;
     }
 
     bool repeats_command(int32_t candidate) {
@@ -3864,14 +4324,19 @@ struct Walk {
             }
         }
         if (!offers_permit(offers, candidate)) return false;
+        if (guard->tour && !forced) {
+            const int verdict = tour_permits(candidate);
+            if (verdict >= 0) return verdict != 0;
+        }
         if (forced || in_list(kind, CLOSE_KINDS, 3)) return true;
         if (guard->exhausted) return str_is(kind, "end_turn");
         if (repeats_command(candidate)) return str_is(kind, "end_turn") && !map_has_alternative();
-        if (str_is(kind, "end_turn")) return true;
+        if (str_is(kind, "end_turn")) return !restless();
         if (str_is(kind, "move_to")) {
             const int32_t subject = field(candidate, G.action_subject);
             const int64_t width = num(items_of(F(offers, "size"))[0]);
-            return permits_movement(subject, num(field(candidate, G.action_x)), num(field(candidate, G.action_y)), revealed_of(subject, width));
+            return permits_movement(subject, num(field(candidate, G.action_x)), num(field(candidate, G.action_y)), revealed_of(subject, width),
+                                    refused_of(subject));
         }
         if (str_is(kind, "swap_stacks") && !guard->swaps.empty()) {
             if (!has_swap_key) {
@@ -4437,6 +4902,63 @@ PyObject *py_walks(PyObject *, PyObject *args) {  // walks(producer, guarded): (
         }
         Py_INCREF(out.get());
         return out.get();
+    } catch (Fail &) {
+        return nullptr;
+    }
+}
+
+// guard_checks(producer, settings, candidates): ([(seq, the GuardSupport fields, whether the guard permits each action
+// of candidates[seq] (None where the check raised), each own hero's movement coordinates) for each decision],
+// the tracker's count of tour steps) (tests). ``settings`` are native.seat's; ``candidates`` maps a decision's
+// frame number to contract Actions.
+PyObject *py_guard_checks(PyObject *, PyObject *args) {
+    PyObject *object, *limits, *candidates;
+    if (!PyArg_ParseTuple(args, "OOO!", &object, &limits, &PyDict_Type, &candidates)) return nullptr;
+    if (Py_TYPE(object) != &ProducerType) { PyErr_SetString(PyExc_TypeError, "a Producer"); return nullptr; }
+    Producer *producer = (Producer *)object;
+    try {
+        prepare_guard(); prepare_actions();
+        Tracker tracker;
+        if (!tracker_rules(limits, tracker)) return nullptr;
+        int32_t action_spec = -1;
+        for (size_t i = 0; i < specs.size(); i++) if (specs[i].kind == S_RECORD && specs[i].type == T.action) action_spec = (int32_t)i;
+        if (action_spec < 0) producer_failure("no Action spec");
+        Ref out(PyList_New(0));
+        Support support;
+        for (const NFrame &frame : *producer->frames) {
+            if (!tracker.observe(frame, support)) continue;
+            Replay replay;
+            Walk walk(frame.observation, frame.offers, &support, nullptr, replay);
+            Ref verdicts(PyList_New(0)), moves(PyList_New(0)), key(PyLong_FromLong(frame.seq));
+            PyObject *given = PyDict_GetItemWithError(candidates, key.get());  // borrowed
+            if (!given && PyErr_Occurred()) throw Fail();
+            if (given) {
+                Ref listed(PySequence_Fast(given, "the candidate actions of a decision"));
+                if (!listed.get()) throw Fail();
+                for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(listed.get()); i++) {
+                    PyObject *verdict;
+                    try {
+                        verdict = walk.guard_permits(value_of_python(PySequence_Fast_GET_ITEM(listed.get(), i), action_spec)) ? Py_True : Py_False;
+                    } catch (Fail &) {  // the check's error in place of its answer
+                        PyErr_Clear();
+                        verdict = Py_None;
+                    }
+                    if (PyList_Append(verdicts.get(), verdict)) throw Fail();
+                }
+            }
+            for (int32_t hero : items_of(field(frame.observation, T.o_heroes))) {
+                const int32_t handle = field(hero, T.h_handle);
+                const std::vector<int64_t> cells = walk.coordinates(handle, (size_t)-1);
+                Ref indices(PyTuple_New((Py_ssize_t)cells.size()));
+                for (size_t i = 0; i < cells.size(); i++) PyTuple_SET_ITEM(indices.get(), (Py_ssize_t)i, PyLong_FromLongLong(cells[i]));
+                Ref entry(Py_BuildValue("(OO)", python_value(handle), indices.get()));
+                if (!entry.get() || PyList_Append(moves.get(), entry.get())) throw Fail();
+            }
+            Ref fields(support_tuple(support));
+            Ref entry(Py_BuildValue("(iOOO)", frame.seq, fields.get(), verdicts.get(), moves.get()));
+            if (!entry.get() || PyList_Append(out.get(), entry.get())) throw Fail();
+        }
+        return Py_BuildValue("(OL)", out.get(), (long long)tracker.tour_steps);
     } catch (Fail &) {
         return nullptr;
     }
@@ -5588,8 +6110,8 @@ void Seat_dealloc(SeatObject *self) {
     Py_TYPE(self)->tp_free((PyObject *)self);
 }
 
-// Seat(producer, policy, net, (used, step, value, query, logits, quantity, coordinate, map, map_use), seed, guard limits or None,
-//      window weight, max map side)
+// Seat(producer, policy, net, (used, step, value, query, logits, quantity, coordinate, map, map_use), seed,
+//      the guard's settings (tracker_rules) or None, window weight, max map side)
 int Seat_init(SeatObject *self, PyObject *args, PyObject *) {
     PyObject *producer, *policy, *addresses, *limits;
     unsigned long long net, seed;
@@ -5610,13 +6132,7 @@ int Seat_init(SeatObject *self, PyObject *args, PyObject *) {
     self->fast->map_use = (MapUseFn)(uintptr_t)a[8];
     self->generator->seed(seed);
     self->guarded = limits != Py_None;
-    if (self->guarded) {
-        long long management, windows, decisions, reorders = -1;
-        int useful = 0;
-        if (!PyArg_ParseTuple(limits, "LLL|Lp", &management, &windows, &decisions, &reorders, &useful)) return -1;
-        self->tracker->management_limit = management; self->tracker->window_limit = windows; self->tracker->decision_limit = decisions;
-        self->tracker->reorder_limit = reorders; self->tracker->useful_windows = useful != 0;
-    }
+    if (self->guarded && !tracker_rules(limits, *self->tracker)) return -1;
     self->window_weight = (float)weight;
     self->max_side = side;
     try { prepare_guard(); prepare_actions(); } catch (Fail &) { return -1; }
@@ -5691,6 +6207,7 @@ PyObject *Seat_get(SeatObject *self, void *which) {
         case 0: return PyLong_FromSize_t(self->observed);
         case 1: return PyLong_FromSize_t(self->choices->size());
         case 2: return PyLong_FromLong(self->pending_seq);
+        case 3: if (!self->guarded || !self->tracker->tour) Py_RETURN_NONE; return PyLong_FromLongLong(self->tracker->tour_steps);
     }
     Py_RETURN_NONE;
 }
@@ -5709,10 +6226,13 @@ PyObject *Seat_finish(SeatObject *self, PyObject *arg) {  // finish(decisions): 
     std::unique_ptr<Recorder> owned(recorder);
     try {
         std::vector<Pending> rest;
+        Support unread;
         for (size_t i = self->observed; i < frames.size(); i++) {
             const NFrame &frame = frames[i];
             const int32_t basis = self->held ? self->decision_observation : self->observation;
             const int32_t payload = vpayload(frame, basis, self->observation);
+            // The guard follows them as the Python seat's encoder does: its count of tour steps covers them too.
+            if (self->guarded) self->tracker->observe(frame, unread);
             seat_track(self, frame);
             rest.push_back(Pending{frame.seq, frame.kind, payload, frame.observation, frame.decision_seq});
         }
@@ -5735,6 +6255,7 @@ PyGetSetDef seat_getset[] = {
     {"observed", (getter)Seat_get, nullptr, "frames read", (void *)0},
     {"answered", (getter)Seat_get, nullptr, "decisions answered", (void *)1},
     {"pending", (getter)Seat_get, nullptr, "the decision read last, -1 before any", (void *)2},
+    {"tour_steps", (getter)Seat_get, nullptr, "decisions read whose one permitted action was a step of the guard's tour; None without the rule", (void *)3},
     {nullptr, nullptr, nullptr, nullptr, nullptr}};
 
 PyTypeObject SeatType = {PyVarObject_HEAD_INIT(nullptr, 0)};
@@ -6135,7 +6656,8 @@ PyMethodDef methods[] = {
     {"loop", py_loop, METH_VARARGS, "the game loop of NativeEnv with native seats (see env.py)"},
     {"walk_times", py_walk_times, METH_O, "walk_times(producer): seconds following frames and walking (tests)"},
     {"walks", py_walks, METH_VARARGS, "walks(producer, guarded): the walk of each answered decision (tests)"},
-    {"guard_supports", py_guard_supports, METH_VARARGS, "guard_supports(producer, management, windows, decisions): GuardSupport fields (tests)"},
+    {"guard_supports", py_guard_supports, METH_VARARGS, "guard_supports(producer, the guard's settings...): GuardSupport fields (tests)"},
+    {"guard_checks", py_guard_checks, METH_VARARGS, "guard_checks(producer, settings, candidates): supports, permits and movement coordinates (tests)"},
     {nullptr, nullptr, 0, nullptr}};
 
 PyModuleDef module = {PyModuleDef_HEAD_INIT, "heroes_native", nullptr, -1, methods};

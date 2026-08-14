@@ -729,7 +729,8 @@ def _play_native(env, model, job, directory, *, guard, on_progress=None, both_se
     built = {}
     if job.learner is None:
         return Game(job, status, reason, state.outcomes, detail, env.day, choices, time.monotonic() - started, None,
-                    gold_mine_captures=env.gold_mine_captures, mechanics=_mechanics(env))
+                    gold_mine_captures=env.gold_mine_captures, mechanics=_mechanics(env),
+                    tour=_native_tour_steps(seats))
     if status in ("completed", "truncated"):
         day_limit_draw = reason == "game_day_limit" and env.limits.max_days == TRAINING_DAY_LIMIT
         collect_both = both_seats or day_limit_draw
@@ -759,4 +760,11 @@ def _play_native(env, model, job, directory, *, guard, on_progress=None, both_se
             detail = "; ".join(unusable)
     return Game(job, status, reason, state.outcomes, detail, env.day, choices, time.monotonic() - started,
                 built.get(job.learner), other=built.get(1 - job.learner), gold_mine_captures=env.gold_mine_captures,
-                mechanics=_mechanics(env))
+                mechanics=_mechanics(env), tour=_native_tour_steps(seats))
+
+
+def _native_tour_steps(seats):
+    """``_tour_steps`` of native seats: a seat counts its steps over the frames it read, as a Python seat's tracker
+    does, those ``finish`` read for the recipe included."""
+    steps = tuple(None if seat is None else seat.tour_steps for seat in seats)
+    return None if None in steps else steps

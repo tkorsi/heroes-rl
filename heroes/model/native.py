@@ -153,22 +153,29 @@ _ADDRESSES = ("fn_used", "fn_step", "fn_value", "fn_query", "fn_logits", "fn_qua
               "fn_map_use")
 
 
+def guard_settings(guard):
+    """A guard name as native.cpp's tracker takes it (``tracker_rules``), None for no guard: its budgets (-1 for
+    none) and every rule of ``heroes.game.guard``, which the native seats play as the Python seats do."""
+    from ..game import guard as interaction_guard
+    if guard is None:
+        return None
+    management, windows, decisions = interaction_guard.budgets(guard)
+    reorders, useful_windows = interaction_guard.rules(guard)
+    return (management, -1 if windows is None else windows, -1 if decisions is None else decisions,
+            -1 if reorders is None else reorders, bool(useful_windows), interaction_guard.tour(guard),
+            interaction_guard.targets(guard), interaction_guard.restless(guard), interaction_guard.fights(guard),
+            interaction_guard.towns(guard))
+
+
 def seat(policy, model, producer, seed, guard, record):
-    """A native ``Seat`` answering ``producer``'s decisions with ``policy`` (the ``FastPolicy`` of ``model``).
+    """A native ``Seat`` answering ``producer``'s decisions with ``policy`` (the ``FastPolicy`` of ``model``), under
+    any guard name ``heroes.game.guard.version`` gives.
 
     ``record`` makes it record the learner's recipe as ``Compact`` arrays (``Seat.finish``).
     """
     from . import fast
-    from ..game import guard as interaction_guard
-    if interaction_guard.python_only(guard):
-        raise ValueError("Native seats implement none of the guard's tour rule, targets rule, restless rule, fights rule and towns rule; Python seats play them")
+    limits = guard_settings(guard)  # refuses a name that is not a guard's, before anything is built
     lib = fast.library()
     addresses = tuple(ctypes.cast(getattr(lib, name), ctypes.c_void_p).value for name in _ADDRESSES)
-    limits = None
-    if guard is not None:
-        management, windows, decisions = interaction_guard.budgets(guard)
-        reorders, useful_windows = interaction_guard.rules(guard)
-        limits = (management, -1 if windows is None else windows, -1 if decisions is None else decisions,
-                  -1 if reorders is None else reorders, bool(useful_windows))
     weight = float(model.window_memory.weight.detach()[0])
     return module().Seat(producer, policy, policy.net, addresses, seed, limits, weight, model.config.max_map_side, bool(record))
