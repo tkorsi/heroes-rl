@@ -25166,3 +25166,105 @@ something that day, so the opponent attacked; `town:self` when the hero had just
   hero, or a neutral stack too strong for it, and the town behind it is empty. The fights rule (fights2) refuses the
   second kind; nothing in the guard refuses the first. The counts are per game, not paired by map-side, and the
   hero's position when it was attacked was not read.
+
+### 2026-12-14 — The readings at 2168: big1's standing adopted by its rule; tour1 stops; tourstand1 and threat1 not adopted; 48 updates under rule G moved both parity measures (observed; decisions as registered)
+
+**What ran.**
+- big1-4 trained updates 2157–2168 from 09:56:55 on 2026-12-13 to 09:56:19; the readout passed every update. Its
+  follow-up benchmarked Ga-2168, SGa-2168, Gb-2168 and SGb-2168 on the fixed plan under big1's guard, from 09:56 to
+  11:15:09. No game failed, and all four battle reports passed every check.
+- The chain read big1-4 at 11:16:05 and ended, as registered after the fourth segment: "the chain ended after
+  big1-4: adopted". `local.heroes.big1chain` exited with 0. As at 2144 and 2156, its log prints Nullkiller's wins
+  before day 14 reversed: 45/24, which is 24/45 in the standard format.
+- `analysis/read-2168.sh` (private) ran `threat1`, `tour1`, `tourstand1` and `tourstand1w` at about 11:17, each
+  from its stage's frozen source. kl2 and stkl1 have no reading: kl2-3 and stkl1-1 never ran (the readings at 2180).
+- Described, as big1's rule 5 registered: `gates.py` from `src-big1-4` over long2-1's Ga-2120 and Gb-2120 and
+  big1-4's four arms (`analysis/big1-course-2120-2168.txt`). The two benchmarks have the same 236 jobs (map, engine
+  seed and policy seed), guard and flags. Only the runtime differs: `claude-nk-days-v1` at 2120 and
+  `claude-nk-econ-v1` at 2168, which plays the same games (econ1's reading 1: 100 of 100 in each of four arms).
+
+**The benchmark at 2168** (236 games each; no policy won a game, none failed). The walk and threat arms were played
+earlier by their own stages' follow-ups (tour1-4, tourstand1-4, threat1-3).
+
+| Policy | lost | cut off | parity d7 | parity d14 | parity d28 | NK won before d14 | took a NK town | recruited | no hero d7 | no hero d14 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Ga-2120 (parent) | 210 | 26 | 74 | 73 | 40 | 30 | 6 | 140 | 18 | 34 |
+| Gb-2120 (parent) | 210 | 26 | 64 | 54 | 31 | 35 | 3 | 88 | 16 | 29 |
+| Ga-2168 | 212 | 24 | 90 | 105 | 67 | 25 | 5 | 148 | 7 | 7 |
+| Gb-2168 | 211 | 25 | 86 | 87 | 56 | 35 | 11 | 139 | 10 | 24 |
+| SGa-2168 | 212 | 24 | 61 | 79 | 48 | 22 | 5 | 113 | 4 | 17 |
+| SGb-2168 | 213 | 23 | 74 | 89 | 55 | 17 | 5 | 116 | 11 | 24 |
+| Ta-2168 | 214 | 22 | 94 | 101 | 59 | 32 | 3 | 132 | 8 | 8 |
+| Tb-2168 | 209 | 27 | 30 | 49 | 27 | 15 | 0 | 62 | 1 | 3 |
+| STa-2168 | 203 | 33 | 78 | 98 | 54 | 19 | 7 | 125 | 2 | 1 |
+| STb-2168 | 209 | 27 | 76 | 85 | 44 | 16 | 0 | 103 | 1 | 3 |
+| TGa-2168 | 212 | 24 | 73 | 101 | 72 | 25 | 5 | 150 | 5 | 12 |
+| TGb-2168 | 213 | 23 | 66 | 67 | 45 | 28 | 5 | 100 | 25 | 32 |
+
+**The registered contrasts** (map-sides with the change only / without it only, the pooled sign test's p, and the
+two pairs):
+
+| Contrast | Parity d14 (+) | Parity d28 (+) | NK won before d14 (−) | By the rule |
+| --- | --- | --- | --- | --- |
+| big1: the standing (SGa:Ga, SGb:Gb) | 47/71, p 0.034, split | 49/69, p 0.080, both against | 24/45, p 0.015, both in favour | helps: adopted |
+| tour1: the walk (Ta:Ga, Tb:Gb) | 44/86, p < 0.001, both against | 33/70, p < 0.001, both against | 27/40, p 0.14, split | harms d28 again: stops |
+| tourstand1: the walk under the standing (STa:SGa, STb:SGb) | 72/57, p 0.22, split | 54/59, p 0.71, split | 25/29, p 0.68, both in favour | neither: not adopted |
+| threat1: the levels (TGa:Ga, TGb:Gb) | 47/71, p 0.034, both against | 55/61, p 0.64, split | 30/37, p 0.46, one pair in favour, one even | harms d14: not adopted |
+
+- *The rules applied.*
+  - big1 (rule 5). No measure was harmed at two consecutive segments: day 28, harmed at 2156, has p 0.080 at 2168.
+    At 2168 one measure helps and none harms, so **the standing is adopted**: later stages pay it on top of rule G.
+    The walk line already pays it (W = 2, from tourstand1), so no running stage changes.
+  - tour1. Parity at day 28 is harmed at 2156 and at 2168, two consecutive readings: **tour1 stops, not adopted**.
+    It had no segment queued after tour1-4.
+  - tourstand1. At 2168 no primary measure helps or harms, so **the walk with the standing is not adopted**. With no
+    harm nothing stops. tourstand1-6 was not placed (the readings at 2180).
+  - threat1. Parity at day 14 is harmed, for the first time, and nothing helps: **the levels are not adopted**.
+    threat1's last segment ended at 2168.
+- *Described.*
+  - The standing's other measures: recruited anything 47/105 and parity at day 7 37/78, both p < 0.001 with both
+    pairs against. With the standing the seats recruit in fewer games and reach parity on day 7 less often, while
+    Nullkiller wins fewer games before day 14.
+  - The walk under the standing left fewer games without a hero, on day 7 (3/15, p 0.008) and on day 14 (3/38,
+    p < 0.001), both pairs.
+  - The standing under the walk (STa:Ta, STb:Tb), tourstand1's second contrast, reported only: parity at day 14
+    72/39 (p 0.002) and at day 7 62/32 (p 0.003), recruited anything 69/35 (p 0.001), each with the pairs split.
+    Tb is the passive arm: it recruited anything in 62 games of 236.
+
+**The controls' own course, 2120 to 2168** (described, as big1 registered). Each arm at 2168 against its parent at
+2120, 48 updates later:
+
+| Measure | rule G alone (Ga, Gb) | the standing (SGa, SGb against Ga, Gb at 2120) |
+| --- | --- | --- |
+| parity d7 | 82/44, p 0.001, both | 55/58, p 0.85, split |
+| parity d14 | 106/41, p < 0.001, both | 84/43, p < 0.001, both |
+| parity d28 | 78/26, p < 0.001, both | 70/38, p 0.003, both |
+| NK won before d14 | 40/45, p 0.67, one pair in favour, one even | 22/48, p 0.003, both in favour |
+| recruited anything | 106/47, p < 0.001, both | 72/71, p 1.0, split |
+| no hero d14 | 16/41, p 0.001, both in favour | 26/50, p 0.008, both in favour |
+
+- Neither line won a game at either update.
+- In training the four arms decided 0.2% to 1.2% of their games from the `nk-` starts, on average over the 48
+  updates. The median approximate KL per update was 0.00037 (Ga), 0.00060 (Gb), 0.00045 (SGa) and 0.00048 (SGb).
+
+**What the evidence supports.**
+- On the benchmark, 48 updates under rule G moved each arm toward Nullkiller's army on days 7, 14 and 28, in both
+  pairs. The net shifts, 65 map-sides at day 14 and 52 at day 28, are larger than those of every rule contrast read
+  at 2168, and than what the restless line's 12 trained updates moved at 2192 (29 and 36).
+- *Correction to an interpretation* in the readings at 2180 (marked there "An interpretation, not a test"): "Where
+  self-play seldom ends a game, an update barely moves the policy." Rule G's arms fit its first half: they decided
+  about 1% of their `nk-` games, at a median KL near 0.0005 an update. Yet 48 of their updates moved the benchmark
+  clearly. A small KL per update does not show that training leaves the policy where it was over many updates.
+  targets1-2's 12 trained updates moved no measure, so a segment of 12 may be too short to show it.
+- The line that trains now (targets, restless and fights) stands on the walk with the standing, which is not
+  adopted. Each of its rules was read against a control that had the walk too; no registered reading compares the
+  line with the standing on rule G without the walk. At their last benchmarks, rule G alone was at parity on day
+  14 in 105 and 87 games (Ga-2168, Gb-2168), and the restless line, 24 updates later, in 114 and 90 (RTa-2192,
+  RTb-2192). These are different updates and decide nothing.
+
+**Next.**
+- fights2 at 2192 (its benchmark runs since 11:13), and restless1-2 against targets1-3 at 2204 (targets1-3's
+  benchmark ended at 11:00; restless1-2 is in its last round).
+- big1-4's slot (free since 09:56) and targets1-3's (since 10:36) stay free until those readings. The next
+  placement is registered before it starts. After this entry it will weigh training big1's adopted arms (SGa, SGb)
+  on for many updates against the walk line.
