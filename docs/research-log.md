@@ -26545,3 +26545,80 @@ and one reading rule.
 - *Factor:* usable games an hour of the new runs over the base runs, each pair and the mean. The goal is 10.
   Expected from the load checks: about 1.6 for the standing line and a little over 3 for the walk line, so the
   goal is not expected to be met; the run is to confirm what is true of this version.
+
+### 2026-12-15 — The registered comparison of `v7`: 1.69 times the base on the standing line, 3.59 on the walk line; no failure; every differing game is one seat of a naturally ended game (observed; the goal of 10 is not met)
+
+**What ran** (09:00:17 to 10:00:58 EET, the assistant's own launch under the authorization of 2026-12-14; the
+private runner `games-10x/batch.sh`, log `results/batch-reg1.log`; nothing else of mine ran meanwhile). As
+registered in the previous entry: base = source `37a529f` on `claude-nk-econ-v1`; new = commit `7a2c283` on
+`claude-games10x-v7a`, hosted, TBB's allocator inserted; each line's 300 recorded games, its checkpoint,
+settings and 365-day limit, 24 slots, in the order base, new, base, new. The two versions' settings differ in the
+engine's path and, on the walk line, in the seats (Python in the base as the campaign ran it, native in the new
+version); slots, checkpoint, games, limit and guard version are equal.
+
+| Run | usable / failed | wall s | games an hour | processor s a game | µs a decision | cores used |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| stand, base 1 | 300 / 0 | 628.4 | 1,718.5 | 31.41 | 476.5 | 14.99 |
+| stand, new 1 | 300 / 0 | 372.0 | 2,903.2 | 18.68 | 283.5 | 15.07 |
+| stand, base 2 | 300 / 0 | 624.3 | 1,729.9 | 31.39 | 476.2 | 15.08 |
+| stand, new 2 | 300 / 0 | 371.2 | 2,909.7 | 18.70 | 283.7 | 15.11 |
+| walk, base 1 | 300 / 0 | 576.7 | 1,872.6 | 28.53 | 1,693.5 | 14.84 |
+| walk, new 1 | 300 / 0 | 161.4 | 6,691.0 | 7.72 | 458.5 | 14.36 |
+| walk, base 2 | 300 / 0 | 579.6 | 1,863.5 | 28.57 | 1,695.8 | 14.79 |
+| walk, new 2 | 300 / 0 | 160.5 | 6,730.2 | 7.76 | 460.7 | 14.51 |
+
+- *Game length* is the same in both versions, the games being the same: 352.5 days and 65,906 decisions a game on
+  the standing line (278 games to the day limit, 22 ended naturally); 216.3 days and 16,848 decisions on the walk
+  line (139 and 161).
+- *Load.* 1-minute load average before the first run 2.0, between runs 15 to 27, and 86 after the first new walk
+  run. Other programs of the user's were open throughout (a browser, a video editor); none was touched.
+- *Against training's record:* the base's two replays of each line's first update (the 100 games the comparison's
+  checkpoint played in training) have the recorded status, last day and decisions in 200 of 200 standing-line
+  replays and in 184 of 200 walk-line replays; the five of the 16 others that the tool lists are naturally ended
+  games with one decision of one seat more or less.
+
+**The factor** (usable games an hour, new over base):
+
+| Line | pair 1 | pair 2 | means | processor s a game |
+| --- | ---: | ---: | ---: | --- |
+| standing | 1.689 | 1.682 | 2,906.4 / 1,724.2 = **1.686** | 31.40 to 18.69 |
+| walk | 3.573 | 3.612 | 6,710.6 / 1,868.1 = **3.592** | 28.55 to 7.74 |
+
+The goal of 10 is not met on either line. No game failed in any of the eight runs (2,400 games).
+
+**Are they the base's games?** Read by the seats' digests, which are what an update reads (the tool's digest of a
+whole game also covers the count of answers, which differs between the two base runs in one standing-line game
+whose seats are equal).
+
+| | same as a base run | one seat of a naturally ended game | otherwise |
+| --- | ---: | ---: | ---: |
+| stand, new 1 | 299 | 1 | 0 |
+| stand, new 2 | 298 | 2 | 0 |
+| stand, base 1 against base 2 | 299 | 1 | 0 |
+| walk, new 1 | 281 | 19 | 0 |
+| walk, new 2 | 285 | 15 | 0 |
+| walk, base 1 against base 2 | 280 | 20 | 0 |
+
+- No game of the day-limit kind differs in any pair of the eight runs, and none differs in both seats or in its
+  status, reason or last day. By the registered reading the version is not disqualified.
+- *The base is not one game at its end either:* its two runs disagree on 20 of the 161 naturally ended walk
+  games. A new run against a single base run differs in 20 to 25, the two new runs from each other in 14.
+- *One thing is the hosted mode's own, and I report it against my own version.* The differing seat's sample
+  count differs from the base's by 0 or 1 between the two base runs (0 fifteen times, 1 five times). In the new
+  runs it is −1 to +1 in all but four games: +4, +9, +12 and +17 samples (walk 57090, stand 53550, walk 57098,
+  walk 56985). Walk 56985 was decoded against a socket replay: the seat is the *winner*. After its winning battle
+  it is asked again; over sockets the engine's notices arrive before its answer and the question is withdrawn.
+  Hosted under load, the winner answered 16 questions that need no request of the server (opening its town,
+  panels, selecting a recruit, closing, a move with no route) before the notices came, then the terminal. The
+  server's end-of-game work, which copies the game's statistics, runs on a thread that waits for a processor,
+  while the seat's thread already has one and never has to give it up for such answers.
+- So 4 of 600 hosted games (0.7%) carry 4 to 17 samples of a winner still playing after the move that won. They
+  pass every check the base's games pass and are within the registered class; they are not what the base does.
+  *Next:* hold a seat's first answer after a battle until no request of anyone is still being handled, which is
+  the socket game's usual order made a rule, and measure again.
+
+**What this supports.** On this machine, with every recorded game played again by both versions in one sitting,
+the new version generates complete games usable for training 1.69 times as fast on the standing line and 3.59
+times on the walk line, with no failure and games that are the base's except at the engine's end-of-game race.
+**What it does not:** the goal; a training campaign on the new code (none ran); the two lines at other slot
+counts; the same factor on another machine or load.
