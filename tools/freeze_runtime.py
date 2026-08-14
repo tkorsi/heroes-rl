@@ -24,6 +24,8 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 PROGRAMS = ("vcmiclient", "vcmiserver", "vcmireplay", "vcmimapgen", "libvcmi.dylib")
 PLUGINS = ("BattleAI", "EmptyAI", "ExplorerRL", "Nullkiller", "StupidAI")
+# Copied when the build has them: the client's entry point as a library, for a game hosted in its policy's process.
+OPTIONAL = ("libvcmiclienthost.dylib",)
 
 
 def run(*command):
@@ -40,7 +42,8 @@ def freeze(build, runtime):
     work.mkdir(parents=True)
     try:
         (target / "AI").mkdir(parents=True)
-        for name in (*PROGRAMS, *(f"AI/lib{plugin}.dylib" for plugin in PLUGINS)):
+        for name in (*PROGRAMS, *(f"AI/lib{plugin}.dylib" for plugin in PLUGINS),
+                     *(name for name in OPTIONAL if (build / name).is_file())):
             copy = target / name
             shutil.copy2(build / name, copy)
             if str(build) in run("otool", "-l", str(copy)):

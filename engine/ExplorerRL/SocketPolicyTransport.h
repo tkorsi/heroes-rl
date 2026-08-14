@@ -5,6 +5,23 @@ std::shared_ptr<native_session::PolicyTransport> makeSocketPolicyTransport(int p
 /// The same backend over a local (Unix) stream socket at ``path``: no TCP processing on either side.
 std::shared_ptr<native_session::PolicyTransport> makeLocalSocketPolicyTransport(const std::string & path, int timeoutSeconds);
 
+/// The policy of a hosted game, in the engine's own process: in place of a socket, two functions of the host.
+/// ``deliver`` is given a message as the line the socket would carry, without its newline. ``decide`` writes the
+/// answer line to the open decision, without a newline, into ``answer`` (``capacity`` bytes) and its length into
+/// ``size``. Either returns nonzero once the policy takes and answers nothing more; the engine's call then waits
+/// for close() as it would on a socket whose peer stays silent, and ends as a disconnected socket ends it.
+struct HeroesPolicyCallbacks
+{
+	uint64_t magic; ///< HEROES_POLICY_CALLBACKS_MAGIC: the table is what the address was said to be
+	void * context;
+	int (*deliver)(void * context, const char * data, size_t size);
+	int (*decide)(void * context, char * answer, size_t capacity, size_t * size);
+};
+constexpr uint64_t HEROES_POLICY_CALLBACKS_MAGIC = 0x4845524f45533031ULL; // "HEROES01"
+/// The backend over such a table, which must outlive the transport. The line it delivers and the answer it reads
+/// are the socket backend's, byte for byte.
+std::shared_ptr<native_session::PolicyTransport> makeCallbackPolicyTransport(const HeroesPolicyCallbacks * table);
+
 class JsonNode;
 namespace explorer_rl_json
 {

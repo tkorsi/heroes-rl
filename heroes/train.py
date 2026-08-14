@@ -21,24 +21,28 @@ import gc
 import itertools
 import json
 import math
+import mmap
 import multiprocessing
 import multiprocessing.connection
 import os
+from pathlib import Path
 import pickle
 import re
 import secrets
+import select
 import shutil
 import signal
 import sys
 import threading
 import time
 import traceback
+import warnings
 
 import torch
 
 from . import checkpoint, priority
 from .actor import Game, Job, compact_recipe, compile_recipe, play, play_builtin
-from .engine.env import COLORS, Env, NativeEnv
+from .engine.env import COLORS, ENGINE_FAILURE_MARKERS, Env, HostedEnv, NativeEnv
 from .learner.ppo import WINDOW_REPEAT_PENALTY, value_readout
 from .model.policy import weights_sha256
 
@@ -139,8 +143,9 @@ def _keep_failed(directory, folder):
         pass  # nothing to keep (an actor error before the engine started), or it is removed as before
 
 
-def _play_job(env, model, job, config, report, frozen=None):
-    directory = config.state / ("kept-games" if config.keep_game_files else "games") / f"game-{job.number:07d}"
+def _play_job(env, model, job, config, report, frozen=None, tidy=True):
+    """Play ``job`` and return its ``Game``. Without ``tidy`` the game's folder is left to the caller."""
+    directory = _game_directory(config, job)
     shutil.rmtree(directory, ignore_errors=True)
     started = time.monotonic()
     game = None
@@ -188,7 +193,7 @@ def _play_job(env, model, job, config, report, frozen=None):
                 pass
         return game
     finally:  # also when the actor is told to stop in the middle of the game
-        if not config.keep_game_files:
+        if tidy and not config.keep_game_files:
             if game is not None and game.status == "failed":
                 _keep_failed(directory, config.state / FAILED_GAMES)
             shutil.rmtree(directory, ignore_errors=True)
@@ -271,6 +276,103 @@ def native_seats(config, engine):
             and config.frozen_opponent is None and NativeEnv.usable(engine))
 
 
+def _game_directory(config, job):
+    return config.state / ("kept-games" if config.keep_game_files else "games") / f"game-{job.number:07d}"
+
+
+def _play_in_copy(config, engine, model, job, report, weights, send, trainer):
+    """Play ``job`` in a copy of this actor (a fork), whose engine runs inside it (``HostedEnv``), and wait for it.
+
+    A hosted game cannot share its process with the next one: the engine is started once, as its program is, and a
+    game stopped at a limit leaves the engine's threads where they wait. The copy has everything this actor has
+    loaded (the interpreter, the model, the extension) without starting or loading it again; it plays the one
+    game, sends it to the trainer over this actor's pipe and ends without tearing anything down. This actor, which
+    never plays, stays as small as it started, so it is not replaced after a long game.
+
+    The game's folder is removed here once the copy has ended, since the engine in it may write until then. A copy
+    that ends without having sent its game (the engine crashed it, or it was killed) is reported as a failed
+    game: as an engine's error when the engine's log names one, else as an actor that died is. Told to stop, this
+    actor ends its copy first.
+    """
+    started = time.monotonic()
+    directory = _game_directory(config, job)
+    flags = mmap.mmap(-1, 2)  # shared with the copy: [0] it began to send its game, [1] the game failed
+    alive_read, alive_write = os.pipe()
+    for stream in (sys.stdout, sys.stderr):
+        stream.flush()
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})  # no stop between making the copy and minding it
+    with warnings.catch_warnings():
+        # Python warns that a process with other threads is copied. Whatever threads the libraries keep here are
+        # idle between games, and the copy uses nothing of theirs: it plays with one thread of its own.
+        warnings.simplefilter("ignore", DeprecationWarning)
+        child = os.fork()
+    if child == 0:
+        status = 1
+        try:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+            os.close(alive_read)
+            actor = os.getppid()
+
+            def minded(day, choices):  # about every second
+                if os.getppid() != actor:
+                    os._exit(1)  # the actor is gone: its game goes with it, as an engine goes with its actor
+                report(day, choices)
+
+            game = _play_job(HostedEnv(engine, config.limits), model, job, config, minded, tidy=False)
+            game.weights, game.hosted = weights, True
+            flags[1] = int(game.status == "failed")
+            flags[0] = 1
+            send("game", game)
+            status = 0
+        except BaseException:
+            traceback.print_exc()  # into the game's log, whose end the failed game's report carries
+        finally:
+            os._exit(status)  # nothing is unwound: the engine's threads are where they wait
+    status = None
+    try:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+        os.close(alive_write)
+        while not select.select([alive_read], [], [], 1.0)[0]:  # readable once the copy has ended
+            if os.getppid() != trainer:
+                raise SystemExit(0)  # the trainer is gone
+        _, status = os.waitpid(child, 0)
+    finally:
+        os.close(alive_read)
+        if status is None:  # this actor is stopping: its copy and the engine in it go with it
+            try:
+                os.kill(child, signal.SIGKILL)
+                os.waitpid(child, 0)
+            except OSError:
+                pass
+        sent, failed = bool(flags[0]), bool(flags[1])
+        flags.close()
+        lost = status is not None and not sent  # the copy ended, however it ended, without its game
+        reason = detail = None
+        if lost:
+            reason = "actor_died"
+            detail = (f"The game's process ended with signal {os.WTERMSIG(status)}" if os.WIFSIGNALED(status)
+                      else f"The game's process ended with status {os.waitstatus_to_exitcode(status)}")
+            try:
+                log = (directory / "logs" / "process.log").read_text(errors="replace")
+                marker = next((marker for marker in ENGINE_FAILURE_MARKERS if marker in log), None)
+                if marker is not None:  # the engine said why it gave up: named as the environment names it
+                    reason, detail = "engine_error", f"The engine log reports: {marker.strip()}; {detail}"
+                detail = f"{detail}\n--- end of the engine log ---\n{log[-1500:]}".strip()
+            except OSError:
+                pass
+        if not config.keep_game_files:
+            if lost or (status is not None and failed):
+                _keep_failed(directory, config.state / FAILED_GAMES)
+            shutil.rmtree(directory, ignore_errors=True)
+    if status != 0 and sent:
+        os._exit(1)  # part of a game may be in the pipe: the trainer reads its end and replaces this actor
+    if lost:
+        game = Game(job, "failed", reason, None, detail, 0, (0, 0), time.monotonic() - started, None)
+        game.weights, game.hosted = weights, True
+        send("game", game)
+
+
 def worker(config, pipe, trainer):
     """One actor process. It plays the games it is handed, one at a time."""
     torch.set_num_threads(1)
@@ -285,8 +387,19 @@ def worker(config, pipe, trainer):
     gc.disable()
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # the trainer handles Ctrl-C and stops its actors
     signal.signal(signal.SIGTERM, _stop_actor)
-    threading.Thread(target=_end_with_trainer, args=(trainer,), daemon=True).start()
     engine = config.engine()
+    # Hosted games are played in copies of this actor (_play_in_copy); it then stays one thread, as a process
+    # that is copied should be, and looks for the trainer itself while it waits for a copy.
+    hosted = native_seats(config, engine) and HostedEnv.usable(engine)
+    if hosted:
+        # The engine runs in its own folder, as its program does: a copy's paths cannot lean on this one.
+        config = replace(config, state=Path(os.path.abspath(config.state)))
+        if os.environ.get("HEROES_HOSTED_PRELOAD", "1") != "0":
+            # The engine's library is loaded here once, and every copy has it; with 0 each copy loads it itself.
+            from .model import native
+            native.module().host_preload(str(HostedEnv.library(engine)))
+    else:
+        threading.Thread(target=_end_with_trainer, args=(trainer,), daemon=True).start()
     env = (NativeEnv if native_seats(config, engine) else Env)(engine, config.limits)
     model = loaded = weights = None
     frozen = frozen_weights = None
@@ -316,6 +429,9 @@ def worker(config, pipe, trainer):
                     send("progress", (job.number, day, choices))
 
             with slot:
+                if hosted:
+                    _play_in_copy(config, engine, model, job, report, weights, send, trainer)
+                    continue  # the copy sent the game
                 game = _play_job(env, model, job, config, report, frozen)
             game.weights, game.opponent_weights = weights, frozen_weights
             send("game", game)
@@ -342,6 +458,10 @@ class Pool:
 
     def __init__(self, config):
         self.config = config
+        if os.environ.get("HEROES_HOSTED_ENGINE", "0") not in ("", "0"):
+            # Actors copy themselves for each hosted game; the system's Objective-C runtime otherwise ends a copy
+            # that initializes a class, on the chance that another thread was doing so when the copy was made.
+            os.environ.setdefault("OBJC_DISABLE_INITIALIZE_FORK_SAFETY", "YES")
         self.context = multiprocessing.get_context("spawn")
         self.retired = []  # replaced actors that have not exited yet
         self.pipes, self.processes = [None] * config.workers, [None] * config.workers
@@ -396,7 +516,8 @@ class Pool:
                                        0, (0, 0), 0.0, None)
         if kind == "game":
             del self.busy[index]
-            if sum(payload.choices) >= RENEW_AFTER_DECISIONS:
+            # An actor whose games are hosted plays none itself (worker, _play_in_copy): it has nothing to give back.
+            if sum(payload.choices) >= RENEW_AFTER_DECISIONS and not getattr(payload, "hosted", False):
                 self._renew(index)
             self.idle.append(index)
         return kind, index, payload

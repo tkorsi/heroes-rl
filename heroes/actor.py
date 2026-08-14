@@ -62,6 +62,7 @@ class Game:
     # With an engine that records the economy: each seat's income, growth value, gold and buildings on the marked days
     # (heroes.economy.marks).
     economy_marks: dict | None = None
+    hosted: bool = False  # played in a copy of its actor, whose engine ran inside it (heroes.train._play_in_copy)
 
     @property
     def trajectories(self):
@@ -707,6 +708,8 @@ def _play_native(env, model, job, directory, *, guard, on_progress=None, both_se
             state = env.reset(directory, job.number, job.engine_seed, game_map=job.game_map)
         for player, seed in enumerate(job.policy_seeds):
             seats[player] = native.seat(policies[player], models[player], env.producer(player), seed, guard, True)
+        if getattr(env, "hosted", False):  # a HostedEnv: its engine, in this process, calls the seats to the end
+            state = env.run(seats, on_progress)
         native_loop = os.environ.get("HEROES_NATIVE_LOOP", "1") != "0"
         while isinstance(state, Request):
             seat = seats[state.player]

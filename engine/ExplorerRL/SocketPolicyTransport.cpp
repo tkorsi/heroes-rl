@@ -4,6 +4,8 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <cerrno>
+#include <condition_variable>
+#include <mutex>
 #include <charconv>
 #include <cstring>
 #include <array>
@@ -323,6 +325,39 @@ public:
 	}
 };
 
+/// ``message`` as the line the policy reads, without its newline: by the fast writer, or by VCMI's for a float.
+std::string messageLine(const JsonNode & message, size_t expectedBytes)
+{
+	std::string line;
+	line.reserve(expectedBytes + 256);
+	if(!appendJson(line, message))
+	{
+		line = message.toCompactString();
+		line.erase(std::remove(line.begin(), line.end(), '\n'), line.end());
+		line.erase(std::remove(line.begin(), line.end(), '\r'), line.end());
+		if(line.find(explorer_rl_json::RAW_JSON_MARK) != std::string::npos)
+			throw std::runtime_error("A message with a float holds JSON written for the fast writer");
+	}
+	return line;
+}
+
+/// The policy's answer line as a node: by the fast reader where it reads it, else by JsonParser; with ``check``
+/// (HEROES_CAPTURE_CHECK=1) every answer the fast reader read is read by JsonParser too.
+JsonNode answerOfLine(const char * data, size_t size, bool check)
+{
+	JsonParsingSettings parsing;
+	parsing.mode = JsonParsingSettings::JsonFormatMode::JSON;
+	parsing.strict = true;
+	JsonNode fast;
+	if(AnswerReader(data, size).read(fast))
+	{
+		if(check && !(fast == JsonNode(data, size, parsing, "ExplorerRL policy response")))
+			throw std::runtime_error("Capture check: the fast answer reader differs from JsonParser");
+		return fast;
+	}
+	return JsonNode(data, size, parsing, "ExplorerRL policy response");
+}
+
 class SocketPolicy final : public native_session::PolicyTransport
 {
 	int fd = -1;
@@ -376,16 +411,7 @@ public:
 	native_session::WriteMetrics send(const JsonNode & message) override
 	{
 		const auto start = std::chrono::steady_clock::now();
-		std::string line;
-		line.reserve(lastLineBytes + 256);
-		if(!appendJson(line, message))
-		{
-			line = message.toCompactString();
-			line.erase(std::remove(line.begin(), line.end(), '\n'), line.end());
-			line.erase(std::remove(line.begin(), line.end(), '\r'), line.end());
-			if(line.find(explorer_rl_json::RAW_JSON_MARK) != std::string::npos)
-				throw std::runtime_error("A message with a float holds JSON written for the fast writer");
-		}
+		std::string line = messageLine(message, lastLineBytes);
 		lastLineBytes = line.size();
 		line += '\n';
 		const auto encoded = std::chrono::steady_clock::now();
@@ -424,17 +450,7 @@ public:
 				if(newline > 65536) throw std::runtime_error("Policy response exceeds 64 KiB");
 				const auto line = buffer.substr(0, newline);
 				buffer.erase(0, newline + 1);
-				JsonParsingSettings parsing;
-				parsing.mode = JsonParsingSettings::JsonFormatMode::JSON;
-				parsing.strict = true;
-				JsonNode fast;
-				if(AnswerReader(line.data(), line.size()).read(fast))
-				{
-					if(checkAnswers && !(fast == JsonNode(line.data(), line.size(), parsing, "ExplorerRL policy response")))
-						throw std::runtime_error("Capture check: the fast answer reader differs from JsonParser");
-					return fast;
-				}
-				return JsonNode(line.data(), line.size(), parsing, "ExplorerRL policy response");
+				return answerOfLine(line.data(), line.size(), checkAnswers);
 			}
 			if(buffer.size() > 65536) throw std::runtime_error("Policy response exceeds 64 KiB");
 			waitSocket(fd, POLLIN, deadline);
@@ -446,6 +462,72 @@ public:
 		}
 	}
 };
+
+/// The policy of a hosted game: the host's two functions in place of the socket (SocketPolicyTransport.h).
+class CallbackPolicy final : public native_session::PolicyTransport
+{
+	const HeroesPolicyCallbacks * table;
+	std::mutex mutex;
+	std::condition_variable changed;
+	bool closed = false; ///< mutex
+	size_t lastLineBytes = 0;
+	bool checkAnswers = false;
+	std::vector<char> answer;
+
+	/// The policy takes or answers nothing more: its game is over and its process is about to end. The seat waits
+	/// here, under no deadline (silence is no failure of a policy that said it is done), and ends as a closed
+	/// socket ends once the engine closes it.
+	[[noreturn]] void waitClosed()
+	{
+		std::unique_lock lock(mutex);
+		changed.wait(lock, [this] { return closed; });
+		throw std::runtime_error("Policy socket disconnected");
+	}
+public:
+	explicit CallbackPolicy(const HeroesPolicyCallbacks * callbacks) : table(callbacks), answer(65536 + 1)
+	{
+		if(!table || table->magic != HEROES_POLICY_CALLBACKS_MAGIC || !table->deliver || !table->decide)
+			throw std::runtime_error("The address given for the policy's functions holds no table of them");
+		const char * check = std::getenv("HEROES_CAPTURE_CHECK");
+		checkAnswers = check && std::string(check) == "1";
+	}
+	void close() noexcept override
+	{
+		{
+			std::lock_guard lock(mutex);
+			closed = true;
+		}
+		changed.notify_all();
+	}
+	native_session::WriteMetrics send(const JsonNode & message) override
+	{
+		const auto start = std::chrono::steady_clock::now();
+		const std::string line = messageLine(message, lastLineBytes);
+		lastLineBytes = line.size();
+		const auto encoded = std::chrono::steady_clock::now();
+		{
+			std::lock_guard lock(mutex);
+			if(closed) throw std::runtime_error("Cannot write policy socket");
+		}
+		if(table->deliver(table->context, line.data(), line.size()) != 0)
+			waitClosed();
+		return {std::chrono::duration_cast<std::chrono::microseconds>(encoded - start).count(),
+			std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - encoded).count(),
+			static_cast<int64_t>(line.size() + 1)}; // with the newline a socket carries
+	}
+	JsonNode receive(native_session::Deadline) override // the answer is computed in the call: no deadline applies
+	{
+		{
+			std::lock_guard lock(mutex);
+			if(closed) throw std::runtime_error("Policy socket disconnected");
+		}
+		size_t size = 0;
+		if(table->decide(table->context, answer.data(), answer.size(), &size) != 0)
+			waitClosed();
+		if(size > 65536) throw std::runtime_error("Policy response exceeds 64 KiB");
+		return answerOfLine(answer.data(), size, checkAnswers);
+	}
+};
 }
 std::shared_ptr<native_session::PolicyTransport> makeSocketPolicyTransport(int port, int timeoutSeconds)
 {
@@ -455,4 +537,9 @@ std::shared_ptr<native_session::PolicyTransport> makeSocketPolicyTransport(int p
 std::shared_ptr<native_session::PolicyTransport> makeLocalSocketPolicyTransport(const std::string & path, int timeoutSeconds)
 {
 	return std::make_shared<SocketPolicy>(0, path, timeoutSeconds);
+}
+
+std::shared_ptr<native_session::PolicyTransport> makeCallbackPolicyTransport(const HeroesPolicyCallbacks * table)
+{
+	return std::make_shared<CallbackPolicy>(table);
 }

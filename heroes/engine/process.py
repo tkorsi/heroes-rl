@@ -139,7 +139,22 @@ class Engine:
         }
 
     def launch(self, directory, episode, seed, ports, log, game_map=None, sockets=None, players=(0, 1), teacher=False):
-        """Start the game in ``directory``; ``ports`` are the policy listeners of ``players``, in that order.
+        """Start the game in ``directory`` as a process of its own (``prepare`` tells what it is given)."""
+        command, environment = self.prepare(directory, episode, seed, ports, game_map=game_map, sockets=sockets,
+                                            players=players, teacher=teacher)
+        inherited = {key: value for key, value in os.environ.items() if not key.startswith(_OWNED_VARIABLES)}
+        # Its own session, so the whole process group can be stopped at once.
+        return subprocess.Popen(command, cwd=Path(command[0]).parent, env={**inherited, **environment},
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+
+    def prepare(self, directory, episode, seed, ports=(), game_map=None, sockets=None, players=(0, 1), teacher=False,
+                tables=None):
+        """Make the game's folders in ``directory`` and return the engine's command line and the environment
+        variables it is given; ``ports`` are the policy listeners of ``players``, in that order.
+
+        ``tables`` are, for a game hosted in the policy's own process (``heroes.engine.env.HostedEnv``), the
+        addresses of the seats' functions (``EXPLORER_RL_CALLBACKS_<player>``) in place of ports and sockets.
 
         ``players`` are the seats the policy plays: both (self-play), or one, and then the other seat is played by
         the engine's built-in ``BUILTIN_OPPONENT`` (engine patches 0023 and 0029), which the engine accepts only at
@@ -150,8 +165,9 @@ class Engine:
         ``engine/teacher-p<its player>.jsonl``, shown as the opponent's seat would be shown the map.
         """
         players = tuple(players)
-        if players not in ((0, 1), (0,), (1,)) or len(ports) != len(players) or (
-                sockets is not None and len(sockets) != len(players)):
+        if players not in ((0, 1), (0,), (1,)) or len(ports) != (0 if tables is not None else len(players)) or (
+                sockets is not None and len(sockets) != len(players)) or (
+                tables is not None and (len(tables) != len(players) or sockets is not None)):
             raise ValueError(f"The policy plays both seats or one, with a listener for each: {players}")
         if teacher and len(players) != 1:
             raise ValueError("Only a built-in opponent's army requests are recorded")
@@ -199,6 +215,8 @@ class Engine:
             environment[f"EXPLORER_RL_PORT_{player}"] = str(port)
         for player, path in zip(players, sockets or ()):
             environment[f"EXPLORER_RL_SOCKET_{player}"] = str(path)
+        for player, address in zip(players, tables or ()):
+            environment[f"EXPLORER_RL_CALLBACKS_{player}"] = str(int(address))
         if len(players) == 1:
             environment["EXPLORER_RL_BUILTIN_OPPONENT"] = BUILTIN_OPPONENT
         if not self.replay_ledger:
@@ -230,14 +248,10 @@ class Engine:
             environment["EXPLORER_RL_HERO_THREAT"] = "1"
         if self.town_threats:  # the same
             environment["EXPLORER_RL_TOWN_THREAT"] = "1"
-        inherited = {key: value for key, value in os.environ.items() if not key.startswith(_OWNED_VARIABLES)}
-        binary = Path(self.binary).resolve()
+        binary = Path(self.binary).resolve()  # the engine runs in its folder
         command = [str(binary), "--headless", "--testmap", "Maps/" + local_map.name,
                    "--nointro", "--disable-video", "--logLocation", str(logs)]
-        # Its own session, so the whole process group can be stopped at once.
-        return subprocess.Popen(command, cwd=binary.parent, env={**inherited, **environment},
-                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                start_new_session=True)
+        return command, environment
 
 
 PLAYER_COLORS = ("red", "blue", "tan", "green", "orange", "purple", "teal", "pink")  # VCMI's player numbers 0-7
