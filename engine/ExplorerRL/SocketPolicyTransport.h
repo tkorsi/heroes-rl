@@ -10,14 +10,19 @@ std::shared_ptr<native_session::PolicyTransport> makeLocalSocketPolicyTransport(
 /// answer line to the open decision, without a newline, into ``answer`` (``capacity`` bytes) and its length into
 /// ``size``. Either returns nonzero once the policy takes and answers nothing more; the engine's call then waits
 /// for close() as it would on a socket whose peer stays silent, and ends as a disconnected socket ends it.
+/// Between working its answer out and giving it, ``decide`` asks ``hold(holder, 0)`` whether the answer must be
+/// held; if that is nonzero it calls ``hold(holder, 1)``, holding nothing that the engine's threads need, and the
+/// engine returns from it when the answer may be given: when nothing a seat asked of the server is still being
+/// done, or the game has ended. An answer over a socket takes that long to come; one worked out in the engine's
+/// own process would otherwise come before the end of the game it follows.
 struct HeroesPolicyCallbacks
 {
 	uint64_t magic; ///< HEROES_POLICY_CALLBACKS_MAGIC: the table is what the address was said to be
 	void * context;
 	int (*deliver)(void * context, const char * data, size_t size);
-	int (*decide)(void * context, char * answer, size_t capacity, size_t * size);
+	int (*decide)(void * context, char * answer, size_t capacity, size_t * size, int (*hold)(void * holder, int wait), void * holder);
 };
-constexpr uint64_t HEROES_POLICY_CALLBACKS_MAGIC = 0x4845524f45533031ULL; // "HEROES01"
+constexpr uint64_t HEROES_POLICY_CALLBACKS_MAGIC = 0x4845524f45533032ULL; // "HEROES02"
 /// The backend over such a table, which must outlive the transport. The line it delivers and the answer it reads
 /// are the socket backend's, byte for byte.
 std::shared_ptr<native_session::PolicyTransport> makeCallbackPolicyTransport(const HeroesPolicyCallbacks * table);

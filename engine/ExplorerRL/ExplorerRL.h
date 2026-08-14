@@ -18,6 +18,7 @@
 #include <shared_mutex>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 
 /// A restricted adventure interface, not an adventure strategy.
 /// The external learner selects every movement attempt and end-turn action.
@@ -122,6 +123,10 @@ public:
 		uint64_t printEqual = 0, builtEqual = 0, views = 0;
 		uint64_t viewBytes = 0, baseBytes = 0; ///< the views' JSON as written; of it, text kept from the view before
 		uint64_t requests = 0; ///< requests sent to the server
+		uint64_t heldAnswers = 0, heldMicros = 0; ///< answers that waited for a request in flight, and how long
+		/// The server's marks of a game's end, the time the applying thread waited at them for the seats to come to
+		/// rest, and the marks at which that wait ran out (kept by the first seat: they are the game's).
+		uint64_t endMarks = 0, endGateMicros = 0, endGateUnrested = 0;
 		std::map<uint16_t, uint64_t> spoilers; ///< packs after which the map is read again, by type
 		std::map<std::string, uint64_t> actions; ///< the policy's actions executed, by kind
 	};
@@ -168,6 +173,11 @@ private:
 	std::deque<Decision> decisions;
 	std::vector<JsonNode> events;
 	std::unordered_map<int, bool> acknowledgements;
+	/// The worker waits for no request of either seat to be in flight (the note at requestsInFlight in ExplorerRL.cpp).
+	std::atomic<bool> awaitsFlight{false};
+	uint64_t restRound = 0; ///< the round of a game's end that the worker had seen when it last came to rest
+	bool workerExited = false; ///< the worker's thread has left run()
+	bool terminalWritten = false; ///< the terminal's records are written, or never will be
 	bool stopping = false;
 	bool terminal = false;
 	bool moving = false;
@@ -288,6 +298,17 @@ private:
 	bool buildAndSend(const std::function<JsonNode()> & build);
 	void writeMessage(const JsonNode & message); ///< requires sendMutex
 	JsonNode receiveMessage();
+	/// Before a seat's answer is given: waits until no request of either seat is in flight, or the episode has ended
+	/// and its last record is written. See the note at requestsInFlight in ExplorerRL.cpp.
+	void settleRequests();
+	/// The worker is about to wait, holding stateMutex: it comes to rest at the round of a game's end that it read
+	/// before it read what it waits for.
+	void rest(uint64_t round);
+	/// Wakes the workers of this process's seats: all of them, or those waiting for no request to be in flight.
+	static void wakeSeats(bool flightWaitersOnly);
+	/// The applying thread at the server's mark of a game's end, holding nothing a worker needs: it announces the end
+	/// to the seats and waits until every seat's worker is at rest.
+	static void gameEndMarked();
 	JsonNode message(const std::string & type) const;
 	/// A shared lock on the game state that refuses to nest on one thread:
 	/// std::shared_mutex is not recursive, and a nested read queued behind a

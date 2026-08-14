@@ -1,0 +1,84 @@
+--- a/client/Client.cpp
++++ b/client/Client.cpp
+@@ -490,6 +490,9 @@
+ 
+ void CClient::handlePack(CPackForClient & pack)
+ {
++	// The server's mark of a game's end, met before anything of it is taken: see setExperimentGameEndGate.
++	if(typeid(pack) == typeid(PlayerBlocked) && static_cast<const PlayerBlocked &>(pack).reason == PlayerBlocked::EXPERIMENT_GAME_END)
++		experimentGameEndMarked();
+ 	{
+ 		ExperimentEventGuard transaction("client", "packet");
+ 		if(contextualEvidenceEnabled() && experimentBarrierReceived)
+--- a/lib/callback/CDynLibHandler.cpp
++++ b/lib/callback/CDynLibHandler.cpp
+@@ -171,6 +171,19 @@
+ 	}
+ }
+ 
++static std::atomic<ExperimentGameEndGate> experimentGameEndGate{nullptr};
++
++void setExperimentGameEndGate(ExperimentGameEndGate gate)
++{
++	experimentGameEndGate.store(gate, std::memory_order_release);
++}
++
++void experimentGameEndMarked()
++{
++	if(const auto gate = experimentGameEndGate.load(std::memory_order_acquire))
++		gate();
++}
++
+ bool contextualEvidenceEnabled()
+ {
+ 	const char * value = std::getenv("VCMI_EXPERIMENT_CONTEXTUAL_EVIDENCE");
+--- a/lib/callback/ExperimentHooks.h
++++ b/lib/callback/ExperimentHooks.h
+@@ -84,6 +84,15 @@
+ DLL_LINKAGE void noteExperimentPacketCallbacksComplete();
+ DLL_LINKAGE ExperimentReceiptPosition experimentReceiptPosition();
+ 
++/// The server sends PlayerBlocked with EXPERIMENT_GAME_END when it has told a player that its game ends and before
++/// it ends the game. The thread that applies the server's messages calls this function when it meets the mark,
++/// before it takes the mark and holding no lock that a player's own thread needs. A plugin may keep the thread
++/// there until its seats are at rest: the end of a game is then one record, whatever the threads' timing. Null,
++/// the default, calls nothing.
++using ExperimentGameEndGate = void (*)();
++DLL_LINKAGE void setExperimentGameEndGate(ExperimentGameEndGate gate);
++DLL_LINKAGE void experimentGameEndMarked();
++
+ /// Cancellation before a native request enters the sealed terminal stream.
+ /// This is never a successful request or an exemption from replay validation.
+ class DLL_LINKAGE ExperimentTerminalFinished final : public std::exception
+--- a/lib/networkPacks/PacksForClient.h
++++ b/lib/networkPacks/PacksForClient.h
+@@ -159,7 +159,10 @@
+ 
+ struct DLL_LINKAGE PlayerBlocked : public CPackForClient
+ {
+-	enum EReason { UPCOMING_BATTLE, ONGOING_MOVEMENT };
++	/// EXPERIMENT_GAME_END blocks nothing: the server sends it when it has told a player that its game ends and
++	/// before it ends the game, so that a client can bring its seats to rest between the two
++	/// (setExperimentGameEndGate in ExperimentHooks.h).
++	enum EReason { UPCOMING_BATTLE, ONGOING_MOVEMENT, EXPERIMENT_GAME_END };
+ 	enum EMode { BLOCKADE_STARTED, BLOCKADE_ENDED };
+ 
+ 	EReason reason = UPCOMING_BATTLE;
+--- a/server/CGameHandler.cpp
++++ b/server/CGameHandler.cpp
+@@ -3818,6 +3818,15 @@
+ 		getVictoryLossMessage(player, victoryLossCheckResult, iw);
+ 		sendAndApply(iw);
+ 
++		// The player has been told; what ends its game follows. The mark lets a client bring its seats to rest
++		// between the two (PlayerBlocked::EXPERIMENT_GAME_END), as they nearly always are while the game's
++		// statistics are copied below.
++		PlayerBlocked mark;
++		mark.player = player;
++		mark.reason = PlayerBlocked::EXPERIMENT_GAME_END;
++		mark.startOrEnd = PlayerBlocked::BLOCKADE_STARTED;
++		sendAndApply(mark);
++
+ 		PlayerEndsGame peg;
+ 		peg.player = player;
+ 		peg.victoryLossCheckResult = victoryLossCheckResult;

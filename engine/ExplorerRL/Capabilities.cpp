@@ -154,9 +154,11 @@ JsonNode ExplorerRL::capabilityControls()
 		if(current->hasBuilt(BuildingID::MARKETPLACE)) result.Vector().emplace_back("marketplace");
 		bool purchase = ArtifactUtils::isEquipmentAllowed(ArtifactID::SPELLBOOK)
 			&& current->hasBuilt(BuildingID::MAGES_GUILD_1);
+		// Whether an artifact is a war machine is asked first: it is what the artifact is, where the equipment policy
+		// is a setting read anew at every question, and nearly no artifact is a war machine.
 		for(const auto & artifact : LIBRARY->arth->objects)
-			if(artifact && ArtifactUtils::isEquipmentAllowed(artifact->getId())
-				&& artifact->getWarMachine().hasValue() && current->isWarMachineAvailable(artifact->getId())) purchase = true;
+			if(artifact && artifact->getWarMachine().hasValue() && ArtifactUtils::isEquipmentAllowed(artifact->getId())
+				&& current->isWarMachineAvailable(artifact->getId())) purchase = true;
 		if(purchase) result.Vector().emplace_back("purchases");
 	}
 	else if(contextState.context == "exchange" && contextState.ownHeroExchange
@@ -197,9 +199,12 @@ JsonNode ExplorerRL::capabilityPanel()
 			if(!owner || owner->getOwner() != playerID) continue;
 			for(const auto & artifact : LIBRARY->arth->objects)
 			{
-				if(!artifact || !ArtifactUtils::isEquipmentAllowed(artifact->getId())) continue;
+				if(!artifact) continue;
 				const auto id = artifact->getId();
 				const bool book = id == ArtifactID::SPELLBOOK;
+				// Only the spellbook and the war machines can be offered; the others are passed before the policy is asked.
+				if(!book && !artifact->getWarMachine().hasValue()) continue;
+				if(!ArtifactUtils::isEquipmentAllowed(id)) continue;
 				if(book ? !current->hasBuilt(BuildingID::MAGES_GUILD_1) || owner->hasSpellbook() || owner->isCampaignYog()
 					: !artifact->getWarMachine().hasValue() || !current->isWarMachineAvailable(id) || owner->hasArt(id)) continue;
 				const int price = book ? GameConstants::SPELLBOOK_GOLD_COST : artifact->getPrice();

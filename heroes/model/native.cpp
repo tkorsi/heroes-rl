@@ -260,7 +260,9 @@ struct ReprStream {
     std::string_view piece;
     size_t offset = 0;
 
-    explicit ReprStream(int32_t root) { stack.push_back({root, -1}); advance(); }
+    ReprStream() = default;
+    explicit ReprStream(int32_t root) { start(root); }
+    void start(int32_t root) { stack.clear(); stack.push_back({root, -1}); advance(); }  // keeps the stack's memory
 
     static std::string_view number_repr(int32_t index) {
         Node &item = nodes[(size_t)index];
@@ -308,7 +310,9 @@ struct ReprStream {
 
 bool repr_less(int32_t a, int32_t b) {  // repr(tree a) < repr(tree b), by bytes as Python compares their UTF-8
     if (a == b) return false;
-    ReprStream x(a), y(b);
+    static ReprStream x, y;  // reused: a sort asks thousands of times, and the seats run one at a time
+    x.start(a);
+    y.start(b);
     while (true) {
         if (x.piece.empty() || y.piece.empty()) return x.piece.empty() && !y.piece.empty();
         const size_t n = std::min(x.piece.size() - x.offset, y.piece.size() - y.offset);
@@ -6738,9 +6742,9 @@ struct HeroesPolicyCallbacks {  // the table SocketPolicyTransport.h declares
     uint64_t magic;
     void *context;
     int (*deliver)(void *context, const char *data, size_t size);
-    int (*decide)(void *context, char *answer, size_t capacity, size_t *size);
+    int (*decide)(void *context, char *answer, size_t capacity, size_t *size, int (*hold)(void *holder, int wait), void *holder);
 };
-const uint64_t HEROES_POLICY_CALLBACKS_MAGIC = 0x4845524f45533031ULL;  // "HEROES01"
+const uint64_t HEROES_POLICY_CALLBACKS_MAGIC = 0x4845524f45533032ULL;  // "HEROES02"
 
 inline int64_t steady_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -6852,7 +6856,7 @@ int hosted_deliver(HostedSide &side, const char *data, size_t size) {
 }
 
 // With the interpreter's lock. 0: answered, the line without its newline in ``answer``; 1: no answer comes.
-int hosted_decide(HostedSide &side, std::string &answer) {
+int hosted_decide(HostedSide &side, std::string &answer, int (*hold)(void *holder, int wait), void *holder) {
     HostedObject &game = *side.game;
     HostedShared &shared = **game.shared;
     // Over; or the other seat's decision met a limit and waits for the engine's reports, during which the
@@ -6898,6 +6902,15 @@ int hosted_decide(HostedSide &side, std::string &answer) {
             return 1;  // a game that ended on its own meanwhile keeps its real result
         }
         const int32_t action = seat_act(side.seat);
+        // The engine says when the answer may be given: when nothing a seat asked of the server is still being done,
+        // or the game has ended. An answer over a socket took that long to come; the one made here would come
+        // before the end of the game that the question follows, and the game's last record would be another.
+        // Asked first without waiting: nearly every answer may go at once, with the interpreter's lock kept.
+        if (hold && hold(holder, 0)) {
+            PyThreadState *saved = PyEval_SaveThread();
+            hold(holder, 1);
+            PyEval_RestoreThread(saved);
+        }
         // What the engine handed over while this answer was made is folded before the answer goes, as the socket
         // loop folds what has arrived before it sends (py_loop): a terminal among it holds the answer back.
         if (shared.arriving.load() > 0) {
@@ -6953,11 +6966,11 @@ int hosted_deliver_callback(void *context, const char *data, size_t size) {
     return code;
 }
 
-int hosted_decide_callback(void *context, char *answer, size_t capacity, size_t *size) {
+int hosted_decide_callback(void *context, char *answer, size_t capacity, size_t *size, int (*hold)(void *holder, int wait), void *holder) {
     HostedSide &side = *(HostedSide *)context;
     EngineCall call(**side.game->shared);
     std::string line;
-    if (hosted_decide(side, line)) return 1;
+    if (hosted_decide(side, line, hold, holder)) return 1;
     if (line.size() > capacity) {
         PyErr_SetString(PyExc_ValueError, "An answer longer than the engine reads");
         hosted_fail(*side.game, H_SEAT, side.index);
@@ -7115,7 +7128,7 @@ PyObject *Hosted_decide(HostedObject *self, PyObject *arg) {  // decide(player):
     if (PyErr_Occurred()) return nullptr;
     if (player < 0 || player > 1) { PyErr_SetString(PyExc_ValueError, "player 0 or 1"); return nullptr; }
     std::string line;
-    const int code = hosted_decide(self->sides[player], line);
+    const int code = hosted_decide(self->sides[player], line, nullptr, nullptr);  // no engine: nothing to hold for
     (*self->shared)->activity.store(steady_ns());
     if (code) Py_RETURN_NONE;
     return PyBytes_FromStringAndSize(line.data(), (Py_ssize_t)line.size());
