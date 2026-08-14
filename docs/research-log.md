@@ -25403,3 +25403,80 @@ only, the pooled sign test's p, and the two pairs):
 - A correction of a reading given in chat, not in this journal: restless1-1's first twelve updates under the rule
   were described as about four times rule G's rate. restless1-2's twelve moved nothing, so that step was the first
   updates under a new rule, not a faster rate.
+
+### 2026-12-14 — stand2 and walk2: the two lines the rules adopted, trained on and compared at equal training (registered before their first game)
+
+**Question.** At the same number of training updates since their common parents (long2-1's Ga and Gb at 2120),
+which is the stronger agent against Nullkiller: the standing on rule G, or the walk line with the rules adopted into
+it? And how far does each line's own training take it in 36 more updates?
+
+**Why this, and why now.**
+- The registered rules now point to two lines.
+  - The standing on rule G, adopted at 2168 (big1): native seats, every decision, big1's guard.
+  - The walk line: the walk with the standing (tourstand1), the targets rule (joined at 2180) and the restless
+    rule's second form (joined at 2204); Python seats, the walk guard.
+- At 2168 tourstand1 did not adopt the walk: the walk with the standing and the standing alone were level on every
+  primary measure. Each rule added since helped parity at day 28 against a control that also had the walk; no
+  reading since 2168 sets the walk line against the line without the walk.
+- Both lines learned from training at about the same parity rate from 2132 to 2168, and the standing line also lost
+  fewer early games; the walk line did not (entry above).
+- The machine trains one or two lines at a useful pace. Where it goes should follow which agent is stronger at
+  equal training. Readings 36 updates apart show training; 12 apart mostly show rules (entry above), so the
+  decisive readings are 36 updates apart.
+
+**Stages.**
+- *stand2:* big1-4's SGa and SGb at 2168 (weights `f2cf0f71…`, `3428d4cc…`; files `897d9a9a…`, `0bfa46fe…`),
+  trained on with big1's settings unchanged: rule G, the standing of 2, big1's guard, runtime `claude-nk-econ-v1`,
+  256 windows a segment, 24 slots and two updates at once. stand2-1 is `stage.py extend stages/big1-4 stand2-1
+  --arms SGa SGb`, and each later segment extends the one before. The seeds go on from big1-4's (base 2026130572,
+  offsets 0 and 200), so stand2-1, -2 and -3 play the job draws of targets1-1, restless1-1 and restless1-2.
+- *walk2:* restless1-2's RTa and RTb at 2204 (weights `702eb65d…`, `7c298664…`; files `0e54106b…`,
+  `0596130a…`), trained on with restless1's settings unchanged: the walk guard with the targets rule and the
+  restless rule's second form, runtime `claude-nk-econ-v1`, 64 windows a segment, 12 slots and one update at a
+  time. walk2-1 is `stage.py extend stages/restless1-2 walk2-1`, and each later segment extends the one before
+  (seed base 2026130608).
+- Each segment has 12 rounds of 100 games, and its follow-up benchmarks its arms at its last update on the fixed
+  plan, under the guard they train with.
+- Both are prepared from this entry's commit. Its code is that of `db1471a`, restless1-2's source: no file under
+  `heroes/`, `tools/`, `engine/`, `tests/` or `experiments/` differs.
+
+**Chains.** Each line has a chain job, `local.heroes.stand2chain` and `local.heroes.walk2chain`.
+- When a segment's training job ends with 0 and its readout passes every update, the chain prepares the next
+  segment (`stage.py extend`), adds it to `chain/active.txt` and starts it. The segment that ended is benchmarked by
+  its follow-up meanwhile.
+- A chain stops when a training job ends otherwise, when a readout finds a problem, when its stop file exists
+  (`chain/stand2.stop`, `chain/walk2.stop`), or after its last segment: stand2-6 (2240) and walk2-3 (2240).
+
+**Readings.**
+1. *Validity.* Each segment's readout, with one failed game an update replaced by another draw allowed, as before.
+2. *The lines, decisive,* at 2204 (stand2-3 against restless1-2) and at 2240 (stand2-6 against walk2-3):
+   `gates.py --contrast lines=RTa-N:SGa-N,RTb-N:SGb-N` ("with": the walk line). The primary measures are parity on
+   day 14 (+) and day 28 (+), and Nullkiller won before day 14 (−). A line *wins* a reading when a primary measure
+   is in its favour with p < 0.017 and both pairs, and none is against it with p < 0.05 and both pairs.
+3. *The lines, described,* at the other common updates: 2180 (stand2-1 against targets1-1, the walk line's form
+   then), 2192 (stand2-2 against restless1-1), 2216 and 2228 (stand2-4 and -5 against walk2-1 and -2).
+4. *Each line's course, described:* stand2 at 2204 against SG-2168, walk2 at 2240 against RT-2204.
+
+**The rule.**
+- A validity problem or a stopped follow-up ends that line's chain; it is read before anything else runs.
+- A line that wins at 2204 takes the machine. The other chain gets its stop file, and its running segment ends and
+  is benchmarked. The winner's later segments use 24 slots and two updates at once, recorded here before they
+  start.
+- Undecided at 2204: both go on and are read at 2240 the same way. Undecided there too: the next placement is
+  registered from the readings.
+- The rule places the machine; it adopts nothing and changes neither line's settings.
+
+**Expected, not judged.** At the rate both lines showed from 2132 to 2168, neither will win games against
+Nullkiller by 2240.
+
+**Limits.**
+- The lines differ in many settings at once: the walk and its rules, Python or native seats, the guards, the windows
+  a segment and the slots. The contrast compares agents at equal training, what the goal asks for, and cannot say
+  which setting makes a difference.
+- Equal updates are not equal samples: a walk-line seat answers about a fifth as many decisions a game.
+- The two lines share the machine and the walk line has fewer slots, so no time here is a speed measurement.
+- Two decisive looks, with the adoption readings' thresholds used both ways, and two pairs.
+
+**Not placed.** fights2-2 (no primary measure moved at 2192; the restless line goes on in walk2 without the fights
+rules), targets1-4 (the restless rule joined the walk line), and as before tourstand1-6, exploit1-2, kl2-2 and
+stkl1-1.
