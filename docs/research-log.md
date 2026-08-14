@@ -25268,3 +25268,70 @@ two pairs):
 - big1-4's slot (free since 09:56) and targets1-3's (since 10:36) stay free until those readings. The next
   placement is registered before it starts. After this entry it will weigh training big1's adopted arms (SGa, SGb)
   on for many updates against the walk line.
+
+### 2026-12-14 — fights2 read at 2192: the fights and towns rules removed nine tenths of the hopeless neutral battles and moved no primary measure; they are not added to the restless line (observed; decision as registered)
+
+**What ran.**
+- fights2-1 trained updates 2181–2192 from 00:10:32 to 11:13:04. The readout passed every update; its 24 notes are
+  the window memory's exception. No game failed and no run was played again.
+- The follow-up benchmarked FWa-2192 (11:13 to 11:21:28) and FWb-2192 (to 11:28:35) on the fixed plan under the
+  stage's guard (`…+tour-1+targets-1+restless-2+fights-8+towns-8`). No game failed, and both battle reports passed
+  every check.
+- `analysis/read-2192.sh fights2` (private), from `src-fights2-1`: `analysis/fights2-reading-2192.txt`.
+- Described: `analysis/fights/rule_levels.py` over the six policies at 2192 (`analysis/fights/rule_levels-2192.txt`).
+
+**The benchmark at 2192** (236 games each; RT and TT as in restless1's reading at 2192):
+
+| Policy | won | lost | cut off | parity d7 | parity d14 | parity d28 | NK won before d14 | took a NK town | recruited | no hero d7 | no hero d14 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| FWa-2192 | 0 | 208 | 28 | 106 | 111 | 84 | 32 | 46 | 204 | 2 | 15 |
+| FWb-2192 | 0 | 208 | 28 | 83 | 87 | 69 | 41 | 10 | 185 | 13 | 13 |
+| RTa-2192 | 2 | 208 | 26 | 96 | 114 | 85 | 30 | 49 | 204 | 16 | 30 |
+| RTb-2192 | 0 | 209 | 27 | 87 | 90 | 61 | 37 | 9 | 170 | 14 | 13 |
+| TTa-2192 | 0 | 211 | 25 | 85 | 101 | 61 | 28 | 14 | 140 | 2 | 1 |
+| TTb-2192 | 0 | 216 | 20 | 82 | 102 | 57 | 21 | 4 | 133 | 2 | 10 |
+
+**The contrasts** (map-sides with the change only / without it only, the pooled sign test's p, and the two pairs):
+
+| Measure | fights (FWa:RTa, FWb:RTb) | both (FWa:TTa, FWb:TTb), reported only |
+| --- | --- | --- |
+| parity d14 (+) | 63/69, p 0.66, both against | 68/73, p 0.74, split |
+| parity d28 (+) | 57/50, p 0.56, split | 77/42, p 0.002, both in favour |
+| NK won before d14 (−) | 33/27, p 0.52, both against | 46/22, p 0.005, both against |
+| won | 0/2, p 0.50 | 0/0 |
+| took a NK town | 41/43, p 0.91, split | 54/16, p < 0.001, both |
+| recruited anything | 42/27, p 0.091, one pair in favour, one even | 129/13, p < 0.001, both |
+| no hero d7 (−) | 12/26, p 0.034, one pair in favour, one even | 14/3, p 0.013, one pair against, one even |
+| no hero d14 (−) | 19/34, p 0.053, both in favour | 24/7, p 0.003, both against |
+
+- *Decision, as registered.* No primary measure helps or harms in the `fights` contrast. fights2 therefore goes on
+  as the other lines do, and the fights and towns rules are not added to the guard of the restless line.
+- The `both` contrast decides nothing. It repeats restless1's pattern against targets1-2 at 2192: parity at day 28
+  helped (77/42), Nullkiller's wins before day 14 harmed (46/22).
+
+**Described.**
+- *On the benchmark,* over all 236 games: battles against neutral stacks at level 8 or more against the fighting
+  hero, FWa 56 (lost 54) against RTa's 551 (546), and FWb 76 (74) against RTb's 403 (395); TTa had 153 and TTb
+  117. Assaults on neutral towns at level 8 or more: none by FWa or FWb, against 66 by RTa and 21 by RTb. At play
+  time the rules removed about nine tenths of the hopeless neutral battles and every hopeless siege. Why some
+  remain was not examined here; fightplay's implementation check found such battles with stacks first seen on the
+  way and stacks upgraded at the battle's start.
+- *In training,* per seat on the `nk-` starts (decided: rounds 1–2 / rounds 7–12; the rest over rounds 7–12; KL:
+  the median over the 12 updates):
+
+| Arm | decided | heroes lost | neutral battles | of them lost | took a town | income at day 28 | army at day 28 | KL |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| FWa | 33–61% / 25–51% | 10.1–12.2 | 6.0–6.9 | 25–29% | 51–67% | 1820–1940 | 12,509–13,737 | 0.0020 |
+| FWb | 12–21% / 6–14% | 7.8–10.1 | 7.5–8.8 | 32–35% | 13–25% | 1700–1869 | 12,166–12,839 | 0.0103 |
+| RTa | 16–33% / 25–41% | 15.3–21.5 | 11.9–16.3 | 70–77% | 34–43% | 1264–1451 | 10,333–11,767 | 0.0036 |
+| RTb | 20% / 5–14% | 12.3–16.4 | 13.2–17.3 | 71–75% | 8–18% | 1543–1576 | 9,740–11,094 | 0.0035 |
+
+**What the evidence supports.**
+- The two rules do what they were built for, at play time and in training, and in self-play the seats that keep
+  out of hopeless fights keep more heroes and grow a larger economy and army. Against Nullkiller they moved no
+  primary measure. The hopeless neutral battles were not what kept the restless line below Nullkiller's army.
+- The restless line's remaining harm, Nullkiller's early wins, comes from Nullkiller's hero catching the restless
+  hero away from home (the entry on early losses). Neither rule addresses that, and fights2 did not change it.
+
+**Next.** No segment of fights2 is placed by this entry. The next placement is decided after restless1-2's reading
+at 2204.
