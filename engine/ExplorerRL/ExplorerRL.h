@@ -78,6 +78,23 @@ public:
 	/// Packs whose application changes no game state (no GameStatePackVisitor case): PackageApplied,
 	/// PackageReceived and PlayerBlocked. Their notifications run the same capture as any pack.
 	std::array<uint16_t, 3> neutralPackTypes{};
+	/// Pack types that leave every player's tiles and objects as they were, but for a neutral stack's size band and
+	/// threat level: the seven that change armies, and those that set a player's resources, a dwelling's creatures,
+	/// a hero's movement points, or who is acting (GameStatePackVisitor). After only such packs the visible map is
+	/// the latest view's with those two fields read again (mapStands, rereadArmyFields).
+	std::vector<uint16_t> mapKeepingPackTypes;
+	bool keepsMap(uint16_t type) const;
+	/// The applied packs when lastMap was last read from the game, or found equal to such a read; stateMutex.
+	uint64_t mapKnownAt = 0;
+	/// The latest notified pack that may have changed tiles or objects, or whose type is not known; stateMutex.
+	uint64_t mapSpoiledAt = 0;
+	bool keptMap = true; ///< HEROES_KEPT_MAP=0 reads the map at every capture that needs one, as before
+	/// Stable game state and stateMutex held: whether every pack applied since mapKnownAt keeps the map.
+	bool mapStands() const;
+	/// ``map``'s fields that an army decides, read again as readVisibleMap reads them; false when an object of it
+	/// is no longer visible, which no map-keeping pack does: the caller then reads the map.
+	bool rereadArmyFields(explorer_rl::VisibleMap & map);
+	uint64_t strongestHeroStrength() const; ///< what a threat level is told against; 0 when levels are not told
 	uint64_t notifiedPacks = 0; ///< the pack index at the latest packApplied (stateMutex)
 	uint64_t stateGeneration = 0; ///< notified packs that may have changed the game state (stateMutex)
 	bool captureCheck = false; ///< HEROES_CAPTURE_CHECK=1: every skipped capture is built anyway and compared
@@ -290,7 +307,8 @@ private:
 	void writeHeroThreats(JsonNode & record);
 	/// Stable game state and stateMutex held, map context. Fills ``map``; empty when a stack is not one
 	/// contextualObservation accepts, which is then left to refuse it.
-	std::optional<explorer_rl::ViewPrint> mapViewPrint(explorer_rl::VisibleMap & map);
+	/// With ``mapRead`` the caller has put the visible map in ``map`` already.
+	std::optional<explorer_rl::ViewPrint> mapViewPrint(explorer_rl::VisibleMap & map, bool mapRead = false);
 	/// hero->movementPointsLimit(), computed again only when its bonus tree or boat changed (state lock held)
 	int movementLimit(const CGHeroInstance & hero);
 	JsonNode takeContextualRecords(); ///< acquires stateMutex
