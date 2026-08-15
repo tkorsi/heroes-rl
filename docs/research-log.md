@@ -21953,3 +21953,17 @@ the rewards stay as they are.
     (label `local.heroes.toursmoke`), and write to `claude-curriculum/analysis/tour-nk-smoke`.
   - *Passes* if neither game fails. The seat's decisions per game day should be of the order seen in tour1-1's
     training, not the control's. Nothing in this check is a strength reading.
+- *Observed: the check before the benchmark* (02:13:37–02:13:55, `analysis/tour-nk-smoke`).
+  - Both games came to a natural end, with no failure: Nullkiller won on day 40 (Ta as blue) and on day 57 (as red).
+  - The seat took 441 and 628 decisions, about 11 a game day.
+  - On the same map in long2-1's benchmark at 2120 (rule G, no walk), Ga took 29 and 54 a day and Gb 20 and 60. Ga
+    as red reached the day limit there.
+  - The check passes. Two games are no strength reading.
+- *Observed: round 1 against the readout's new exception, on real data.* In both arms the only unstepped parameter
+  was `window_memory.weight`, and no game reopened an empty window. Every other parameter took all of the update's
+  steps, and the weight did not change (Ta 0.0372, Tb 0.1219). The readout will therefore give a note, not a problem.
+- *Observed: Tb's KL at 2121.* Of its 10 steps, the 8th was taken on games on which the policy had already moved to a
+  KL of 0.545 from the one that played them (clip fraction 0.29). The other steps' minibatches were at 0.000–0.041,
+  and Ta's at 0.000–0.037. The record's 0.090 is the sample-weighted mean of the steps, so that one minibatch
+  dominates it. The target-KL rule (0.02) then ended the update before its second epoch, as designed. As registered,
+  the KL is described, not decisive; the readout does not treat it as a validity matter.
