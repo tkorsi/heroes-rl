@@ -21967,3 +21967,63 @@ the rewards stay as they are.
   and Ta's at 0.000–0.037. The record's 0.090 is the sample-weighted mean of the steps, so that one minibatch
   dominates it. The target-KL rule (0.02) then ended the update before its second epoch, as designed. As registered,
   the KL is described, not decisive; the readout does not treat it as a validity matter.
+
+### 2026-12-12 — tour1-1 observed: valid, and self-play under the walk turned passive; the extension waits for the reading
+
+**What ran.**
+- *Training:* 01:59:02–04:13:04, all 12 rounds of both arms, beside big1-1, exit 0.
+- *Readout* (04:13:05): every update passed. All 24 notes are the window-memory case of the exception above, one
+  per update.
+- *Benchmarks* under tour1-1's guard: Ta-2132 in 192 s and Tb-2132 in 254 s, no failed game. The follow-up was done
+  at 04:20:31 (`stages/tour1-1/analysis/gates_2132.txt`).
+
+**The benchmark at 2132**, with the parents at 2120 for orientation (counts of 236 map-sides).
+
+| Policy | Wins | Losses | Cutoffs | Took a Nullkiller town | Recruited anything | Parity day 7 | Day 14 | Day 28 | Nullkiller won before day 14 | No hero day 7 | Day 14 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| B5-2096-x (reference) | 1 | 213 | 22 | 16 | 146 | 41 | 40 | 26 | 50 | 61 | 73 |
+| Ga-2120 (Ta's parent) | 0 | 210 | 26 | 6 | 140 | 74 | 73 | 40 | 30 | 18 | 34 |
+| Gb-2120 (Tb's parent) | 0 | 210 | 26 | 3 | 88 | 64 | 54 | 31 | 35 | 16 | 29 |
+| Ta-2132 | 0 | 215 | 21 | 3 | 99 | 79 | 91 | 41 | 18 | 6 | 8 |
+| Tb-2132 | 0 | 209 | 27 | 0 | 64 | 38 | 43 | 22 | 17 | 4 | 3 |
+
+- *Against the parents, pooled over both pairs* (`analysis/tour1-1-vs-parents-2120.json`). This is a description,
+  not the registered contrast: the parents did not train the 12 rounds.
+  - Nullkiller won before day 14 on fewer map-sides: 23 against 53 (p = 0.001), both pairs the same way.
+  - Fewer had no hero at day 14: 9 against 55, both pairs.
+  - Fewer recruited anything: 43 against 108 (p < 0.001), both pairs.
+  - Parity at days 14 and 28 split between the pairs: Ta rose, Tb fell.
+- No game was won.
+
+**What training did: the arms turned passive in self-play.** Per round, over all seats (100 games, 200 seats):
+
+| Arm | Round | Seats that never recruited | Neutral fights per seat | Hires per seat | Games decided |
+| --- | --- | --- | --- | --- | --- |
+| Ta | 1 | 17% | 10.4 | 17.8 | 21 |
+| Ta | 2–12 | 26–40% | 2.7–4.2 | 6.3–8.6 | 0–7 |
+| Tb | 1 | 30% | 3.2 | 8.7 | 25 |
+| Tb | 2–6 | 24–31% | 2.1–4.7 | 7.1–11.2 | 6–13 |
+| Tb | 7–12 | 40–52% | 1.1–1.4 | 3.8–4.6 | 0–2 |
+| big1-1 Ga (control), rounds 1–7 | | 6–16% | 8.4–10.1 | 14.7–16.8 | 17–25 |
+| big1-1 Gb (control), rounds 1–7 | | 24–33% | 2.7–3.9 | 6.3–9.4 | 19–28 |
+
+- The controls stayed level over the same rounds; the tour arms changed within one or two updates.
+  - Ta's first update (KL 0.006) cut its neutral fights and hires by about two thirds.
+  - Tb's change at round 7 followed its second update stopped by the KL limit (round 6, KL 0.015).
+- Self-play games stopped being decided: almost every game reached the day limit.
+- *A likely mechanism, not tested.* The arms' bonus reads army parity in the "field" measure (`heroes.parity`): the
+  heroes' armies alone. Troops left in a garrison earn nothing, and a hero lost with its army costs the bonus. In
+  round 1, Ta's seats lost 13.6 heroes each, in neutral fights they lost 83% of the time. The faster updates under
+  the walk (KL 7 to 200 times the controls') then learned what this reward pays for: keep the heroes out of fights.
+  Recruiting earns nothing unless the troops reach a hero. The controls may be on the same path, only slower.
+  - Note that the registered primary measures reward this passivity in part: a hero that does not fight is
+    not beaten early. Not dying early is not winning.
+
+**Decision: no extension before the reading.**
+- In the last message I told the user I would extend at once, because one segment's reading cannot stop the stage on
+  its own. That plan was not carried out. The registered text ("each extension is started by hand from the reading")
+  stands.
+- The drift above makes the reading against big1-1's Ga and Gb at 2132 the place to decide whether the walk is worth
+  more compute in this form. The decision may lead to a new stage, registered first, rather than an extension.
+- big1-1 was at update 2127 at 04:20, so the reading follows its benchmark. Until then the machine runs big1-1
+  alone.
