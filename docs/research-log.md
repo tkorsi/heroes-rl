@@ -22027,3 +22027,7 @@ the rewards stay as they are.
   more compute in this form. The decision may lead to a new stage, registered first, rather than an extension.
 - big1-1 was at update 2127 at 04:20, so the reading follows its benchmark. Until then the machine runs big1-1
   alone.
+- *Correction to "KL 7 to 200 times the controls'" above.* Ta's updates were at 0.0013–0.0101, 3 to 25 times Ga's
+  (0.0003–0.0005). Tb's first six were at 0.0012–0.0898, up to about 150 times Gb's (0.0003–0.0008). From round 7
+  on, Tb's were at 0.0004–0.0009, as Gb's. Tb's change toward passivity came with its large updates, and its KL
+  settled afterwards.
