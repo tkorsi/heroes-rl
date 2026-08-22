@@ -887,7 +887,8 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     # The value head is clipped apart from the policy in growth1's arms (and in the arms that train growth1's rule
     # on); A1's arms and growth1t's keep one norm.
     assert {name for (name, arm), apart in aparts.items() if apart and not name.startswith("plancheck")} == {
-        "growth1", "growth1b", "step1", "gather1", "reuse1", "big1-1", "tourcheck", "tour1-1"}
+        "growth1", "growth1b", "step1", "gather1", "reuse1", "big1-1", "tourcheck", "tour1-1",
+        "tourstand1-1"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "step1"} == {"SGa", "SGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "gather1"} == {"PGa", "PGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "reuse1"} == {"RGa", "RGb"}
@@ -1059,7 +1060,8 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert big["evaluate"]["guard"] == stepped["evaluate"]["guard"] and big["readout"] == stepped["readout"]
     assert big["contrasts"] == {"standing": [["SGa", "Ga"], ["SGb", "Gb"]]}
     assert {key: value for key, value in standings.items() if value[0]} == {
-        ("big1-1", "SGa"): (2.0, True), ("big1-1", "SGb"): (2.0, True)}
+        ("big1-1", "SGa"): (2.0, True), ("big1-1", "SGb"): (2.0, True),
+        ("tourstand1-1", "STa"): (2.0, True), ("tourstand1-1", "STb"): (2.0, True)}
     # tourcheck's two arms are big1-1's Ga on twelve draws of their own, with and without the guard's tour rule.
     from heroes.game import guard as interaction_guard
     check = stage.read_spec(REPOSITORY / "experiments/tourcheck.json", artifacts, artifacts / "claude-curriculum")
@@ -1068,7 +1070,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert check["arms"][1]["settings"] == big_arms["Ga"]["settings"]
     assert updates[("tourcheck", "TC")] == updates[("tourcheck", "NC")] == updates[("big1-1", "Ga")]
     assert {key for key, name in guards.items() if interaction_guard.tour(name)} == {
-        ("tourcheck", "TC"), ("tour1-1", "Ta"), ("tour1-1", "Tb")}
+        ("tourcheck", "TC"), ("tour1-1", "Ta"), ("tour1-1", "Tb"), ("tourstand1-1", "STa"), ("tourstand1-1", "STb")}
     assert guards[("tourcheck", "NC")] == guards[("big1-1", "Ga")] == interaction_guard.version(reorders=2,
                                                                                                 useful_windows=True)
     # tour1-1's arms are big1-1's Ga and Gb with the tour and four stack moves a day, on their job draws (big1-1's Ga
@@ -1087,6 +1089,22 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert (tour["seed_base"], tour["rounds"], tour["games"]) == (big["seed_base"], big["rounds"], big["games"])
     assert (tour["common"], tour["vcmi"], tour["readout"]) == (big["common"], big["vcmi"], big["readout"])
     assert {**tour["evaluate"], "guard": big["evaluate"]["guard"]} == big["evaluate"] and tour["contrasts"] == {}
+    # tourstand1-1's arms are big1-1's SGa and SGb with the walk, as tour1-1's are its Ga and Gb: on the same job
+    # draws, they complete a two-by-two (the walk or not, the standing or not), benchmarked as tour1-1's.
+    both = stage.read_spec(REPOSITORY / "experiments/tourstand1-1.json", artifacts, artifacts / "claude-curriculum")
+    assert [arm["name"] for arm in both["arms"]] == ["STa", "STb"]
+    for name, standing, walk in (("STa", "SGa", "Ta"), ("STb", "SGb", "Tb")):
+        arm = next(arm for arm in both["arms"] if arm["name"] == name)
+        walked = next(arm for arm in tour["arms"] if arm["name"] == walk)
+        assert arm["settings"] == big_arms[standing]["settings"] + " --tour --stack-moves 4" == (
+            walked["settings"].replace(" --tour", " --standing-bonus 2 --tour"))
+        assert (arm["parent"], arm.get("seed_offset", 0)) == (big_arms[standing]["parent"],
+                                                              big_arms[standing].get("seed_offset", 0))
+        assert updates[("tourstand1-1", name)] == updates[("big1-1", standing)]
+        assert plans[("tourstand1-1", name)] == plans[("big1-1", standing)]
+        assert guards[("tourstand1-1", name)] == guards[("tour1-1", walk)]
+    assert {key: value for key, value in both.items() if key not in ("name", "note", "arms")} == {
+        key: value for key, value in tour.items() if key not in ("name", "note", "arms")}
 
 
 def test_the_tour_report_pairs_two_arms_by_draw_and_counts_what_the_kept_games_resolved(tmp_path, capsys):

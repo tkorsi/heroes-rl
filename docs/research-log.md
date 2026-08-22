@@ -22031,3 +22031,53 @@ the rewards stay as they are.
   (0.0003–0.0005). Tb's first six were at 0.0012–0.0898, up to about 150 times Gb's (0.0003–0.0008). From round 7
   on, Tb's were at 0.0004–0.0009, as Gb's. Tb's change toward passivity came with its large updates, and its KL
   settled afterwards.
+
+### 2026-12-12 — tourstand1: the walk with the standing (registered before its first game)
+
+- *The question.* Does the zero-sum standing keep self-play under the walk from turning passive? And do the walk and
+  the standing together bring a policy closer to Nullkiller than either alone?
+- *Why.* tour1-1's arms learned, within one or two updates, to keep their heroes out of fights; a third to a half of
+  their seats never recruited. Their bonus reads the field parity, the heroes' armies alone. The standing
+  (`heroes.standing`) pays each seat its share of both whole armies, garrisons included, as the share changes. So a
+  recruit is paid when it is bought, and a game that reaches the day limit keeps its last share. Only a win (1) or
+  a loss (0) replaces that share. big1's SG arms train with it now, without the walk.
+- *Arms* (`experiments/tourstand1-1.json`).
+  - STa and STb are big1-1's SGa and SGb (long2-1's Ga and Gb at 2120 with `--standing-bonus 2`) with
+    `--tour --stack-moves 4`.
+  - Their parents, seed base and seed offsets are those of big1-1 and tour1-1, so all of them play the same job
+    draws. Per parent this is a two-by-two: Ga (neither), SGa (the standing), Ta (the walk), STa (both); and the same
+    for b.
+  - 12 rounds of 100 games, 2121 to 2132, 12 slots and one update at a time, beside big1-1.
+  - The benchmark at 2132 runs under tour1-1's guard, as for Ta and Tb.
+- *Readings at 2132* (`gates.py` over the stages' evaluations, as tour1's).
+  - The primary measures are big1's: at or above parity on day 14 (+), on day 28 (+), and Nullkiller won before day
+    14 (−).
+  - A measure *helps* at p < 0.017 when both pairs point the same way; it *harms* at p < 0.05 with both pairs.
+  - Contrasts:
+    - *the standing under the walk*: `STa-2132:Ta-2132,STb-2132:Tb-2132`;
+    - *the walk under the standing*: `STa-2132:SGa-2132,STb-2132:SGb-2132`.
+- *The passivity question, read in training* (a description of play, not a strength reading). Over rounds 7–12, each
+  arm against its tour1-1 counterpart on the same draws:
+  - the share of seats that never recruited;
+  - the neutral fights and hires per seat;
+  - the decided self-play games.
+  The standing *keeps the walk from turning passive* if both pairs have more decided games and fewer seats that never
+  recruited.
+- *The rule.*
+  - A validity problem or a stopped follow-up ends the stage.
+  - Extensions are started by hand from the reading, together with tour1's.
+  - The same primary measure harmed in *the walk under the standing* at two consecutive segments stops the line.
+  - At 2168 the walk with the standing is adopted if a measure helps there and none harms.
+- *Limits.*
+  - Against SGa and SGb two settings change at once, the walk and the four stack moves.
+  - The controls train in other stages.
+  - The walk plays on the Python seats.
+  - The machine is shared, so no time here is a speed measurement.
+- *Tested before the start.* The spec test checks:
+  - that STa and STb are SGa and SGb with `--tour --stack-moves 4` (which is Ta and Tb with the standing);
+  - their parents, seeds, updates and bonus plans;
+  - that everything else in the spec is tour1-1's.
+
+  The standing's training test now also runs with `--tour`: the Python seats play, and the standing is paid as
+  without the walk.
+- *The suite before the start:* `python -m pytest`, 258 passed in 309 s.

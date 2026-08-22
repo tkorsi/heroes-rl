@@ -1,0 +1,58 @@
+{
+ "name": "tourstand1-1",
+ "note": "The walk with the zero-sum standing: STa and STb are big1-1's SGa and SGb (long2-1's Ga and Gb at 2120 with --standing-bonus 2) with the guard's tour rule and four stack moves a day (--tour --stack-moves 4), on the job draws of big1-1 and tour1-1 (the same seed base and seed offsets). With big1-1's Ga, Gb, SGa, SGb and tour1-1's Ta, Tb it completes a two-by-two on the same draws: the walk or not, the standing or not. The benchmark at 2132 with tour1-1's guard; the contrasts are read by gates.py over the stages' evaluations. Journal, 2026-12-12, 'tourstand1 ...'.",
+ "parent": {
+  "state": "stages/long2-1/arms/Ga",
+  "updates": 2120
+ },
+ "rounds": 12,
+ "games": 100,
+ "seed_base": 2026130524,
+ "common": "--seat-relative --both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3 --target-kl 0.02 --win-discount 0.97 --starts {curriculum}/maps/parity1/train-mix.json --stack-sizes --vcmi {artifacts}/runtime/claude-nk-econ-v1/bin/vcmiclient --reorders 2 --useful-windows --day-lines --clip-apart",
+ "pipeline": "--start-on handed --slots 12 --update-qos",
+ "environment": {
+  "HEROES_SEGMENT_WINDOWS": "256",
+  "PYTHONPATH": "{artifacts}/perf-opt-mq0j5t/pydeps"
+ },
+ "vcmi": "{artifacts}/runtime/claude-nk-econ-v1/bin/vcmiclient",
+ "evaluate": {
+  "updates": [
+   2132
+  ],
+  "guard": {
+   "stack_moves": 4,
+   "reorders": 2,
+   "useful_windows": true,
+   "tour": true
+  },
+  "day_lines": true,
+  "reference": "{artifacts}/claude-perf/runs/bg/evals/nk-2026130201-B5-2096-x",
+  "reference_policy": "B5-2096-x"
+ },
+ "readout": {
+  "early": "1-2",
+  "late": "7-12",
+  "yardstick": "0.5:4400,5100,15500",
+  "failed_allowed": 1
+ },
+ "contrasts": {},
+ "arms": [
+  {
+   "name": "STa",
+   "settings": "--parity-days 7,14,21,28,35,42,49,56,63,70,77,84,91,98,105,112,119,126,133,140,147,154,161,168,175,182,189,196,203,210,217,224,231,238,245,252,259,266,273,280,287,294,301,308,315,322,329,336,343,350,357,364 --parity-weights 0.5,0.5,0.05,0.5,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05 --parity-scales 4400,5100,10300,15500,19375,23250,27125,31000,34875,38750,42625,46500,50375,54250,58125,62000,65875,69750,73625,77500,81375,85250,89125,93000,96875,100750,104625,108500,112375,116250,120125,124000,127875,131750,135625,139500,143375,147250,151125,155000,158875,162750,166625,170500,174375,178250,182125,186000,189875,193750,197625,201500 --parity-measure field --parity-complete --standing-bonus 2 --tour --stack-moves 4",
+   "parent": {
+    "state": "stages/long2-1/arms/Ga",
+    "updates": 2120
+   }
+  },
+  {
+   "name": "STb",
+   "settings": "--parity-days 7,14,21,28,35,42,49,56,63,70,77,84,91,98,105,112,119,126,133,140,147,154,161,168,175,182,189,196,203,210,217,224,231,238,245,252,259,266,273,280,287,294,301,308,315,322,329,336,343,350,357,364 --parity-weights 0.5,0.5,0.05,0.5,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05 --parity-scales 4400,5100,10300,15500,19375,23250,27125,31000,34875,38750,42625,46500,50375,54250,58125,62000,65875,69750,73625,77500,81375,85250,89125,93000,96875,100750,104625,108500,112375,116250,120125,124000,127875,131750,135625,139500,143375,147250,151125,155000,158875,162750,166625,170500,174375,178250,182125,186000,189875,193750,197625,201500 --parity-measure field --parity-complete --standing-bonus 2 --tour --stack-moves 4",
+   "parent": {
+    "state": "stages/long2-1/arms/Gb",
+    "updates": 2120
+   },
+   "seed_offset": 200
+  }
+ ]
+}

@@ -612,9 +612,11 @@ def test_the_growth_bonus_pays_every_day_and_reaches_the_log(fake_engine, tmp_pa
         assert refused.value.code == 2
 
 
-def test_the_standing_bonus_pays_both_seats_opposite_amounts_and_settles_the_winner(fake_engine, tmp_path):
+@pytest.mark.parametrize("walk", [[], ["--tour"]], ids=["", "with-the-tour"])
+def test_the_standing_bonus_pays_both_seats_opposite_amounts_and_settles_the_winner(fake_engine, tmp_path, walk):
     from pathlib import Path
     from heroes.engine import process
+    from heroes.game import guard
     engine = fake_engine(days=15, winner=1)  # the scripted record: whole armies red 1100 + 100 a day, blue 900 + 150
     plugins = Path(engine.binary).parent / "AI"
     plugins.mkdir()
@@ -623,9 +625,12 @@ def test_the_standing_bonus_pays_both_seats_opposite_amounts_and_settles_the_win
     process.records_every_day.cache_clear()
     main(["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--both-seats",
           "--standing-bonus", "2", "--state", str(tmp_path / "state"), "--legacy", str(tmp_path / "legacy"),
-          "--vcmi", str(engine.binary), "--game-data", str(engine.data), "--backend", "torch"])
+          "--vcmi", str(engine.binary), "--game-data", str(engine.data), "--backend", "torch", *walk])
     records = [json.loads(line) for line in (tmp_path / "state" / "log.jsonl").read_text().splitlines()]
     start = records[0]
+    # With the guard's tour (tourstand1-1) the Python seats play and the standing is paid as without it.
+    assert guard.tour(start["guard"]) == bool(walk)
+    assert all(("tour_steps" in record) == bool(walk) for record in records if record["event"] == "game")
     assert (start["standing_bonus"], start["battle_record"], start["day_lines"], start["parity_bonus"],
             start["growth_bonus"]) == (2.0, True, True, 0.0, 0.0)
     assert Config().standing_bonus == 0
