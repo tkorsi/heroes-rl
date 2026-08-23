@@ -22081,3 +22081,10 @@ the rewards stay as they are.
   The standing's training test now also runs with `--tour`: the Python seats play, and the standing is paid as
   without the walk.
 - *The suite before the start:* `python -m pytest`, 258 passed in 309 s.
+- *Prepared and started.*
+  - `stage.py prepare experiments/tourstand1-1.json --commit HEAD`, commit `b2c9aed`; the frozen source is
+    `src-tourstand1-1` (92 files).
+  - Read before the start: STa's and STb's settings end in `--standing-bonus 2 --tour --stack-moves 4`; the seed base
+    is 2026130524, and STb's offset is 200; the weights are long2-1's Ga and Gb at 2120 (`8b3dbb37…`, `57d304ee…`).
+  - Started at 04:31:38 EET through `launchd_run.sh`: labels `local.heroes.tourstand1-1` and
+    `local.heroes.tourstand1-1ev`, beside big1-1 (then at update 2127). The stage is in `chain/active.txt`.
