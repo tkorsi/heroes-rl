@@ -22088,3 +22088,20 @@ the rewards stay as they are.
     is 2026130524, and STb's offset is 200; the weights are long2-1's Ga and Gb at 2120 (`8b3dbb37…`, `57d304ee…`).
   - Started at 04:31:38 EET through `launchd_run.sh`: labels `local.heroes.tourstand1-1` and
     `local.heroes.tourstand1-1ev`, beside big1-1 (then at update 2127). The stage is in `chain/active.txt`.
+- *Observed: round 1 (update 2121), 04:31–04:46.*
+  - Neither arm had a failed game.
+  - The first-step check passed. In each arm the only unstepped parameter was `window_memory.weight`, unchanged, with
+    no window reopened: the readout's exception.
+  - *The same games as tour1-1's round 1, as designed:* the same starting policy on the same draws. Each pair has
+    the same results (STa 9/12/79 as Ta; STb 15/10/75 as Tb), the same samples (1,222,142 and 983,498) and the
+    same median decisions per seat (5,428 and 4,302).
+    - Game by game, 97 of 100 match exactly in each pair. In the other three, all of them decided, the day and the
+      outcome match, and one seat's decision count differs by one. That fits a race at the game's end, not
+      different play.
+  - *The standing was paid in all 100 games of both arms.* Mean |paid| per seat: 0.71 (STa) and 0.78 (STb). 21 and
+    25 games were settled by a win.
+  - *The updates:*
+    - STa: KL 0.0075 over 20 steps, value loss 0.450 (Ta: 0.0063, 0.254).
+    - STb: KL 0.017; the KL limit ended its update after the first epoch, at 10 steps; value loss 0.513 (Tb:
+      0.090, 0.388).
+    - No step of STb's reached Tb's 0.545; its largest was 0.045.
