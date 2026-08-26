@@ -27676,3 +27676,61 @@ the size of the exact steps measured after `t14`; it stays in the product. The g
 percent a slice, the remaining typed slices (the window, then heroes, towns, resources and the map, then one
 thread a game) lead toward the estimate of 2026-12-15 for the full typed design with one thread (about 2.6 and
 5.1 times the base), not to 10.
+
+### 2026-12-16 — Slice 2: the window's army rows typed, and capture signatures without copied handle maps (registered before its timing and comparison)
+
+*Where the time of `t16` goes.* Profiles of 53313 and 56880 alone on `t16` (00:12 EET, runtime `v13`, system
+allocator; private reports `one-stand-t16-53313.txt` and `one-walk-t16-56880.txt`; both games gave their known
+digests). By layer, standing then walking: the plugin's capture 20.5% and 17.8%, the guard 19.4% and 12.9%, the
+network 8.3% and 13.7%, the recorder 7.6% and 3.8%, the seat's parse 6.6% and 5.4%, the frame 6.1% and 5.1%,
+VCMI's battle AI 1.4% and 8.7%, route planning 0.3% and 7.9%. Inside the capture:
+
+- *Signatures.* Every capture that is not skipped builds a `CaptureSignature` and moves it into `lastSignature`.
+  It copies the tavern's and the upgrades' handle maps (`std::map<int, std::string>`), which only grow over a
+  game, and the move frees the previous copies. Building is 2.1% and 1.8% of a game, three quarters of it these map
+  copies; the assignment that frees them is 1.4% on both lines.
+- *The window.* Building the window's JSON tree is 4.1% of a standing game and 1.7% of a walking one; its army rows
+  (`contextualArmyViews`, with `slotView`) are half of that on the standing line and a third on the walk line.
+  Each changed window is then compared with the latest one, written as text and parsed by the seat (the window was
+  271 ms of a standing game's parse with `t14`), and on the standing line the window changes at nearly every
+  decision.
+
+*Hypothesis.* Two exact changes save processor time and give the same games: (1) a signature holds the sizes of
+the two maps instead of copies (a map that only grows by insertion of new keys equals an earlier state of itself
+exactly when it has the same size); (2) the window's army rows are typed data numbered as own armies are in
+`t16`, end to end: the plugin keeps the rows' list (`TypedArmyLists::rowNumber`, the latest list's number while
+the contents are equal), a view's window names it (`"armies":N`), the plugin's own readers of the rows (the slot a
+stack move or an opened stack names) read the typed list, and a seat whose table is `HEROES04` builds the rows'
+values from the typed data as the JSON decoder builds them. Recorded evidence, sockets, seats with an older table
+and `HEROES_TYPED_ROWS=0` keep the JSON; the check mode writes both and the seat requires the same value.
+
+*Version `t17`.* `t16` plus both changes, built at 00:26 EET as runtime `claude-games10x-v14` (only the plugin
+differs from `v13`) and source `src-t17` (the working tree's `heroes`); this entry was written after that build,
+while the first correctness gates ran, and before any timing or comparison. *Acceptance before a comparison:*
+the scripted tests pass; the ten reference games give their known digests typed and in the check mode with no
+difference reported, and two short games give them with `HEROES_TYPED_ROWS=0`; alone (three alternating runs
+against `t16`, system allocator) 53313 takes at least 2% and 56880 at least 1.5% less processor time. *Then* a
+comparison as the sixth: base, `t16` and `t17` alternating, two runs of 300 games each per line, 24 slots.
+Expected: 3 to 6% fewer processor seconds a game than `t16` on the standing line and 2 to 4% on the walk line
+(signatures about 2 to 3% on both lines, the rows 1 to 3% on the standing line and under 1% on the walk line). The
+two parts are read apart only from profiles. *Anything else* (a different digest, a check failure) stops the step
+until explained.
+
+*Gates of `t17` (2026-12-16, 00:27 to 00:41 EET).* The first build (`claude-games10x-v14`) gave every known digest:
+the ten reference games typed and in the check mode, and 53283 and 56943 with `HEROES_TYPED_ROWS=0` (22 of 22).
+Before timing anything the plugin was changed twice more, and `t17` is that build, `claude-games10x-v15` (only
+`libExplorerRL.dylib` differs from `v13` and `v14`; product commit `b055002`): where a view must be JSON again
+(`armiesAsValues`: a decision's observation, which hosted games do not write, or a view the fast writer refuses),
+the rows are written from the kept list rather than built again from the game state, which could have changed
+since; and the check mode also requires the kept list's JSON to equal the rows' JSON in the plugin. On `v15`:
+
+- the scripted tests: 382 passed (6 min 48 s);
+- the same 22 games gave their known digests (00:31 to 00:38; no check reported a difference);
+- alone, four alternating rounds against `t16` (00:38 to 00:41, system allocator, load average 4; two of the
+  user's applications used about one core between them): 53313 took 11.44 s against 12.19 s (0.938; paired
+  ratios 0.893 to 0.960, the lowest against one slow `t16` run, 0.955 without it) and 56880 took 12.16 s against
+  12.65 s (0.961; paired 0.957 to 0.967); every run gave its known digest. Both pass the registered bars of 2% and
+  1.5%.
+
+*The comparison* (list `batch-reg7.list`, as registered: base, `t16` and `t17` alternating, two runs of 300 games
+each per line, 24 slots) started at 00:42:05 EET with a load average of 3.5.
