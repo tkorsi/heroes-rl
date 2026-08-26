@@ -27797,3 +27797,52 @@ plugin and are run with the next seat change.
 *Gates of `t17b` (02:14 to 02:20 EET, runtime `v16`, alone, `tbb`):* 22 of 22 known digests: the ten reference
 games typed and in the check mode (no check reported a difference), and 53283 and 56943 with `HEROES_TYPED_ROWS=0`.
 The registered acceptance is met. Product commit: the one that adds this paragraph.
+
+### 2026-12-16 — Slice 3: the seat's recorder and guard keys without built strings (registered before its timing and comparison)
+
+*Where the time of `t17b` goes.* Profiles of 53313 and 56880 alone on `t17b` (02:21 EET, runtime `v16`, system
+allocator; private reports `one-stand-t17b-53313.txt` and `one-walk-t17b-56880.txt`; both games gave their known
+digests). By layer, standing then walking: the plugin's capture 16.2% and 15.0% (20.5% and 17.8% with `t16`), the
+guard's walk 14.5% and 9.5%, its tracker 5.8% and 4.8%, the recorder 8.3% and 3.7%, the policy's network 8.3% and
+13.9%, the seat's parse 7.2% and 5.9%, the frame 6.3% and 5.2%, VCMI's battle AI 1.5% and 9.1%, route planning 0.3%
+and 8.2%. Inside the seat:
+
+- *The recorder* finds each node of a game's record by a string key built for it ("T" and the text, "N" and the
+  number's eight bytes, "O" or "P" with the label and the children's indices) in a hash map of strings. Adding
+  nodes (`Recorder::add`) is 55% of the recorder, and allocation about half of it.
+- *The tracker's swap keys* hold the two subjects' texts: making a key copies them, and sorting and finding keys
+  compares them (`SwapKey::operator<` and `memcmp` are 37% of the tracker).
+- *The guard's command and navigation keys* are lists of strings joined with a separator and split again where a
+  part is needed: `command_key`, `join`, the appends and their allocation are about half of `guard_permits`
+  (4.9% of a standing game).
+
+*Hypothesis.* Three exact changes of the seat save processor time and give the same games: (1) the recorder finds
+a node in an id table by a hash of its content and compares the content itself (the code with the text, the
+number's bits, or the label and the children), so a node is found exactly when the string key found it; (2) a swap
+key holds its subjects' string ids, ordered by their texts, so sorted keys and lookups are those of the texts;
+(3) the guard's keys are written part by part into one text, the command key takes the navigation key's parts as
+they are made instead of splitting the joined text, and the quantity rule compares the joined texts up to their
+last separator, so every key is byte-identical.
+
+*Version `t18`.* `t17b`'s runtime (`claude-games10x-v16`; the plugin is unchanged) with the seat source `src-t18`
+(the working tree's `heroes` with the three changes). The scripted tests passed with the recorder change alone (382,
+5 min 54 s) and with all three (382, 5 min 57 s); this entry was written after those tests and before any game of
+`t18`. *Acceptance before a comparison:* the scripted tests pass, among them the local comparisons of the native and
+the Python guard over random play and whole scripted games; the ten reference games give their known digests; alone
+(four alternating rounds against `t17b`, system allocator) 53313 takes at least 3% and 56880 at least 1.5% less
+processor time. *Then* a comparison as the seventh, with new labels (`s300g-*`, `w300g-*`): base, `t17b` and `t18`
+alternating, two runs of 300 games each per line, 24 slots. Expected: 5 to 9% fewer processor seconds a game than
+`t17b` on the standing line and 2 to 5% on the walk line (the recorder about half of its share, the swap keys and
+the guard's keys 1 to 2% each). The three parts are read apart only from profiles. *Anything else* (a different
+digest, a failed test) stops the step until explained.
+
+*Gates of `t18` (02:35 to 02:40 EET, alone, runtime `v16`, tbb allocator):* 22 of 22 known digests: the ten
+reference games typed, the same ten in the check mode (no check failed) and 53283 and 56943 with
+`HEROES_TYPED_ROWS=0`. As a hint only (single runs at different times, not the registered measure), these runs took
+3 to 5% less processor time than the same games in the gates of `t17b` (53313 typed 10.78 s against 11.38 s).
+
+*Alone A/B of `t18` against `t17b` (02:40:39 to 02:43:49 EET, four alternating rounds, system allocator, load
+average 4.4 at the start and 4.3 at the end from the user's own processes):* 53313 took 11.37 to 11.47 s with `t17b`
+(mean 11.425) and 10.68 to 10.77 s with `t18` (mean 10.732), a ratio of 0.939; 56880 took 12.21 to 12.30 s (mean
+12.242) and 11.87 to 11.91 s (mean 11.895), 0.972. Every run of `t18` took less than every run of `t17b`, and all
+sixteen gave their known digests. Both registered bars (3% and 1.5%) are met, so the comparison follows.

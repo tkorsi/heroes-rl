@@ -2898,10 +2898,25 @@ std::vector<std::string> split(const Key &key) {
     return out;
 }
 
+// split(key)[1]: the text between a key's first and second separators (to its end without a second).
+std::string second_part(const Key &key) {
+    const size_t start = key.find(SEP) + 1;
+    const size_t end = key.find(SEP, start);
+    return key.substr(start, end == Key::npos ? Key::npos : end - start);
+}
+
 struct Coordinate { std::string subject; int64_t x, y; bool operator<(const Coordinate &o) const { return std::tie(subject, x, y) < std::tie(o.subject, o.x, o.y); }
                     bool operator==(const Coordinate &o) const { return subject == o.subject && x == o.x && y == o.y; } };
-struct SwapKey { std::string left; int64_t a; std::string right; int64_t b;
-                 bool operator<(const SwapKey &o) const { return std::tie(left, a, right, b) < std::tie(o.left, o.a, o.right, o.b); }
+// A swap's two places (guard._swap_key), their subjects as string ids: equal ids are equal texts and the order is
+// that of the texts, so sorted keys and their lookups are those of the tuples, without a text copied or compared
+// where the subjects are the same.
+struct SwapKey { int32_t left; int64_t a; int32_t right; int64_t b;
+                 bool operator<(const SwapKey &o) const {
+                     if (left != o.left) return strings[(size_t)left] < strings[(size_t)o.left];
+                     if (a != o.a) return a < o.a;
+                     if (right != o.right) return strings[(size_t)right] < strings[(size_t)o.right];
+                     return b < o.b;
+                 }
                  bool operator==(const SwapKey &o) const { return left == o.left && a == o.a && right == o.right && b == o.b; } };
 
 // A step of the guard's tour (guard._tour_key): kind, subject, panel and selection as string ids; the id of "" for
@@ -3004,21 +3019,37 @@ int32_t find_by_ref(int32_t items, int32_t ref) {  // next(item for item in item
     throw Fail();
 }
 
-bool nav_key(int32_t action, int32_t offers, Key &out) {  // guard.nav_key; false for None
+// A key's parts written as their joined text (join) into ``out`` as they come, without a list of them: the first
+// part replaces what ``out`` held.
+struct KeyText {
+    Key &out;
+    bool first = true;
+    void part(const std::string &text) {
+        if (first) { out.clear(); first = false; } else out.push_back(SEP);
+        out += text;
+    }
+};
+
+// guard.nav_key's parts in their order, each given to ``put`` as it is made: nav_key joins them. False for None, before
+// any part. Fields are read and failures raised in the order nav_key had them.
+template <class Put> bool nav_parts(int32_t action, int32_t offers, Put &&put) {
+    static const std::string empty;
     const int32_t kind = field(action, G.action_kind);
     if (!navigation_kind(kind) || mandatory(offers)) return false;
-    const std::string kind_text = str(kind);
+    const std::string &kind_text = str(kind);
     const int32_t subject = field(action, G.action_subject);
-    std::vector<std::string> parts = {kind_text, none(subject) ? std::string() : str(subject)};
-    if (V(subject).kind == V_STR && str(subject).empty()) parts[1] = "";
-    if (kind_text == "open_hero" || kind_text == "open_town") { out = join(parts); return true; }
-    if (kind_text == "open_capability") { parts.push_back(text_or_none(field(action, G.action_panel))); out = join(parts); return true; }
+    const std::string &subject_text = none(subject) ? empty : str(subject);
+    if (kind_text == "open_hero" || kind_text == "open_town") { put(kind_text); put(subject_text); return true; }
+    if (kind_text == "open_capability") {
+        put(kind_text); put(subject_text); put(text_or_none(field(action, G.action_panel)));
+        return true;
+    }
     const int32_t panel = field(offers, G.offers_panel);
     const int32_t selection = field(action, G.action_selection);
     if (kind_text == "open_panel") {
         const int32_t which = field(action, G.action_panel);
-        parts.push_back(text_or_none(which));
-        if (!str_is(which, "recruitment")) { out = join(parts); return true; }
+        const std::string which_text = text_or_none(which);
+        if (!str_is(which, "recruitment")) { put(kind_text); put(subject_text); put(which_text); return true; }
         int index = 0;
         bool found = false;
         for (int32_t control : V(vfield(panel, V(panel).type, "controls")).items) {
@@ -3027,71 +3058,80 @@ bool nav_key(int32_t action, int32_t offers, Key &out) {  // guard.nav_key; fals
             index++;
         }
         if (!found) { PyErr_SetString(PyExc_StopIteration, "recruitment control"); throw Fail(); }
-        parts.push_back(std::to_string(index));
-        out = join(parts);
+        put(kind_text); put(subject_text); put(which_text); put(std::to_string(index));
         return true;
     }
-    if (kind_text == "open_building") {
-        const int32_t item = find_by_ref(vfield(panel, V(panel).type, "buildings"), selection);
-        parts.push_back(text_or_none(vfield(item, V(item).type, "name_text_id")));
-    } else if (kind_text == "select_recruit") {
-        const int32_t recruitment = vfield(panel, V(panel).type, "recruitment");
-        const int32_t item = find_by_ref(vfield(recruitment, V(recruitment).type, "offers"), selection);
-        parts.push_back(text_or_none(vfield(item, V(item).type, "creature")));
-    } else if (kind_text == "select_hero") {
-        const int32_t tavern = vfield(panel, V(panel).type, "tavern");
-        const int32_t item = find_by_ref(vfield(tavern, V(tavern).type, "offers"), selection);
-        parts.push_back(text_or_none(vfield(item, V(item).type, "name_text_id")));
-        parts.push_back(text_or_none(vfield(item, V(item).type, "portrait")));
-    } else if (kind_text == "open_stack") {
+    if (kind_text == "open_stack") {  // the army's subject in place of the action's
         int32_t army;
         const int32_t slot = first_slot(field(offers, G.offers_armies), selection, &army);
         if (slot < 0) { PyErr_SetString(PyExc_AttributeError, "open_stack slot"); throw Fail(); }
-        parts = {kind_text, str(field(army, G.army_subject)), std::to_string(num(field(slot, G.slot_slot)))};
+        put(kind_text); put(str(field(army, G.army_subject))); put(std::to_string(num(field(slot, G.slot_slot))));
+        return true;
+    }
+    put(kind_text); put(subject_text);
+    if (kind_text == "open_building") {
+        const int32_t item = find_by_ref(vfield(panel, V(panel).type, "buildings"), selection);
+        put(text_or_none(vfield(item, V(item).type, "name_text_id")));
+    } else if (kind_text == "select_recruit") {
+        const int32_t recruitment = vfield(panel, V(panel).type, "recruitment");
+        const int32_t item = find_by_ref(vfield(recruitment, V(recruitment).type, "offers"), selection);
+        put(text_or_none(vfield(item, V(item).type, "creature")));
+    } else if (kind_text == "select_hero") {
+        const int32_t tavern = vfield(panel, V(panel).type, "tavern");
+        const int32_t item = find_by_ref(vfield(tavern, V(tavern).type, "offers"), selection);
+        put(text_or_none(vfield(item, V(item).type, "name_text_id")));
+        put(text_or_none(vfield(item, V(item).type, "portrait")));
     } else if (kind_text == "select_upgrade") {
         const int32_t stack = field(offers, G.offers_stack_panel);
         const int32_t item = find_by_ref(vfield(stack, V(stack).type, "offers"), selection);
         const int32_t source = vfield(stack, V(stack).type, "source");
-        parts.push_back(text_or_none(vfield(source, V(source).type, "slot")));
-        parts.push_back(text_or_none(vfield(item, V(item).type, "creature")));
+        put(text_or_none(vfield(source, V(source).type, "slot")));
+        put(text_or_none(vfield(item, V(item).type, "creature")));
     } else {
         const int32_t capability = field(offers, G.offers_capability_panel);
         const int32_t item = find_by_ref(vfield(capability, V(capability).type, "choices"), selection);
-        parts.push_back(text_or_none(vfield(item, V(item).type, "destination")));
+        put(text_or_none(vfield(item, V(item).type, "destination")));
     }
-    out = join(parts);
     return true;
 }
 
-Key command_key(int32_t action, int32_t offers) {  // guard._command_key
+bool nav_key(int32_t action, int32_t offers, Key &out) {  // guard.nav_key; false for None, with ``out`` unchanged
+    KeyText text{out};
+    return nav_parts(action, offers, [&](const std::string &part) { text.part(part); });
+}
+
+void command_key_into(int32_t action, int32_t offers, Key &out) {  // guard._command_key, written into ``out``
+    static const std::string empty;
     const int32_t kind = field(action, G.action_kind);
-    const std::string kind_text = str(kind);
+    const std::string &kind_text = str(kind);
     const int32_t context = field(offers, G.offers_context);
-    std::vector<std::string> parts = {kind_text, str_of(field(context, T.c_kind)), str_of(field(context, G.context_panel)),
-                                      str_of(field(context, G.context_subject)), str_of(field(action, G.action_subject))};
-    Key navigation;
+    KeyText parts{out};
+    parts.part(kind_text);
+    parts.part(str_of(field(context, T.c_kind)));
+    parts.part(str_of(field(context, G.context_panel)));
+    parts.part(str_of(field(context, G.context_subject)));
+    parts.part(str_of(field(action, G.action_subject)));
     const int32_t panel = field(offers, G.offers_panel);
     const int32_t selection = field(action, G.action_selection);
-    if (nav_key(action, offers, navigation)) {
-        std::vector<std::string> nav = split(navigation);
-        for (size_t i = 2; i < nav.size(); i++) parts.push_back(nav[i] == NONE_ELEMENT ? std::string() : nav[i]);
+    size_t index = 0;  // the navigation key's parts after its first two, None as ""
+    if (nav_parts(action, offers, [&](const std::string &part) { if (index++ >= 2) parts.part(part == NONE_ELEMENT ? empty : part); })) {
     } else if (kind_text == "move_to") {
-        parts.push_back(str_of(field(action, G.action_x)));
-        parts.push_back(str_of(field(action, G.action_y)));
+        parts.part(str_of(field(action, G.action_x)));
+        parts.part(str_of(field(action, G.action_y)));
     } else if (kind_text == "recruit") {
         const int32_t recruitment = vfield(panel, V(panel).type, "recruitment");
         const int32_t card = find_by_ref(vfield(recruitment, V(recruitment).type, "offers"), selection);
         const int32_t destination = vfield(recruitment, V(recruitment).type, "destination");
-        parts.push_back(str_of(vfield(card, V(card).type, "creature")));
-        parts.push_back(str_of(vfield(destination, V(destination).type, "role")));
+        parts.part(str_of(vfield(card, V(card).type, "creature")));
+        parts.part(str_of(vfield(destination, V(destination).type, "role")));
     } else if (kind_text == "construct") {
         const int32_t building = vfield(panel, V(panel).type, "building");
-        parts.push_back(str_of(vfield(building, V(building).type, "name_text_id")));
+        parts.part(str_of(vfield(building, V(building).type, "name_text_id")));
     } else if (kind_text == "hire_hero") {
         const int32_t tavern = vfield(panel, V(panel).type, "tavern");
         const int32_t card = find_by_ref(vfield(tavern, V(tavern).type, "offers"), selection);
-        parts.push_back(str_of(vfield(card, V(card).type, "name_text_id")));
-        parts.push_back(str_of(vfield(card, V(card).type, "portrait")));
+        parts.part(str_of(vfield(card, V(card).type, "name_text_id")));
+        parts.part(str_of(vfield(card, V(card).type, "portrait")));
     } else if (kind_text == "trade_resource" || kind_text == "buy_artifact" || kind_text == "move_artifact" || kind_text == "assemble_artifact"
                || kind_text == "disassemble_artifact" || kind_text == "cast_adventure_spell" || kind_text == "choose_level_up"
                || kind_text == "choose_spell_target" || kind_text == "cancel_spell_target" || kind_text == "inspect_object") {  // CAPABILITY_ACTIONS
@@ -3100,13 +3140,18 @@ Key command_key(int32_t action, int32_t offers) {  // guard._command_key
         const int32_t choice_type = V(choice).type;
         for (const char *name : {"artifact", "slot", "destination", "destination_slot", "spell", "skill", "skill_level",
                                  "resource_from", "resource_to", "x", "y"})
-            parts.push_back(str_of(vfield_named(choice, choice_type, name)));
+            parts.part(str_of(vfield_named(choice, choice_type, name)));
     } else {
-        parts.push_back(str_of(selection));
-        parts.push_back(str_of(field(action, G.action_destination)));
+        parts.part(str_of(selection));
+        parts.part(str_of(field(action, G.action_destination)));
     }
-    parts.push_back(str_of(field(action, G.action_count)));
-    return join(parts);
+    parts.part(str_of(field(action, G.action_count)));
+}
+
+Key command_key(int32_t action, int32_t offers) {  // guard._command_key
+    Key out;
+    command_key_into(action, offers, out);
+    return out;
 }
 
 bool role_in_ids(int32_t army, int32_t a, int32_t b) {
@@ -3167,10 +3212,14 @@ inline void listed_slots(int32_t armies, std::vector<ListedSlot> &out) {
 }
 
 SwapKey swap_key_of(const SlotPlace &left, const SlotPlace &right) {  // guard._swap_key
-    std::pair<std::string, int64_t> first(str(field(left.army, G.army_subject)), num(field(left.slot, G.slot_slot)));
-    std::pair<std::string, int64_t> second(str(field(right.army, G.army_subject)), num(field(right.slot, G.slot_slot)));
-    if (second < first) std::swap(first, second);
-    return SwapKey{first.first, first.second, second.first, second.second};
+    SwapKey key{V(field(left.army, G.army_subject)).string, num(field(left.slot, G.slot_slot)),
+                V(field(right.army, G.army_subject)).string, num(field(right.slot, G.slot_slot))};
+    // The two places in the order of (subject's text, slot), as the tuples are sorted.
+    if (key.right != key.left ? strings[(size_t)key.right] < strings[(size_t)key.left] : key.b < key.a) {
+        std::swap(key.left, key.right);
+        std::swap(key.a, key.b);
+    }
+    return key;
 }
 
 const std::vector<SwapKey> &swap_keys(int32_t armies) {  // guard._swap_keys: a function of the armies value
@@ -3255,9 +3304,9 @@ void blocked_swaps(int32_t offers, const LayoutRows &layout, const Layouts &seen
     const int32_t armies = field(offers, G.offers_armies);
     if (none(armies) || V(armies).items.empty()) return;
     static std::vector<int64_t> swapped;
-    auto place = [&](const std::string &subject, int64_t index) -> size_t {
+    auto place = [&](int32_t subject, int64_t index) -> size_t {  // a row's subject and a key's are string ids
         for (auto &row : layout.rows)
-            if (strings[(size_t)row.first] == subject) {
+            if (row.first == subject) {
                 const int64_t size = (int64_t)row.second.second;
                 if (index < -size || index >= size) { PyErr_SetString(PyExc_IndexError, "layout slot"); throw Fail(); }
                 return row.second.first + 2 * (size_t)(index < 0 ? index + size : index);
@@ -3714,7 +3763,7 @@ struct Tracker {
             if (has_navigated) {
                 navigated = key;
                 navigation[key]++;
-                windows[split(key)[1]]++;
+                windows[second_part(key)]++;
             }
             const bool forced = mandatory(decision_offers);
             decisions += !forced;
@@ -3801,8 +3850,9 @@ PyObject *support_tuple(const Support &support) {  // the GuardSupport fields, i
     Ref swaps(PyTuple_New((Py_ssize_t)support.swaps.size()));
     for (size_t i = 0; i < support.swaps.size(); i++) {
         const SwapKey &item = support.swaps[i];
-        PyTuple_SET_ITEM(swaps.get(), (Py_ssize_t)i, Py_BuildValue("(s#Ls#L)", item.left.data(), (Py_ssize_t)item.left.size(), (long long)item.a,
-                                                                   item.right.data(), (Py_ssize_t)item.right.size(), (long long)item.b));
+        const std::string &left = strings[(size_t)item.left], &right = strings[(size_t)item.right];
+        PyTuple_SET_ITEM(swaps.get(), (Py_ssize_t)i, Py_BuildValue("(s#Ls#L)", left.data(), (Py_ssize_t)left.size(), (long long)item.a,
+                                                                   right.data(), (Py_ssize_t)right.size(), (long long)item.b));
     }
     Ref management(text_tuple(support.management)), movable(text_tuple(support.movable)), windows(text_tuple(support.windows));
     Ref previous(support.has_previous ? key_tuple(support.previous) : (Py_INCREF(Py_None), Py_None));
@@ -4514,6 +4564,7 @@ struct Walk {
     Chooser &chooser;
     std::vector<int32_t> trees;  // the trees the walk asked features of, in order
     std::unordered_map<int32_t, bool> permits_memo;
+    Key key_scratch;  // a candidate's command key, written again for each (repeats_command, repeated_quantity)
     int32_t context, context_subject, schema, v_count1, v_count2;
 
     Walk(int32_t observation, int32_t offers, const Support *guard, const std::set<Key> *memory, Chooser &chooser)
@@ -4621,7 +4672,8 @@ struct Walk {
         const std::string &kind = str(field(candidate, G.action_kind));
         const size_t cut = guard->previous.find(SEP);
         if (guard->previous.compare(0, cut, kind) != 0 || cut != kind.size()) return false;
-        return guard->previous == command_key(candidate, offers);
+        command_key_into(candidate, offers, key_scratch);
+        return guard->previous == key_scratch;
     }
 
     bool map_has_alternative() {
@@ -4706,7 +4758,7 @@ struct Walk {
         Key key;
         if (!nav_key(candidate, offers, key)) return true;  // None is never blocked
         if (sorted_has(guard->navigation, key)) return false;
-        return !sorted_has(guard->windows, split(key)[1]);
+        return !sorted_has(guard->windows, second_part(key));
     }
 
     bool permitted(int32_t candidate) {
@@ -4720,12 +4772,18 @@ struct Walk {
 
     bool repeated_quantity(int32_t candidate, int64_t &out) {  // GuardSupport.repeated_quantity; false for None
         if (guard == nullptr || !guard->has_previous || mandatory(offers)) return false;
-        std::vector<std::string> previous = split(guard->previous);
-        if (previous[0] != str(field(candidate, G.action_kind))) return false;
-        std::vector<std::string> now = split(command_key(candidate, offers));
-        if (previous.size() != now.size()) return false;
-        for (size_t i = 0; i + 1 < now.size(); i++) if (previous[i] != now[i]) return false;
-        const std::string &text = previous.back();
+        // The previous command and this one in all their parts but the last, compared as the joined text up to the
+        // last separator: then the last part of the previous one is the quantity.
+        const Key &previous = guard->previous;
+        const std::string &kind = str(field(candidate, G.action_kind));
+        const size_t cut = previous.find(SEP);
+        if (previous.compare(0, cut, kind) != 0) return false;  // its first part (the whole key without a separator)
+        command_key_into(candidate, offers, key_scratch);
+        const size_t end_previous = previous.rfind(SEP), end_now = key_scratch.rfind(SEP);
+        if ((end_previous == Key::npos) != (end_now == Key::npos)) return false;  // a different number of parts
+        if (end_previous != Key::npos && (end_previous != end_now || previous.compare(0, end_previous, key_scratch, 0, end_now) != 0))
+            return false;
+        const std::string text = end_previous == Key::npos ? previous : previous.substr(end_previous + 1);
         char *end = nullptr;
         if (text.empty()) { PyErr_SetString(PyExc_ValueError, "invalid literal for int() with base 10: ''"); throw Fail(); }
         out = std::strtoll(text.c_str(), &end, 10);
@@ -5691,7 +5749,10 @@ struct Recorder {
     std::vector<std::vector<int32_t>> parts;
     std::vector<std::array<double, 2>> numbers;
     std::vector<std::string> texts;
-    std::unordered_map<std::string, int32_t> shared;
+    // Recipe nodes by their content, as the keys "T"+text, "N"+the number's 8 bytes and "O" or "P"+label+children
+    // named them: a node is found exactly when one of the same code and content was made, without a key built.
+    IdTable shared;
+    std::vector<uint64_t> number_bits;  // per number (by its tag): the bits of the double it was made of
     std::unordered_map<int32_t, int32_t> known;  // DAG node -> recipe node
     // maps
     int64_t width = 0, height = 0;
@@ -5710,15 +5771,29 @@ struct Recorder {
     size_t fed = 0;
     bool failed = false;
 
-    Recorder() { live_recorders++; }
+    Recorder() {
+        live_recorders++;
+        shared.rehash = [this](int32_t index) { return content_hash(index); };
+    }
     ~Recorder() { live_recorders--; }
 
-    int32_t make(int8_t code, int32_t label, std::vector<int32_t> children, const std::string &key) {
-        auto found = shared.find(key);
-        if (found != shared.end()) return found->second;
+    static uint64_t text_hash(const std::string &text) { return mix64(string_hash(text.data(), text.size()) ^ 0x54); }
+    static uint64_t number_hash(uint64_t bits) { return mix64(bits ^ 0x4e00000000000000ULL); }
+    static uint64_t node_hash(int8_t code, int32_t label, const std::vector<int32_t> &children) {
+        return hash_ints(0xcbf29ce484222325ULL ^ ((uint64_t)(uint8_t)code << 40) ^ (uint32_t)label, children.data(), children.size());
+    }
+    uint64_t content_hash(int32_t index) const {
+        const int8_t code = kind[(size_t)index];
+        const int32_t label = tag[(size_t)index];
+        if (code == 1) return text_hash(texts[(size_t)label]);
+        if (code == 0) return number_hash(number_bits[(size_t)label]);
+        return node_hash(code, label, parts[(size_t)index]);
+    }
+
+    int32_t make(int8_t code, int32_t label, std::vector<int32_t> children, uint64_t hash) {  // a node not made yet
         const int32_t index = (int32_t)kind.size();
         kind.push_back(code); tag.push_back(label); parts.push_back(std::move(children));
-        shared.emplace(key, index);
+        shared.insert(hash, index);
         return index;
     }
 
@@ -5728,31 +5803,33 @@ struct Recorder {
         const Node &item = nodes[(size_t)id];
         int32_t index;
         if (item.kind == TEXT) {
-            std::string key = "T" + item.text;
-            auto found = shared.find(key);
-            if (found != shared.end()) index = found->second;
-            else { index = make(1, (int32_t)texts.size(), {}, key); texts.push_back(item.text); }
+            const uint64_t hash = text_hash(item.text);
+            index = shared.find(hash, [&](int32_t made) { return kind[(size_t)made] == 1 && texts[(size_t)tag[(size_t)made]] == item.text; });
+            if (index < 0) { texts.push_back(item.text); index = make(1, (int32_t)texts.size() - 1, {}, hash); }
         } else if (item.kind == NUMBER) {
-            std::string key = "N";
-            key.append((const char *)&item.number, sizeof(double));
-            auto found = shared.find(key);
-            if (found != shared.end()) index = found->second;
-            else {
-                index = make(0, (int32_t)numbers.size(), {}, key);
+            uint64_t bits;
+            std::memcpy(&bits, &item.number, sizeof(double));
+            const uint64_t hash = number_hash(bits);
+            index = shared.find(hash, [&](int32_t made) { return kind[(size_t)made] == 0 && number_bits[(size_t)tag[(size_t)made]] == bits; });
+            if (index < 0) {
                 numbers.push_back({std::copysign(std::log1p(std::fabs(item.number)), item.number), item.number == 0.0 ? 1.0 : 0.0});
+                number_bits.push_back(bits);
+                index = make(0, (int32_t)numbers.size() - 1, {}, hash);
             }
         } else {
-            const std::vector<int32_t> children_ids = item.children;
+            const std::vector<int32_t> &children_ids = item.children;  // a deque's element: it never moves
             const int32_t tag_id = item.tag;
             const Kind node_kind = item.kind;
             std::vector<int32_t> children;
             children.reserve(children_ids.size());
             for (int32_t child : children_ids) children.push_back(add(child));
             const int32_t label = add(tag_id);
-            std::string key(node_kind == ORDERED ? "O" : "P");
-            key.append((const char *)&label, 4);
-            key.append((const char *)children.data(), children.size() * 4);
-            index = make(node_kind == ORDERED ? 3 : 2, label, children, key);
+            const int8_t code = node_kind == ORDERED ? 3 : 2;
+            const uint64_t hash = node_hash(code, label, children);
+            index = shared.find(hash, [&](int32_t made) {
+                return kind[(size_t)made] == code && tag[(size_t)made] == label && parts[(size_t)made] == children;
+            });
+            if (index < 0) index = make(code, label, std::move(children), hash);
         }
         known.emplace(id, index);
         return index;
