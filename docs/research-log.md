@@ -27898,3 +27898,61 @@ order, with the jobs, checkpoints, settings and 365-day limit of every registere
 **Assessment.** Slice 3 is exact (every game `t17b`'s) and saves 3.4% and 1.2% of a game's processor time in the
 registered comparison, less than registered; it stays in the product, since it changes no game. The goal of 10 is
 not met: 2.13 and 4.31 times the base.
+
+### 2026-12-16 — Correction: the "tbb" gates and single games ran on the system's allocator
+
+The private single-game tool (`hosted_one.py`, used by the gates, the alone A/B and the profiles) plays a hosted
+game in its own process and never inserted TBB's allocator: `HEROES_ALLOCATOR=tbb` takes effect only through the
+training pool, which sets `DYLD_INSERT_LIBRARIES` for the actors it starts, and the loader reads that variable only
+when a process starts. So "tbb allocator" in the entry on the gates of `t18` is wrong: those gates, and every gate
+run with that variable, used the system's allocator. Their digests stand (an allocator decides where memory is,
+not what a game does; the comparisons, which do use TBB, gave the same games). The comparison entry of `t18`
+therefore cites no evidence for its first candidate: the 5.3% of the gates was measured with the system's
+allocator, as the alone A/B was. The tool now starts itself again with TBB's proxy and the C++ interposer inserted
+when the variable asks for them, as the pool does, and its result names the allocator that is loaded (from the
+process's loaded images).
+
+### 2026-12-16 — Slice 4: the seat's lookups without allocation (registered before its gates and timing)
+
+*Where the time of `t18` goes.* Profiles of 53313 and 56880 alone on `t18` (02:47 EET, system allocator; private
+reports `one-stand-t18-53313.txt` and `one-walk-t18-56880.txt`): the plugin's capture 18.7% and 16.1%, the guard's
+walk 13.2% and 8.3%, the policy's network 10.2% and 15.4%, the seat's parse 8.1% and 6.1%, the observation frame
+7.1% and 5.6%, the tracker 5.6% and 3.8%, the recorder 4.6% and 2.8% (8.3% and 3.7% with `t17b`). A local probe of
+the seat's parse (a copy of `src-t18` that times each record and field; private, never compared) found 0.79 s of
+parsing in 53313 (122 MB in 130,560 messages; 60,735 observations parsed, 0.54 s, of which their windows 0.30 s)
+and 0.61 s in 56880 (112 MB; 30,109 observations, 0.41 s). The parse is spread over many fields; no single field
+of the observation is worth a typed path of its own yet. Inside the walk and the frame the seat makes a vector for
+every node and action it looks up (most of which exist), finds the node of a tag's text by hashing the text, rates
+every pair of slots of an army window by reading the armies' roles and counts again for each pair, describes the
+same army slot again for every pair it is part of, finds a record's fields in the schema's order while the engine
+writes them in the byte order of their names (its JSON objects are sorted maps), and the recorder hashes a whole
+ground's content for every new view to find its token although most views repeat the tiles of the view before.
+The tracker copies and hashes the whole army layout for every swap it could block (up to 182 a decision) to look
+it up among the layouts seen that day.
+
+*Hypothesis.* Nine exact changes of `heroes/model/native.cpp` save processor time and give the same games: nodes
+and actions are looked up by a span of their children or items, and a vector is made only for a new one (the same
+hash and the same comparison as before); the node of a C string's text is cached by the string's address, a hit
+checked against the node's text, and every cache that names nodes is emptied with them (a new generation counter
+of the node store); the army slot description (`varmy_slot`) is remembered by its observation, slot reference and
+side, a pure function of values that never change, made by its first call exactly as before; `operation_choices`
+reads each army's role, subject, emptiness rule and non-empty slots and each slot's count and creature once, then
+rates every pair on these facts as `operation_maximum` does; a record's next field is guessed in the byte order
+of the names before the schema's order and a search, in `Json::record` and in the observation's parse; the
+recorder remembers a ground's token by the size and tiles values that decide that ground; and the tracker keeps,
+beside the layouts seen, the sums of a term for each position and value of each, so that a swapped layout's sum
+comes from the four terms that change, and the layout is made and looked up only when a seen layout has that
+sum (the set's answer is the one it gave).
+
+*Version `t19`.* `t18`'s runtime (`claude-games10x-v16`; the plugin is unchanged) with the seat source `src-t19`
+(the working tree's `heroes` with the nine changes). The scripted tests passed (382, 5 min 50 s); this entry was
+written after them and before any game of `t19`. *Acceptance before a comparison:* the ten reference games give
+their known digests typed and in the check mode, and 53283 and 56943 with `HEROES_TYPED_ROWS=0`, all with TBB's
+allocator loaded (the single-game tool now names it); alone, four alternating rounds of `t17b`, `t18` and `t19`
+with TBB's allocator, 53313 takes at least 2% and 56880 at least 1% less processor time with `t19` than with
+`t18`. The rounds of `t17b` and `t18` measure alone, with the comparison's allocator, what the eighth comparison
+found between them (3.4% and 1.2%): a check of the alone measure that decides nothing about `t19`. *Then* the
+ninth comparison, as the eighth with new labels (`s300h-*`, `w300h-*`): base, `t18` and `t19` alternating, two runs
+of 300 games each per line, 24 slots. Expected: 2 to 5% fewer processor seconds a game than `t18` on the standing
+line and 1 to 3% on the walk line. *Anything else* (a different digest, a failed test) stops the step until
+explained.
