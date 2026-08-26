@@ -467,6 +467,7 @@ public:
 class CallbackPolicy final : public native_session::PolicyTransport
 {
 	const HeroesPolicyCallbacks * table;
+	const HeroesTypedSource * source; ///< null: every message is JSON throughout
 	std::mutex mutex;
 	std::condition_variable changed;
 	bool closed = false; ///< mutex
@@ -484,10 +485,14 @@ class CallbackPolicy final : public native_session::PolicyTransport
 		throw std::runtime_error("Policy socket disconnected");
 	}
 public:
-	explicit CallbackPolicy(const HeroesPolicyCallbacks * callbacks) : table(callbacks), answer(65536 + 1)
+	CallbackPolicy(const HeroesPolicyCallbacks * callbacks, const HeroesTypedSource * typedSource)
+		: table(callbacks), source(typedSource), answer(65536 + 1)
 	{
-		if(!table || table->magic != HEROES_POLICY_CALLBACKS_MAGIC || !table->deliver || !table->decide)
+		if(!table || (table->magic != HEROES_POLICY_CALLBACKS_MAGIC && table->magic != HEROES_POLICY_CALLBACKS_TYPED_MAGIC)
+			|| !table->deliver || !table->decide)
 			throw std::runtime_error("The address given for the policy's functions holds no table of them");
+		if(source && (!callbackTableTyped(table) || !source->armies))
+			throw std::runtime_error("Typed parts need a seat that reads them");
 		const char * check = std::getenv("HEROES_CAPTURE_CHECK");
 		checkAnswers = check && std::string(check) == "1";
 	}
@@ -509,7 +514,9 @@ public:
 			std::lock_guard lock(mutex);
 			if(closed) throw std::runtime_error("Cannot write policy socket");
 		}
-		if(table->deliver(table->context, line.data(), line.size()) != 0)
+		const int refused = source ? table->deliverTyped(table->context, line.data(), line.size(), source)
+			: table->deliver(table->context, line.data(), line.size());
+		if(refused != 0)
 			waitClosed();
 		return {std::chrono::duration_cast<std::chrono::microseconds>(encoded - start).count(),
 			std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - encoded).count(),
@@ -571,7 +578,13 @@ std::shared_ptr<native_session::PolicyTransport> makeLocalSocketPolicyTransport(
 	return std::make_shared<SocketPolicy>(0, path, timeoutSeconds);
 }
 
-std::shared_ptr<native_session::PolicyTransport> makeCallbackPolicyTransport(const HeroesPolicyCallbacks * table)
+bool callbackTableTyped(const HeroesPolicyCallbacks * table)
 {
-	return std::make_shared<CallbackPolicy>(table);
+	return table && table->magic == HEROES_POLICY_CALLBACKS_TYPED_MAGIC && table->deliverTyped;
+}
+
+std::shared_ptr<native_session::PolicyTransport> makeCallbackPolicyTransport(const HeroesPolicyCallbacks * table,
+	const HeroesTypedSource * source)
+{
+	return std::make_shared<CallbackPolicy>(table, source);
 }

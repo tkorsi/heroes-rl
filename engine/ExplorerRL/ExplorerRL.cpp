@@ -401,7 +401,15 @@ void ExplorerRL::connectPolicy()
 			const auto address = std::strtoull(table, &end, 10);
 			if(!address || !end || *end)
 				throw std::runtime_error(tableKey + " is not an address");
-			endpoint = makeCallbackPolicyTransport(reinterpret_cast<const HeroesPolicyCallbacks *>(static_cast<uintptr_t>(address)));
+			const auto * callbacks = reinterpret_cast<const HeroesPolicyCallbacks *>(static_cast<uintptr_t>(address));
+			const char * typed = std::getenv("HEROES_TYPED_ARMIES");
+			if(callbackTableTyped(callbacks) && !(typed && std::string(typed) == "0"))
+			{
+				typedArmyLists = std::make_unique<explorer_rl::TypedArmyLists>(playerID.getNum());
+				endpoint = makeCallbackPolicyTransport(callbacks, typedArmyLists->source());
+			}
+			else
+				endpoint = makeCallbackPolicyTransport(callbacks);
 		}
 		else if(path && *path)
 			endpoint = makeLocalSocketPolicyTransport(path, timeoutSeconds);
@@ -418,6 +426,7 @@ void ExplorerRL::connectPolicy()
 		endpoint->close();
 		throw std::runtime_error("Stopped while connecting to policy endpoint");
 	}
+	typedArmies = typedArmyLists != nullptr;
 	std::atomic_store(&policyTransport, std::move(endpoint));
 }
 

@@ -146,6 +146,10 @@ public:
 	/// (OwnArmyText, ContextualState::threatsText); HEROES_KEPT_TEXT=0 builds and writes them every time, as before.
 	bool keptText = true;
 	bool ownArmiesAsText() const; ///< whether a policy capture's "own_armies" is kept text: never for a recorder
+	/// A hosted seat that reads typed parts (HEROES03) is handed the own armies of a view as a numbered typed list
+	/// (TypedArmyLists) where they would be kept text; HEROES_TYPED_ARMIES=0 keeps the text. Set when the policy is
+	/// connected, under stateMutex.
+	bool typedArmies = false;
 	/// Stable game state and stateMutex held. ``observation``, built now, as JSON values throughout, for a record
 	/// that is not written as text where it is made: an "own_armies" kept as text becomes the list it is the JSON of.
 	void armiesAsValues(JsonNode & observation);
@@ -160,6 +164,7 @@ private:
 	std::shared_ptr<CCallback> callback;
 	std::thread worker;
 	// Atomic shared_ptr free functions also work on libc++ without atomic<shared_ptr>.
+	std::unique_ptr<explorer_rl::TypedArmyLists> typedArmyLists; ///< before the transport, which points at it
 	std::shared_ptr<native_session::PolicyTransport> policyTransport;
 	std::mutex stateMutex;
 	std::mutex sendMutex;

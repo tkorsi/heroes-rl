@@ -2,10 +2,14 @@
 
 #include "../../lib/int3.h"
 #include "../../lib/json/JsonNode.h"
+#include "SocketPolicyTransport.h"
 #include "TownEconomy.h"
 
 #include <cstdint>
+#include <deque>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -69,6 +73,59 @@ struct OwnArmyText
 	std::string text; ///< empty until written
 };
 using OwnArmyTexts = std::unordered_map<int, OwnArmyText>; ///< by the army object's id
+/// An owned stack's statistics as typed data (contract.OwnArmyStack), kept by the keys OwnStackDetail keeps them by.
+struct OwnStackTyped
+{
+	int32_t version = -1; ///< the stack's bonus tree version, read before the entry was built
+	int slot = -1;
+	int creature = -1;
+	int64_t count = -1;
+	bool built = false;
+	HeroesOwnStack stack{}; ///< its name is ``name``, pointed at where the list holding it is made
+	std::string name;
+};
+using OwnStacksTyped = std::unordered_map<const void *, OwnStackTyped>; ///< by the stack's address
+/// An owned army as typed data (contract.OwnArmy), kept for as long as OwnArmyText would keep its text.
+struct OwnArmyTyped
+{
+	std::vector<const void *> stacks; ///< the stacks' addresses, in slot order
+	std::vector<int64_t> numbers; ///< per stack: slot, bonus tree version (read before anything was built), creature, count
+	std::string subject, role;
+	std::vector<OwnStackTyped> items; ///< in slot order
+	uint64_t revision = 0; ///< names what it holds, never reused in the process; 0 until built
+};
+using OwnArmiesTyped = std::unordered_map<int, OwnArmyTyped>; ///< by the army object's id
+
+/// The lists of own armies a hosted seat is handed by number (HeroesTypedSource). A list is copied when it is
+/// made and never changes; its number is never given to other contents in the process. The latest lists are
+/// kept, many more than the views a message can carry.
+class TypedArmyLists
+{
+public:
+	explicit TypedArmyLists(int player);
+	/// The number of the list of these armies, in this order: the latest list's while they hold what it holds,
+	/// else a new list's. Like the kept JSON text of the armies, which a capture is compared by with the latest
+	/// view, it stays the same while the contents do, whenever their entries were built: every list numbered
+	/// between two views is that of the earlier one or becomes that of the later one.
+	uint64_t number(const std::vector<const OwnArmyTyped *> & armies);
+	const HeroesTypedSource * source() const { return &typedSource; }
+private:
+	struct List
+	{
+		HeroesArmyList view{};
+		std::vector<uint64_t> revisions;
+		std::deque<std::string> texts; ///< subjects, roles and names, where the views point
+		std::vector<std::vector<HeroesOwnStack>> stacks;
+		std::vector<HeroesOwnArmy> armies;
+	};
+	static const HeroesArmyList * find(void * context, uint64_t number);
+	static bool holds(const List & list, const std::vector<const OwnArmyTyped *> & armies); ///< the same contents
+	int player;
+	mutable std::mutex mutex;
+	std::deque<std::shared_ptr<List>> lists; ///< oldest first
+	std::shared_ptr<List> reading; ///< the list ``find`` gave last, alive while the seat reads it
+	HeroesTypedSource typedSource;
+};
 /// A hero's movement limit with what VCMI computes it from: its bonus tree version (TurnInfo's own caches,
 /// the lowest creature speed among them, are keyed by it) and whether it stands in a boat.
 struct MovementLimit
@@ -124,6 +181,8 @@ struct ContextualState
 	VisibleMap lastMap; ///< the tiles and objects of the latest view
 	OwnStackDetails ownStackDetails; ///< entries of the "own_armies" stacks seen last; a miss only builds one again
 	OwnArmyTexts ownArmyTexts; ///< the "own_armies" armies as last written; a miss only writes one again
+	OwnStacksTyped ownStacksTyped; ///< the typed "own_armies" stacks seen last (typed armies)
+	OwnArmiesTyped ownArmiesTyped; ///< the typed "own_armies" armies as last built (typed armies)
 	uint64_t mapVersion = 0; ///< counts the maps lastMap has held
 	/// A decision's "hero_threats" as JSON, with the game state (ExplorerRL::stateName) and the map it was read
 	/// from: the next decision at that state with that map carries the same.

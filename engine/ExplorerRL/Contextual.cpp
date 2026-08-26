@@ -20,6 +20,7 @@
 #include "../../lib/networkPacks/ArtifactLocation.h"
 
 #include <algorithm>
+#include <cstring>
 #include <limits>
 #include <set>
 #include <unordered_map>
@@ -209,6 +210,101 @@ const std::string & ownArmyText(const CArmedInstance & object, PlayerColor playe
 			throw std::runtime_error("Capture check: a kept own army differs from the one built now");
 	}
 	return kept.text;
+}
+
+std::atomic<uint64_t> typedArmyRevisions{0}; ///< OwnArmyTyped::revision, for every player of the process
+std::atomic<uint64_t> typedArmyNumbers{0}; ///< TypedArmyLists numbers, likewise
+constexpr size_t KEPT_ARMY_LISTS = 1024;
+
+/// ownStackDetail as typed data: the same reads.
+void ownStackTyped(const SlotID & slot, const CStackInstance & stack, explorer_rl::OwnStackTyped & out)
+{
+	const int shots = stack.valOfBonuses(BonusType::SHOTS);
+	const bool shooter = stack.hasBonusOfType(BonusType::SHOOTER) && shots != 0;
+	auto & item = out.stack;
+	item = HeroesOwnStack{};
+	item.slot = slot.getNum();
+	item.creature = stack.getCreatureID().getNum();
+	item.count = stack.getCount();
+	out.name = stack.getCreature()->getNamePluralTextID();
+	item.attack = stack.getAttack(shooter);
+	item.defense = stack.getDefense(shooter);
+	item.damage_min = stack.getMinDamage(shooter);
+	item.damage_max = stack.getMaxDamage(shooter);
+	item.health = stack.getMaxHealth();
+	item.speed = stack.getMovementRange();
+	item.shots = shooter ? shots : 0;
+	item.casts = stack.valOfBonuses(BonusType::CASTS);
+	item.morale = stack.unaffectedByMorale() ? 0 : stack.moraleVal();
+	item.luck = stack.hasBonusOfType(BonusType::NO_LUCK) ? 0 : stack.luckVal();
+	item.shooter = shooter;
+	item.flying = stack.hasBonusOfType(BonusType::FLYING);
+	item.undead = stack.hasBonusOfType(BonusType::UNDEAD);
+}
+
+/// ownArmyText as typed data: an army is built again exactly when ownArmyText would write it again, and its
+/// stacks as ownArmyDetails keeps them; what those refuse is refused alike.
+const explorer_rl::OwnArmyTyped & ownArmyTyped(const CArmedInstance & object, PlayerColor player, const std::string & subject,
+	const char * role, explorer_rl::OwnStacksTyped & known, explorer_rl::OwnArmiesTyped & armies)
+{
+	auto & kept = armies[object.id.getNum()];
+	thread_local std::vector<const void *> stacks;
+	thread_local std::vector<int64_t> numbers;
+	stacks.clear();
+	numbers.clear();
+	bool accepted = object.getOwner() == player;
+	for(const auto & [slot, stack] : object.Slots())
+	{
+		if(!slot.validSlot() || !stack || !stack->getCreature() || stack->getCount() <= 0
+			|| stack->getCount() > std::numeric_limits<int32_t>::max())
+		{
+			accepted = false;
+			break;
+		}
+		stacks.push_back(&*stack);
+		for(const int64_t value : {int64_t(slot.getNum()), int64_t(stack->getTreeVersion()),
+			int64_t(stack->getCreatureID().getNum()), int64_t(stack->getCount())})
+			numbers.push_back(value);
+	}
+	if(accepted && kept.revision && kept.subject == subject && kept.role == role && kept.stacks == stacks && kept.numbers == numbers)
+		return kept;
+	kept.revision = 0; // nothing of an older entry survives a failure below
+	kept.items.clear();
+	if(object.getOwner() != player)
+		throw std::runtime_error("Passive army information requires an owned army");
+	for(const auto & [slot, stack] : object.Slots())
+	{
+		if(!slot.validSlot() || !stack || !stack->getCreature() || stack->getCount() <= 0
+			|| stack->getCount() > std::numeric_limits<int32_t>::max())
+			throw std::runtime_error("Unsupported owned army detail slot");
+		const int32_t version = stack->getTreeVersion(); // before the entry is built
+		const int creature = stack->getCreatureID().getNum();
+		const int64_t count = stack->getCount();
+		if(known.size() > 1024)
+			known.clear(); // stacks that no longer exist
+		auto & detail = known[&*stack];
+		if(!detail.built || detail.version != version || detail.slot != slot.getNum() || detail.creature != creature || detail.count != count)
+		{
+			detail.built = false;
+			ownStackTyped(slot, *stack, detail);
+			detail.version = version;
+			detail.slot = slot.getNum();
+			detail.creature = creature;
+			detail.count = count;
+			detail.built = true;
+		}
+		kept.items.push_back(detail);
+	}
+	std::stable_sort(kept.items.begin(), kept.items.end(), [](const auto & first, const auto & second)
+	{
+		return first.stack.slot < second.stack.slot;
+	});
+	kept.subject = subject;
+	kept.role = role;
+	kept.stacks = stacks;
+	kept.numbers = numbers;
+	kept.revision = typedArmyRevisions.fetch_add(1) + 1;
+	return kept;
 }
 
 void fields(const JsonNode & value, const std::set<std::string> & allowed, const std::set<std::string> & required)
@@ -612,6 +708,104 @@ std::optional<explorer_rl::ViewPrint> ExplorerRL::mapViewPrint(explorer_rl::Visi
 	return print;
 }
 
+explorer_rl::TypedArmyLists::TypedArmyLists(int player) : player(player), typedSource{this, &TypedArmyLists::find}
+{
+}
+
+bool explorer_rl::TypedArmyLists::holds(const List & list, const std::vector<const OwnArmyTyped *> & armies)
+{
+	const auto same = [](const char * data, size_t size, const std::string & text)
+	{
+		return size == text.size() && (size == 0 || std::memcmp(data, text.data(), size) == 0);
+	};
+	if(list.armies.size() != armies.size())
+		return false;
+	for(size_t index = 0; index < armies.size(); ++index)
+	{
+		const auto & kept = list.armies[index];
+		const auto & army = *armies[index];
+		if(!same(kept.subject, kept.subject_size, army.subject) || !same(kept.role, kept.role_size, army.role)
+			|| kept.count != army.items.size())
+			return false;
+		for(size_t item = 0; item < kept.count; ++item)
+		{
+			const auto & first = kept.stacks[item];
+			const auto & second = army.items[item].stack;
+			if(first.slot != second.slot || first.creature != second.creature || first.count != second.count
+				|| first.attack != second.attack || first.defense != second.defense || first.damage_min != second.damage_min
+				|| first.damage_max != second.damage_max || first.health != second.health || first.speed != second.speed
+				|| first.shots != second.shots || first.casts != second.casts || first.morale != second.morale
+				|| first.luck != second.luck || first.shooter != second.shooter || first.flying != second.flying
+				|| first.undead != second.undead || !same(first.name_text_id, first.name_size, army.items[item].name))
+				return false;
+		}
+	}
+	return true;
+}
+
+uint64_t explorer_rl::TypedArmyLists::number(const std::vector<const OwnArmyTyped *> & armies)
+{
+	std::lock_guard lock(mutex);
+	if(!lists.empty())
+	{
+		auto & latest = *lists.back();
+		bool same = latest.revisions.size() == armies.size();
+		for(size_t index = 0; same && index < armies.size(); ++index)
+			same = latest.revisions[index] == armies[index]->revision;
+		if(!same && holds(latest, armies))
+		{
+			// Entries built again with what they held (a stack's bonus tree changed and nothing it shows):
+			// the list keeps its number, as their JSON would be written as it was.
+			for(size_t index = 0; index < armies.size(); ++index)
+				latest.revisions[index] = armies[index]->revision;
+			same = true;
+		}
+		if(same)
+			return latest.view.number;
+	}
+	auto list = std::make_shared<List>();
+	list->stacks.reserve(armies.size());
+	list->armies.reserve(armies.size());
+	for(const auto * army : armies)
+	{
+		if(!army->revision)
+			throw std::logic_error("An own army without its typed entry");
+		list->revisions.push_back(army->revision);
+		const auto & subject = list->texts.emplace_back(army->subject);
+		const auto & role = list->texts.emplace_back(army->role);
+		auto & stacks = list->stacks.emplace_back();
+		stacks.reserve(army->items.size());
+		for(const auto & item : army->items)
+		{
+			const auto & name = list->texts.emplace_back(item.name);
+			auto stack = item.stack;
+			stack.name_text_id = name.data();
+			stack.name_size = name.size();
+			stacks.push_back(stack);
+		}
+		list->armies.push_back({subject.data(), subject.size(), role.data(), role.size(), stacks.data(), stacks.size()});
+	}
+	// The player in the low bits keeps numbers apart even if two players' plugins counted apart.
+	list->view = {(typedArmyNumbers.fetch_add(1) + 1) * 16 + uint64_t(player & 15), list->armies.data(), list->armies.size()};
+	lists.push_back(std::move(list));
+	if(lists.size() > KEPT_ARMY_LISTS)
+		lists.pop_front();
+	return lists.back()->view.number;
+}
+
+const HeroesArmyList * explorer_rl::TypedArmyLists::find(void * context, uint64_t number)
+{
+	auto & self = *static_cast<TypedArmyLists *>(context);
+	std::lock_guard lock(self.mutex);
+	for(auto list = self.lists.rbegin(); list != self.lists.rend(); ++list)
+		if((*list)->view.number == number)
+		{
+			self.reading = *list;
+			return &self.reading->view;
+		}
+	return nullptr;
+}
+
 bool ExplorerRL::ownArmiesAsText() const
 {
 	return keptText && ownArmyInformation && !explorer_rl::ContextualEvidence::recordsMessages();
@@ -669,6 +863,13 @@ JsonNode ExplorerRL::contextualObservation(explorer_rl::VisibleMap & map, bool m
 	std::vector<std::pair<std::string, const std::string *>> armyTexts;
 	if(armiesAsText && contextState.ownArmyTexts.size() > 256)
 		contextState.ownArmyTexts.clear(); // armies that no longer exist; never while a capture holds their texts
+	// Typed, each army is its kept typed entry (ownArmyTyped) and "own_armies" the number of their list in the
+	// order of their subjects; the check mode writes the text as well and names the list beside it.
+	const bool typed = armiesAsText && typedArmies;
+	const bool asText = armiesAsText && (!typed || captureCheck);
+	std::vector<std::pair<std::string, const explorer_rl::OwnArmyTyped *>> armyTyped;
+	if(typed && contextState.ownArmiesTyped.size() > 256)
+		contextState.ownArmiesTyped.clear();
 	const CGHeroInstance * openHero = nullptr;
 	const CGTownInstance * openTown = nullptr;
 	for(const auto * hero : callback->getHeroesInfo())
@@ -683,10 +884,13 @@ JsonNode ExplorerRL::contextualObservation(explorer_rl::VisibleMap & map, bool m
 		item["movement_max"].Integer() = movementLimit(*hero);
 		if(armyManagement) item["in_garrison"].Bool() = hero->isGarrisoned();
 		observation["heroes"].Vector().push_back(std::move(item));
-		if(armiesAsText)
+		if(typed)
+			armyTyped.emplace_back(handle, &ownArmyTyped(*hero, playerID, handle, "hero", contextState.ownStacksTyped,
+				contextState.ownArmiesTyped));
+		if(asText)
 			armyTexts.emplace_back(handle, &ownArmyText(*hero, playerID, handle, "hero", contextState.ownStackDetails,
 				contextState.ownArmyTexts, captureCheck));
-		else if(ownArmyInformation)
+		else if(!armiesAsText && ownArmyInformation)
 			observation["own_armies"].Vector().push_back(ownArmyDetails(*hero, playerID, handle, "hero", contextState.ownStackDetails));
 		if(contextState.context == "hero" && contextState.subject == handle)
 			openHero = hero;
@@ -702,15 +906,29 @@ JsonNode ExplorerRL::contextualObservation(explorer_rl::VisibleMap & map, bool m
 		observation["towns"].Vector().push_back(std::move(item));
 		// A garrison hero was already emitted with the owned heroes. Reading
 		// the town itself, rather than getUpperArmy(), avoids duplicating it.
-		if(armiesAsText)
+		if(typed)
+			armyTyped.emplace_back(handle, &ownArmyTyped(*town, playerID, handle, "town_garrison", contextState.ownStacksTyped,
+				contextState.ownArmiesTyped));
+		if(asText)
 			armyTexts.emplace_back(handle, &ownArmyText(*town, playerID, handle, "town_garrison", contextState.ownStackDetails,
 				contextState.ownArmyTexts, captureCheck));
-		else if(ownArmyInformation)
+		else if(!armiesAsText && ownArmyInformation)
 			observation["own_armies"].Vector().push_back(ownArmyDetails(*town, playerID, handle, "town_garrison", contextState.ownStackDetails));
 		if(contextState.context == "town" && contextState.subject == handle)
 			openTown = town;
 	}
-	if(armiesAsText)
+	if(typed)
+	{
+		std::sort(armyTyped.begin(), armyTyped.end(), [](const auto & first, const auto & second) { return first.first < second.first; });
+		std::vector<const explorer_rl::OwnArmyTyped *> armies;
+		armies.reserve(armyTyped.size());
+		for(const auto & army : armyTyped)
+			armies.push_back(army.second);
+		std::string text(explorer_rl_json::RAW_JSON_MARK);
+		text += std::to_string(typedArmyLists->number(armies));
+		observation[captureCheck ? "own_armies_number" : "own_armies"].String() = std::move(text);
+	}
+	if(asText)
 	{
 		std::sort(armyTexts.begin(), armyTexts.end(), [](const auto & first, const auto & second) { return first.first < second.first; });
 		std::string text(explorer_rl_json::RAW_JSON_MARK);
@@ -724,7 +942,7 @@ JsonNode ExplorerRL::contextualObservation(explorer_rl::VisibleMap & map, bool m
 		text += ']';
 		observation["own_armies"].String() = std::move(text);
 	}
-	else if(ownArmyInformation)
+	else if(!armiesAsText && ownArmyInformation)
 		std::sort(observation["own_armies"].Vector().begin(), observation["own_armies"].Vector().end(), [](const JsonNode & first, const JsonNode & second)
 		{
 			return first["subject"].String() < second["subject"].String();
