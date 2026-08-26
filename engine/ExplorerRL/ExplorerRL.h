@@ -147,8 +147,8 @@ public:
 	bool keptText = true;
 	bool ownArmiesAsText() const; ///< whether a policy capture's "own_armies" is kept text: never for a recorder
 	/// A hosted seat that reads typed parts (HEROES03) is handed the own armies of a view as a numbered typed list
-	/// (TypedArmyLists) where they would be kept text; HEROES_TYPED_ARMIES=0 keeps the text. Set when the policy is
-	/// connected, under stateMutex.
+	/// (TypedArmyLists) where they would be kept text; HEROES_TYPED_ARMIES=0 keeps the text. Chosen in
+	/// initGameInterface, before the seat is registered for captures: every view of a game is written alike.
 	bool typedArmies = false;
 	/// A hosted seat that also reads typed window rows (HEROES04) is handed the open army window's rows as a
 	/// numbered typed list (TypedArmyLists::rowNumber) instead of their JSON; HEROES_TYPED_ROWS=0 keeps the JSON.
