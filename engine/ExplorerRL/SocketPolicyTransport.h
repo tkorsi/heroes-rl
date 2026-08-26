@@ -41,10 +41,39 @@ struct HeroesArmyList
 	const HeroesOwnArmy * armies;
 	size_t count;
 };
+/// A table of "HEROES04" also reads the rows of the open army window as typed data: a view's window may name the
+/// list of its rows by its number ("armies": N) instead of holding their JSON. The fields are those of
+/// contract.ArmyView and ArmySlot; a slot without a creature has ``has_creature`` 0, and its creature is None.
+struct HeroesArmySlot
+{
+	const char * ref;
+	size_t ref_size;
+	int64_t slot, creature, count;
+	uint8_t has_creature;
+};
+struct HeroesArmyRow
+{
+	const char * ref;
+	size_t ref_size;
+	const char * role;
+	size_t role_size;
+	const char * subject;
+	size_t subject_size;
+	uint8_t requires_nonempty;
+	const HeroesArmySlot * slots;
+	size_t count;
+};
+struct HeroesRowList
+{
+	uint64_t number;
+	const HeroesArmyRow * rows;
+	size_t count;
+};
 struct HeroesTypedSource
 {
 	void * context;
 	const HeroesArmyList * (*armies)(void * context, uint64_t number); ///< null for a list it no longer holds
+	const HeroesRowList * (*rows)(void * context, uint64_t number); ///< read by a table of HEROES04 only; the same
 };
 
 struct HeroesPolicyCallbacks
@@ -58,8 +87,11 @@ struct HeroesPolicyCallbacks
 };
 constexpr uint64_t HEROES_POLICY_CALLBACKS_MAGIC = 0x4845524f45533032ULL; // "HEROES02"
 constexpr uint64_t HEROES_POLICY_CALLBACKS_TYPED_MAGIC = 0x4845524f45533033ULL; // "HEROES03": with deliverTyped
-/// Whether the table at ``table`` reads typed parts (a table of HEROES03).
+constexpr uint64_t HEROES_POLICY_CALLBACKS_ROWS_MAGIC = 0x4845524f45533034ULL; // "HEROES04": and typed window rows
+/// Whether the table at ``table`` reads typed parts (a table of HEROES03 or HEROES04).
 bool callbackTableTyped(const HeroesPolicyCallbacks * table);
+/// Whether it also reads typed window rows (a table of HEROES04).
+bool callbackTableRows(const HeroesPolicyCallbacks * table);
 /// The backend over such a table, which must outlive the transport. The line it delivers and the answer it reads
 /// are the socket backend's, byte for byte. With ``source`` (only for a typed table) every message is delivered
 /// through deliverTyped and may name the source's typed parts.

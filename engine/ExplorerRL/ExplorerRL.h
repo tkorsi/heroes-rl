@@ -150,6 +150,10 @@ public:
 	/// (TypedArmyLists) where they would be kept text; HEROES_TYPED_ARMIES=0 keeps the text. Set when the policy is
 	/// connected, under stateMutex.
 	bool typedArmies = false;
+	/// A hosted seat that also reads typed window rows (HEROES04) is handed the open army window's rows as a
+	/// numbered typed list (TypedArmyLists::rowNumber) instead of their JSON; HEROES_TYPED_ROWS=0 keeps the JSON.
+	/// Only with typedArmies; set with it.
+	bool typedRows = false;
 	/// Stable game state and stateMutex held. ``observation``, built now, as JSON values throughout, for a record
 	/// that is not written as text where it is made: an "own_armies" kept as text becomes the list it is the JSON of.
 	void armiesAsValues(JsonNode & observation);
@@ -358,8 +362,9 @@ private:
 	/// With ``armiesAsText`` its "own_armies" is the JSON already written (a string the policy's writer copies).
 	JsonNode contextualObservation(explorer_rl::VisibleMap & map, bool mapRead = false, bool armiesAsText = false);
 	/// Stable game state and stateMutex held. An observation's "window", null in the map context, for the open hero
-	/// or town found among the player's own; a context whose subject is gone is invalidated here.
-	JsonNode contextualWindow(const CGHeroInstance * openHero, const CGTownInstance * openTown);
+	/// or town found among the player's own; a context whose subject is gone is invalidated here. For a policy
+	/// capture written as text (``policyText``) to a seat that reads typed rows, its "armies" names a typed list.
+	JsonNode contextualWindow(const CGHeroInstance * openHero, const CGTownInstance * openTown, bool policyText = false);
 	/// Stable game state and stateMutex held. The capture of a game state that the latest capture read already,
 	/// which only the context can show differently: true when it was made here, with ``signature`` kept as its own.
 	bool captureAtSameState(int day, explorer_rl::CaptureSignature & signature);
@@ -384,6 +389,12 @@ private:
 	JsonNode townArmyExchange(const CGTownInstance & town); ///< only the explicit v4 overview
 	bool executeTransferAction(const JsonNode & action, int64_t decision);
 	JsonNode contextualArmyViews(); ///< only the current explicitly displayed owned rows
+	/// contextualArmyViews as the number of a typed list (TypedArmyLists::rowNumber), taking the same handles in the
+	/// same order. Stable game state and stateMutex held; only with typedRows.
+	uint64_t contextualArmyRows();
+	/// The typed list a window's "armies" names (a string of RAW_JSON_MARK and a number), alive while it is held;
+	/// null for rows written as JSON. Throws for a list no longer kept.
+	std::shared_ptr<const HeroesRowList> shownArmyRows(const JsonNode & armies) const;
 	JsonNode stackPanel(); ///< only the opened stack or selected upgrade confirmation
 	bool executeArmyAction(const JsonNode & action, int64_t decision);
 	bool executeStackAction(const JsonNode & action, int64_t decision);
