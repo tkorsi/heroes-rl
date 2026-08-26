@@ -26948,3 +26948,47 @@ past the system's entry: up to the 6 to 8% above, exact, no game code touched. (
 game makes most of them. (3) The engine's content loaded once in the actor before a game's copy is made: a
 game's copy runs VCMI's whole client start, 0.17 s by the engine's own log on a quiet machine. None of this is
 a multiple. My estimate of what exact means can reach stays where it was.
+
+### 2026-12-15 — C++ allocation straight to TBB's allocator: 7% less processor time a game on both lines, every game the same (trial, described)
+
+**Question.** A fifth of a game is allocation, and a third of that is the system's entry in front of TBB's
+allocator: a zone dispatch at every `malloc` and a zone lookup at every `free` (entry above). Does sending C++
+allocation straight to TBB take that off without changing any game? Described, one sitting; nothing is decided
+by it.
+
+**Implemented** (private, `games-10x/interpose/new_tbb.cpp`, 50 lines, not in the repository). A library inserted
+after TBB's proxy (`DYLD_INSERT_LIBRARIES=…/libtbbmalloc_proxy.dylib:…/libnewtbb.dylib`) whose `__interpose`
+section replaces, in every other image, the sixteen forms of `operator new` and `operator delete` (plain, array,
+`nothrow`, sized, aligned) with calls of `scalable_malloc`, `scalable_free` and their aligned forms. C's `malloc`
+still goes through the proxy's zone. Version `t9n`: commit `6d20020`, runtime `v9e`, both libraries inserted.
+
+**Tested.** The ten reference games alone, hosted: all ten the base's digests. A profile of stand 53313 with the
+library: `find_zone_and_free`, `_malloc_zone_malloc_instrumented_or_legacy`, `malloc_type_malloc`, the proxy's
+size check and their stubs (7.7% of the samples without it) are gone; TBB's own functions remain.
+
+**Observed** (14:27:50–14:45:09 EET; the first 120 recorded games of each line, 24 slots, `t9` and `t9n` in turn;
+other programs of the user's took two to three processors: 11.6 to 13.2 used, against 13.5 to 15 earlier today).
+
+| Line, run | usable games an hour | processor s a game | processors used |
+| --- | ---: | ---: | ---: |
+| walk, `t9` | 5,880.1 | 7.13 | 11.64 |
+| walk, `t9n` | 6,473.3 | 6.76 | 12.16 |
+| walk, `t9` | 5,795.1 | 7.25 | 11.67 |
+| walk, `t9n` | 6,821.9 | 6.72 | 12.74 |
+| stand, `t9` | 2,534.4 | 18.75 | 13.20 |
+| stand, `t9n` | 2,742.0 | 17.23 | 13.12 |
+| stand, `t9` | 2,367.2 | 18.89 | 12.42 |
+| stand, `t9n` | 2,401.0 | 17.95 | 11.97 |
+
+- All 960 games usable; every one has the digest the registered comparison's new runs gave it.
+- Processor seconds a game: walk 7.19 to 6.74 (1.067), standing 18.82 to 17.59 (1.070), by the means of each
+  pair. Games an hour: walk 1.139, standing 1.049; the walk's ratio is inflated by the processors the other
+  programs left (the `t9n` runs had more), so the processor time is the reading I trust.
+- With the registered factors this would put the standing line near 1.8 and the walk line near 3.9 times the
+  base. Not registered, not compared with the base: an estimate.
+
+**Limitations.** Two pairs a line on a machine other programs were using. A `delete` of memory that `malloc`
+gave before TBB's proxy was in place would now reach TBB's `free` directly; no such pair occurred in these 960
+games or the reference games, but it is not excluded in general. Neither this library nor TBB's proxy is set by
+the repository's launcher: both are environment settings of my private versions. Making them part of how an
+actor starts is a product change of its own, to be registered and compared like any other.
