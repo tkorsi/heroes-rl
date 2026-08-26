@@ -27159,3 +27159,15 @@ the base follows.
 - *Decision:* the registered comparison that this description announced is not run for this change alone. The
   next registered comparison will include it with the next saving of processor time, and will be registered
   before it runs.
+
+### 2026-12-15 — Two exact attempts on the seat that gave nothing (described, not kept)
+
+- *The seat's module built with `-O3`* (`HEROES_NATIVE_FLAGS=-O3`; the standard build is `-O2`): the ten reference
+  games kept their digests, and each took 1 to 3% more processor time than with the standard build, run alone at
+  17:03–17:05 EET (stand 53313 10.59 s against 10.29 at 14:26; walk 56880 11.82 against 11.62). Not pursued. The
+  engine is already built `-O3` (`Release`), the network's library `-O3` with contraction off.
+- *The guard tracker's blocked swaps kept per armies value* (recomputed only when the layout or the layouts seen
+  changed; native guard tests, the scripted suite and the ten reference games unchanged): in a profile of stand
+  53313 the tracker's share stayed where it was (6.1% before, 6.3% after) and the computation of blocked swaps
+  was 0.6% before. The swap-key comparisons that the profiler charges to the tracker are not that computation.
+  Reverted; nothing committed.
