@@ -22105,3 +22105,109 @@ the rewards stay as they are.
     - STb: KL 0.017; the KL limit ended its update after the first epoch, at 10 steps; value loss 0.513 (Tb:
       0.090, 0.388).
     - No step of STb's reached Tb's 0.545; its largest was 0.045.
+
+### 2026-12-12 — Readings at 2132: big1-1, tour1-1 and tourstand1-1
+
+**What ran.**
+- *big1-1.* Training ended at 06:59:18 (`LAUNCHD-RUN-EXIT 0`); the readout passed every update. The follow-up
+  benchmarked Ga, SGa, Gb and SGb at 2132 from 06:59 to 07:14, one at a time: 236 games each, no failed game.
+- *tourstand1-1.* Training ended at 06:40:20; the readout passed every update. Its 24 notes are all the window-memory
+  exception, one per update of each arm. The follow-up benchmarked STa and STb at 2132 under the tour guard
+  (`…+stack-moves-4+reorders-2+useful-windows-1+tour-1`) from 06:40 to 06:47: 236 games each, no failed game.
+- *tour1-1's* benchmarks at 2132 are those of 04:13–04:20 (above).
+- *The readings* ran at 07:20 with `gates.py`, each from its stage's frozen source: tour1's from `src-tour1-1` with
+  the registered command, tourstand1's from `src-tourstand1-1` with its two contrasts. The outputs are in private
+  storage: `analysis/tour1-reading-2132.{txt,json}` and `analysis/tourstand1-reading-2132.{txt,json}`.
+
+**The benchmark at 2132** (236 games each, the fixed plan; counts of games):
+
+| Policy | Walk | Standing | Wins | Losses | Cutoffs | NK town taken | Recruited | Parity d7 | d14 | d28 | NK won before d14 | No hero d7 | d14 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Ga-2132 | – | – | 0 | 218 | 18 | 4 | 145 | 65 | 78 | 43 | 25 | 9 | 30 |
+| SGa-2132 | – | yes | 0 | 213 | 23 | 10 | 139 | 58 | 67 | 39 | 33 | 16 | 24 |
+| Ta-2132 | yes | – | 0 | 215 | 21 | 3 | 99 | 79 | 91 | 41 | 18 | 6 | 8 |
+| STa-2132 | yes | yes | 0 | 210 | 26 | 1 | 93 | 63 | 80 | 40 | 11 | 2 | 10 |
+| Gb-2132 | – | – | 0 | 212 | 24 | 12 | 117 | 58 | 68 | 43 | 34 | 31 | 29 |
+| SGb-2132 | – | yes | 0 | 209 | 27 | 8 | 103 | 56 | 62 | 41 | 34 | 17 | 24 |
+| Tb-2132 | yes | – | 0 | 209 | 27 | 0 | 64 | 38 | 43 | 22 | 17 | 4 | 3 |
+| STb-2132 | yes | yes | 0 | 205 | 31 | 2 | 94 | 57 | 59 | 34 | 22 | 9 | 24 |
+
+No policy won a game. The reference B5-2096-x has 1 win, 213 losses and parity at day 14 in 40.
+
+**big1-1 (read by its chain).** The standing (SGa:Ga, SGb:Gb) helps on no primary measure and harms on none: day 14
+40/57 (p 0.10, pairs 0/2), day 28 39/45 (p 0.59, pairs 0/2), Nullkiller won before day 14 44/36 (p 0.43). The chain
+went on: it prepared big1-2 (2133–2144) and started it at 07:15:47 (`local.heroes.big1-2`, `local.heroes.big1-2ev`).
+
+**tour1, the registered reading** (`tour=Ta-2132:Ga-2132,Tb-2132:Gb-2132`; map-sides with the walk only / without it
+only; pairs pointing each way):
+
+| Measure | Walk only / control only | p | Pairs | Verdict |
+| --- | --- | --- | --- | --- |
+| At or above parity, day 14 (+) | 56/68 | 0.323 | 1/1 | – |
+| At or above parity, day 28 (+) | 36/59 | 0.023 | 0/2 | harms |
+| Nullkiller won before day 14 (−) | 20/44 | 0.004 | 0/2 | helps |
+| *Described:* took a Nullkiller town | 3/16 | 0.004 | 0/2 | |
+| *Described:* recruited anything | 29/128 | <0.001 | 0/2 | |
+| *Described:* no hero at day 7 | 8/38 | <0.001 | 0/2 | |
+| *Described:* no hero at day 14 | 8/55 | <0.001 | 0/2 | |
+
+By the rule this is the first harm. It does not stop the line, which needs the same primary measure harmed at two
+consecutive segments, and it rules out adoption at this segment. The walk with field parity loses less early. Its
+policies keep their heroes, recruit in far fewer games, take fewer Nullkiller towns, and by day 28 are below parity
+in more games.
+
+**tourstand1, the registered readings.**
+
+| Measure | Standing under the walk (STa:Ta, STb:Tb) | Walk under the standing (STa:SGa, STb:SGb) |
+| --- | --- | --- |
+| At or above parity, day 14 (+) | 53/48, p 0.691, pairs 1/1 | 65/55, p 0.411, pairs 1/1 |
+| At or above parity, day 28 (+) | 47/36, p 0.272, pairs 1/1 | 39/45, p 0.586, pairs 1/1 |
+| Nullkiller won before day 14 (−) | 18/20, p 0.871, pairs 1/1 | 21/55, p <0.001, pairs 0/2: **helps** |
+| *Described:* took a Nullkiller town | 3/3, p 1.000, pairs 1/1 | 3/18, p 0.001, pairs 0/2 |
+| *Described:* recruited anything | 52/28, p 0.010, pairs 1/1 | 47/102, p <0.001, pairs 0/2 |
+| *Described:* no hero at day 7 | 9/9, p 1.000, pairs 1/1 | 7/28, p 0.001, pairs 0/2 |
+| *Described:* no hero at day 14 | 26/8, p 0.003, pairs 2/0 | 19/36, p 0.030, pairs 0/2 |
+
+- *The standing under the walk* moves no primary measure. With the standing, more games had no hero at day 14
+  (26/8, both pairs).
+- *The walk under the standing* helps on one primary measure, Nullkiller won before day 14, and harms none. By the
+  rule the line goes on. It is the same picture as tour1's: fewer early losses and heroless games, and fewer recruits
+  and towns taken. Here, though, day 28 is not harmed.
+
+**The passivity question, read in training** (rounds 7–12, 600 games and 1,200 seats per arm; a description of play,
+not a strength reading; the count is the one used for tour1-1 above):
+
+| Arm | Seats that never recruited | Neutral fights per seat | Hires per seat | Decided games |
+| --- | --- | --- | --- | --- |
+| Ga | 94 (7.8%) | 9.48 | 16.09 | 143 |
+| SGa | 111 (9.2%) | 9.34 | 16.19 | 155 |
+| Ta | 405 (33.8%) | 3.44 | 7.45 | 12 |
+| STa | 270 (22.5%) | 1.66 | 6.42 | 15 |
+| Gb | 288 (24.0%) | 4.42 | 9.16 | 155 |
+| SGb | 286 (23.8%) | 3.14 | 7.91 | 131 |
+| Tb | 551 (45.9%) | 1.35 | 4.26 | 6 |
+| STb | 390 (32.5%) | 1.11 | 6.00 | 28 |
+
+- *By the registered criterion the standing keeps the walk from turning passive.* Both pairs have more decided games
+  (15 against 12, 28 against 6) and fewer seats that never recruited (270 against 405, 390 against 551).
+- *The size says otherwise.* Under the walk, with or without the standing, 1 to 5% of self-play games were decided,
+  against 22 to 26% without the walk. With the standing the seats fought even fewer neutral stacks (1.66 against
+  3.44, 1.11 against 1.35). The standing brought some recruiting back; it did not bring back the fighting.
+- *KL.* STa's updates fell from 0.0075 and 0.0092 to 0.0004 by rounds 9–12, Ga's size; STb's stayed at 0.0007–0.0033
+  after round 2. All updates of both arms took 20 steps except STb's first (10 steps, the KL limit).
+
+**What the evidence supports.**
+- The walk, in this form, buys survival with activity. The policies keep their heroes out of harm and lose less
+  before day 14. They recruit in fewer games and take fewer towns.
+- Nothing here is closer to a win: 0 of 236 for all eight policies.
+- The standing alone (big1-1) changed nothing measurable at 2132.
+- What the walk did to self-play is described above. No causal claim about its mechanism is tested.
+
+**Decision.**
+- Both walk lines continue by their registered rules: tourstand1-2 and tour1-2, 12 rounds each (2133–2144), read
+  against big1-2's arms at 2144 with the same commands.
+- They run one after the other, tourstand1-2 first. One two-arm walk stage beside big1 about doubled big1's round
+  time. big1-1's rounds 1–3, alone, took 15 to 18 minutes each. Rounds 4–11, shared with tour1-1 or tourstand1-1,
+  took 23 to 39 minutes. Two walk stages at once would crowd the machine further, while the reading still waits for
+  big1-2 either way.
+- tour1-2 starts when tourstand1-2's training job has ended, through a small launchd waiter.
