@@ -22211,3 +22211,19 @@ not a strength reading; the count is the one used for tour1-1 above):
   took 23 to 39 minutes. Two walk stages at once would crowd the machine further, while the reading still waits for
   big1-2 either way.
 - tour1-2 starts when tourstand1-2's training job has ended, through a small launchd waiter.
+- *Prepared and started.*
+  - `stage.py extend` from the repository at `fe57e78`:
+    - tourstand1-2 has the frozen source `b2c9aed`, 92 files, with arms STa and STb;
+    - tour1-2 has the frozen source `42c6cec`, 92 files, with arms Ta and Tb.
+  - Read before the start, in big1-2, tour1-2 and tourstand1-2:
+    - the seed base is 2026130536, so round 1 has seed 2026130537, and the b arms' offset is 200;
+    - each arm's parent is its own arm at 2132;
+    - the benchmark is at 2144, under the walk guard for the walk stages.
+  - tourstand1-2 was started at 07:21:54 EET through `launchd_run.sh`, as `local.heroes.tourstand1-2` and
+    `local.heroes.tourstand1-2ev`. It is in `chain/active.txt`.
+  - tour1-2 waits on `local.heroes.tour1-2wait` (log `stages/tour1-2/wait.log`). It is listed in
+    `chain/active_jobs.txt`, so the resume agent restarts it after a restart.
+    - It waits for the line `LAUNCHD-RUN-EXIT` in tourstand1-2's `job.log`.
+    - Then it adds tour1-2 to `chain/active.txt` and runs `stage.py resume` on tour1-2 from `src-tour1-2`.
+    - A dry run of that resume, before the start, said it would start `local.heroes.tour1-2` and
+      `local.heroes.tour1-2ev`.
