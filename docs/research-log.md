@@ -28061,3 +28061,29 @@ shorter than 64 bytes whose text is the player's previous view's in 98 to 100% o
   game than `t19`.
 
 The gates of `t20a` started at 05:52:54 EET, before this entry was written; nothing had been timed.
+
+### 2026-12-16 — Slice 5's gates and alone timing: exact; 0.7% and 0.6% fewer processor seconds; the bar missed
+
+- *Gates* (05:52:54 to 06:01:30 EET): `t20a` gave the known digest in 22 of 22 games and `t20` in 22 of 22, all
+  with TBB loaded, without a check failure.
+- *Alone* (06:01:30 to 06:05:20, four rounds with TBB; private log `ab-t20.log`): processor seconds a game,
+  mean (range).
+
+  | Game | `t19` | `t20a` | `t20` |
+  |---|---|---|---|
+  | standing 53313 | 7.995 (7.99 to 8.01) | 7.990 (7.95 to 8.06) | 7.942 (7.93 to 7.95) |
+  | walk 56880 | 9.598 (9.54 to 9.70) | 9.535 (9.52 to 9.55) | 9.537 (9.50 to 9.56) |
+
+  `t20` against `t19`: 0.993 on the standing game (0.7% fewer) and 0.994 on the walk game (0.6% fewer); every
+  `t20` run on the standing game is below every `t19` run, not on the walk game. The registered bars (2% and 1%)
+  are missed. `t20a` against `t19`: 0.999 and 0.993, so the memo of observation fields saves nothing measurable
+  on the standing game and at most 0.7% on the walk game, and the morale patch about 0.6% on the standing game
+  and nothing measurable on the walk game. All 24 digests are the known ones, and all 24 games ran with TBB.
+
+**Assessment.** The hypothesis overestimated both changes. The memo's estimate came from counts of decoded values,
+but the short fields it skips (integers and short lists) cost little to decode next to the records, keys and
+strings around them. The morale patch saves a stack's rebuilt bonus list only when something reads it before the
+army changes again. By the registered criteria, the tenth comparison is not run for `t20`. Both changes are exact
+(44 gates) and do not slow either game, so they stay in the product; their effect will be measured within the
+next slice's registered comparison. Lesson for the next slice: attribute the cost by samples, not by counts of
+values, before implementing.
