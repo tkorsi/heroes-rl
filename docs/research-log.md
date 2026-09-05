@@ -22227,3 +22227,36 @@ not a strength reading; the count is the one used for tour1-1 above):
     - Then it adds tour1-2 to `chain/active.txt` and runs `stage.py resume` on tour1-2 from `src-tour1-2`.
     - A dry run of that resume, before the start, said it would start `local.heroes.tour1-2` and
       `local.heroes.tour1-2ev`.
+
+### 2026-12-12 — The stack-move budget at play time: does a frozen G policy do better against Nullkiller with four stack moves a day? (registered before the run)
+
+- *Why.* The benchmark games at 2132 show where the decisions go.
+  - Ga-2132's games last 41 days at the median (losses; quartiles 25 and 62).
+  - Each takes a median of 720 accepted stack swaps, about 18 a game day, out of about 53 decisions a day. Gb-2132
+    has 629. The walk arms, with their budget of four stack moves, have 124 and 128.
+  - A Ga-2132 game has a median of 6 buildings, and its heroes visited a neutral mine in 6 of 236 games.
+  - On 2026-12-03 the same budget, applied at play time to a frozen policy in self-play on the same draws, left its
+    economy no worse: 1,766 buildings against 1,546 and 341,953 creatures against 242,168.
+  - Whether the budget alone helps against Nullkiller was never measured. tour1 trained it together with the walk.
+- *The question.* With a budget of four stack moves a day at play time, and nothing else changed, does a G policy
+  reach parity more often, or lose to Nullkiller less early? An agent is a policy with its guard, and the goal asks
+  for an agent.
+- *Design.*
+  - Ga-2132 and Gb-2132 (big1-1's checkpoints) play the fixed plan again: seed 2026130201, 118 maps, both sides.
+  - The only change is the guard: `visible-interaction-budget-hero-relative-stack-cycle-v1+stack-moves-4+reorders-2
+    +useful-windows-1` in place of the same name without `stack-moves-4`.
+  - The commands are `stage.py`'s `benchmark_command` for big1-1's spec, built in its frozen source `src-big1-1`
+    (`3d59ea5`), with only the guard, the policy's label (`Ga-2132-s4`, `Gb-2132-s4`) and the output folder
+    (`analysis/budget-play/`) changed. They run one after the other through `launchd_run.sh`.
+- *The reading.* `gates.py` over the four evaluations, with
+  `--contrast budget=Ga-2132-s4:Ga-2132,Gb-2132-s4:Gb-2132`. The primary measures are big1's: at or above parity on
+  day 14 (+) and on day 28 (+), and Nullkiller won before day 14 (−). A measure *helps* at p < 0.017 when both pairs
+  point the same way, and *harms* at p < 0.05 with both pairs.
+- *What follows.*
+  - If a primary measure helps and none harms, a training line with the budget is registered: G with
+    `--stack-moves 4`, on big1's draws, read against big1's Ga and Gb.
+  - Otherwise the budget stays part of the walk lines only, and this is a description.
+- *Limits.*
+  - The policies never trained with the budget. Masked swaps leave the rest of their choices renormalized.
+  - One plan of 236 games per policy, so it is an agent comparison, not a measure of learning.
+  - The machine is shared with big1-2 and tourstand1-2, so no time here is a speed measurement.
