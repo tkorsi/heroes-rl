@@ -148,6 +148,20 @@ def _config(arguments):
            if getattr(arguments, name, None) is not None}
     if getattr(arguments, "clip_apart", False):
         ppo["clip_apart"] = True
+    if getattr(arguments, "kl_band", None) is not None:
+        try:
+            band = tuple(float(item) for item in arguments.kl_band.split(","))
+        except ValueError:
+            raise ValueError("--kl-band takes two numbers, comma separated") from None
+        factor = getattr(arguments, "kl_factor", None)
+        factor = config.kl_factor if factor is None else factor
+        if len(band) != 2 or not all(math.isfinite(item) for item in band) or not 0 < band[0] < band[1]:
+            raise ValueError("--kl-band takes LOW,HIGH with 0 < LOW < HIGH")
+        if not (math.isfinite(factor) and factor > 1):
+            raise ValueError("--kl-factor takes a number above 1")
+        changes.update(kl_band=band, kl_factor=factor)
+    elif getattr(arguments, "kl_factor", None) is not None:
+        raise ValueError("--kl-factor goes with --kl-band")
     windows = any(name.startswith("windows_") for name in ppo)
     if windows and any(name in ppo for name in ("games_per_minibatch", "target_kl")):
         raise ValueError("An update takes windows or whole games per step, not both")
@@ -222,6 +236,16 @@ def main(argv=None):
                                       "(default 0.01)")
             command.add_argument("--learning-rate", type=float,
                                  help="Adam step size (default 1e-3 by whole games, 3e-4 by windows)")
+            command.add_argument("--kl-band",
+                                 help="LOW,HIGH: a step size that follows the measured KL. An update steps "
+                                      "--kl-factor times as far as the one before it when that one's approximate KL "
+                                      "was below LOW, that many times less far when it was above HIGH, and as far "
+                                      "otherwise, from a tenth to ten times --learning-rate; the checkpoint keeps "
+                                      "the rate and KL it was made with, so a later run goes on from them "
+                                      "(heroes.train.step_size)")
+            command.add_argument("--kl-factor", type=float,
+                                 help="with --kl-band: the factor of each change of the step size, above 1 "
+                                      "(default 1.5)")
             command.add_argument("--value-trunk", type=float,
                                  help="share of the value loss's gradient that reaches the network the policy "
                                       "reads, 0 to 1 (default 0 by whole games: the value loss trains the value "
@@ -381,7 +405,8 @@ def main(argv=None):
                      "of --parity-days, which are ascending), --parity-weights in its place one weight of zero or "
                      "more for each bonus day, and --defeat-penalty a positive weight, in self-play, "
                      "with --defeat-limit from 0, and --gathering-bonus a positive weight, in self-play, with "
-                     "--gathering-limit from 0")
+                     "--gathering-limit from 0, --kl-band takes LOW,HIGH with 0 < LOW < HIGH, and --kl-factor a "
+                     "number above 1, with --kl-band")
     if arguments.command == "train" and arguments.games < 1:
         parser.error("games must be positive")
     if config.workers < 1 or (config.games_per_update is not None and config.games_per_update < 1):

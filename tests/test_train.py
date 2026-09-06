@@ -142,6 +142,51 @@ def test_the_day_discount_reaches_the_update_and_the_log(config):
         assert refused.value.code == 2
 
 
+def test_the_step_size_follows_the_measured_kl():
+    from heroes.learner.ppo import PPOConfig
+    from heroes.train import step_size
+    band = Config(ppo=PPOConfig(learning_rate=1e-3), kl_band=(0.002, 0.006), kl_factor=1.5)
+    assert step_size(replace(band, kl_band=()), {"learning_rate": 5e-3, "approximate_kl": 0.0}) == 1e-3
+    assert step_size(band, {"updates": 7}) == 1e-3  # a checkpoint made without the band
+    assert step_size(band, {"learning_rate": 2e-3, "approximate_kl": 0.001}) == pytest.approx(3e-3)  # below: farther
+    assert step_size(band, {"learning_rate": 3e-3, "approximate_kl": 0.002}) == 3e-3  # inside, ends included
+    assert step_size(band, {"learning_rate": 3e-3, "approximate_kl": 0.006}) == 3e-3
+    assert step_size(band, {"learning_rate": 3e-3, "approximate_kl": 0.01}) == pytest.approx(2e-3)  # above: less far
+    assert step_size(band, {"learning_rate": 9e-3, "approximate_kl": 0.0}) == pytest.approx(1e-2)  # ten times at most
+    assert step_size(band, {"learning_rate": 1.2e-4, "approximate_kl": 0.5}) == pytest.approx(1e-4)  # a tenth at least
+    assert step_size(band, {"learning_rate": 3e-3, "approximate_kl": float("nan")}) == 1e-3
+
+
+def test_the_kl_band_carries_the_step_size_from_update_to_update_and_run_to_run(config):
+    arguments = ["--games-per-update", "2", "--workers", "2", "--learning-rate", "1e-3", "--state", str(config.state),
+                 "--legacy", str(config.legacy), "--vcmi", str(config.vcmi), "--game-data", str(config.game_data),
+                 "--backend", "torch"]
+    main(["train", "6", "--fresh", "--kl-band", "0.002,0.006", "--kl-factor", "2", *arguments])
+    records = _log(config)
+    assert (records[0]["kl_band"], records[0]["kl_factor"]) == ([0.002, 0.006], 2.0)
+    updates = [record for record in records if record["event"] == "update"]
+    # The scripted games leave the policy one choice a decision, so no update moves it: every KL is below the band
+    # and each update steps twice as far as the one before it.
+    assert all(record["approximate_kl"] < 0.002 for record in updates)
+    assert [record["learning_rate"] for record in updates] == pytest.approx([1e-3, 2e-3, 4e-3])
+    progress = checkpoint.load(checkpoint.latest(config.state), learning_rate=1e-3).progress
+    assert progress["learning_rate"] == pytest.approx(4e-3) and progress["approximate_kl"] < 0.002
+    # A later run goes on from what the checkpoint kept, up to ten times --learning-rate.
+    main(["train", "4", "--kl-band", "0.002,0.006", "--kl-factor", "2", *arguments])
+    updates = [record for record in _log(config) if record["event"] == "update"]
+    assert [record["learning_rate"] for record in updates[3:]] == pytest.approx([8e-3, 1e-2])
+    # Without the band every update steps with --learning-rate, and the checkpoint keeps no rate.
+    main(["train", "2", *arguments])
+    assert [record for record in _log(config) if record["event"] == "update"][-1]["learning_rate"] == 1e-3
+    assert "learning_rate" not in checkpoint.load(checkpoint.latest(config.state), learning_rate=1e-3).progress
+    assert (Config().kl_band, Config().kl_factor) == ((), 1.5)
+    for bad in (["--kl-band", "0.006,0.002"], ["--kl-band", "0,0.1"], ["--kl-band", "0.1"], ["--kl-band", "a,b"],
+                ["--kl-band", "0.002,0.006", "--kl-factor", "1"], ["--kl-factor", "2"]):
+        with pytest.raises(SystemExit) as refused:
+            main(["train", "2", *bad, "--state", str(config.state.with_name("unused"))])
+        assert refused.value.code == 2
+
+
 def test_clipping_the_value_head_apart_reaches_the_update_and_the_log(config):
     mx = pytest.importorskip("mlx.core")
     if not mx.metal.is_available():

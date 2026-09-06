@@ -57,8 +57,8 @@ import sys
 SEATS = ("red", "blue")
 DAYS = ("7", "14", "28")
 COLUMNS = ("Q", "army7", "army14", "army28", "field7", "field14", "field28", "heroes_lost", "fights", "fights_lost",
-           "never_recruited", "decided", "day_limit", "days", "saw_town", "kl", "explained", "policy_step", "growth",
-           "dwelling", "buildings", "economy", "income28", "growth28", "gold112", "piles", "mines", "pile7",
+           "never_recruited", "decided", "day_limit", "days", "saw_town", "kl", "rate", "explained", "policy_step",
+           "growth", "dwelling", "buildings", "economy", "income28", "growth28", "gold112", "piles", "mines", "pile7",
            "gathering", "lead", "army_end", "took_town")
 
 
@@ -210,10 +210,10 @@ def round_metrics(games, update, prefix, yardstick=None, limit=None):
         "lead": mean(leads), "army_end": mean(ends),
     }
     if update:
-        row.update(kl=update.get("approximate_kl"), steps=update.get("optimizer_steps"),
-                   value_loss=update.get("value_loss"), clip=update.get("clip_fraction"),
-                   samples=update.get("samples"), collect_seconds=update.get("collect_seconds"),
-                   update_seconds=update.get("update_seconds"))
+        row.update(kl=update.get("approximate_kl"), rate=update.get("learning_rate"),
+                   steps=update.get("optimizer_steps"), value_loss=update.get("value_loss"),
+                   clip=update.get("clip_fraction"), samples=update.get("samples"),
+                   collect_seconds=update.get("collect_seconds"), update_seconds=update.get("update_seconds"))
         for name in ("explained", "explained_to_day_14", "explained_to_day_28", "first_value_sd", "weight_to_day_28",
                      "decisions_to_day_28", "weight_in_wins", "weight_late_in_draws", "decisions_late_in_draws"):
             row[name] = readout.get(name)
@@ -409,13 +409,14 @@ def main(arguments=None):
         print(f"{arm}: value_trunk {ppo.get('value_trunk')} day_lambda {ppo.get('day_lambda')} learning_rate "
               f"{ppo.get('learning_rate')} clip_apart {bool(ppo.get('clip_apart'))} | guard {kinds[arm].get('guard')} | seeds "
               f"{min(seeds[arm].values(), default='-')}-{max(seeds[arm].values(), default='-')}")
-        print("  round seats      Q   army 7     14     28  never rec. decided  day365   days  saw town       KL steps "
-              "v.loss  expl.  w<=28  w late draws")
+        print("  round seats      Q   army 7     14     28  never rec. decided  day365   days  saw town       KL"
+              "     rate steps v.loss  expl.  w<=28  w late draws")
         for r, row in rows.items():
             print(f"  {r:5d} {row['seats']:5d} {show(row['Q'], '6.3f')} {show(row['army7'], '8.0f')} "
                   f"{show(row['army14'], '6.0f')} {show(row['army28'], '6.0f')} {show(row['never_recruited'], '10.1%')} "
                   f"{show(row['decided'], '7.1%')} {show(row['day_limit'], '7.1%')} {show(row['days'], '6.1f')} "
-                  f"{show(row['saw_town'], '9.1%')} {show(row.get('kl'), '8.5f')} {show(row.get('steps'), '5d')} "
+                  f"{show(row['saw_town'], '9.1%')} {show(row.get('kl'), '8.5f')} {show(row.get('rate'), '8.1e')} "
+                  f"{show(row.get('steps'), '5d')} "
                   f"{show(row.get('value_loss'), '6.4f')} {show(row.get('explained'), '6.3f')} "
                   f"{show(row.get('weight_to_day_28'), '6.3f')} {show(row.get('weight_late_in_draws'), '6.3f')}")
         # The last three: the mean factor by which the gradient clip scaled the steps' policy part and their value

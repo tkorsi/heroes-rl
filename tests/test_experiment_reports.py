@@ -43,7 +43,8 @@ def write_arm(root, arm, parent, rounds, *, seed=100, lam=1.0, break_chain=False
         after = f"w{index}"
         lines.append({"event": "update", "update": update, "games": len(bonuses), "failed": failed, "optimizer_steps": 20,
                       "adam_steps_before": [index * 20 - 20], "adam_steps_after": [index * 20],
-                      "initial_check": {"passed": True}, "approximate_kl": 0.001 * index, "value_loss": 0.05,
+                      "initial_check": {"passed": True}, "approximate_kl": 0.001 * index, "learning_rate": 0.003,
+                      "value_loss": 0.05,
                       "weights_before": "broken" if break_chain and index == 2 else weights, "weights_after": after,
                       "value_readout": {"explained": 0.1 * index, "weight_to_day_28": 0.3,
                                         "weight_late_in_draws": 0.2}})
@@ -80,7 +81,7 @@ def test_the_training_readout_reads_rounds_checks_updates_and_contrasts_same_see
     assert first["games"] == 3 and first["chosen"] == 2 and first["seats"] == 4
     assert abs(first["Q"] - 0.5) < 1e-9 and first["army7"] == 1500 and first["army28"] is None
     assert first["never_recruited"] == 0.25 and first["decided"] == 0.5 and first["day_limit"] == 0.5
-    assert first["explained"] == 0.1 and first["kl"] == 0.001 and first["steps"] == 20
+    assert first["explained"] == 0.1 and first["kl"] == 0.001 and first["steps"] == 20 and first["rate"] == 0.003
     # What the seats did with their heroes: red lost three heroes and two of its three fights, blue won its one.
     assert first["heroes_lost"] == 1.5 and first["fights"] == 2.0 and first["fights_lost"] == 0.5
     assert (first["field7"], first["field14"], first["field28"]) == (1100, 1300, None)
@@ -851,6 +852,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     monkeypatch.setattr(heroes.train, "train", lambda config, games, **options: seen.append((config, games, options)))
     artifacts = tmp_path / "artifacts"
     plans, trunks, aparts, updates, growths, economies, gatherings, standings, guards = {}, {}, {}, {}, {}, {}, {}, {}, {}
+    bands = {}
     for path in sorted((REPOSITORY / "experiments").glob("*.json")):
         spec = stage.read_spec(path, artifacts, artifacts / "claude-curriculum")
         for arm in spec["arms"]:
@@ -866,6 +868,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
             gatherings[(spec["name"], arm["name"])] = (config.gathering_bonus, config.gathering_limit)
             standings[(spec["name"], arm["name"])] = (config.standing_bonus, config.day_lines)
             guards[(spec["name"], arm["name"])] = config.guard
+            bands[(spec["name"], arm["name"])] = (config.kl_band, config.kl_factor)
             assert config.battle_record and config.parity_plan().day_weights()
     later, field, base = plans[("growth1", "GLa")], plans[("growth1", "Fb")], plans[("signal1", "Ba")]
     assert (base.measure, base.days, base.day_weights(), base.complete, base.every_day) == (
@@ -888,7 +891,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     # on); A1's arms and growth1t's keep one norm.
     assert {name for (name, arm), apart in aparts.items() if apart and not name.startswith("plancheck")} == {
         "growth1", "growth1b", "step1", "gather1", "reuse1", "big1-1", "tourcheck", "tour1-1",
-        "tourstand1-1"}
+        "tourstand1-1", "kl1-1"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "step1"} == {"SGa", "SGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "gather1"} == {"PGa", "PGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "reuse1"} == {"RGa", "RGb"}
@@ -1105,6 +1108,24 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
         assert guards[("tourstand1-1", name)] == guards[("tour1-1", walk)]
     assert {key: value for key, value in both.items() if key not in ("name", "note", "arms")} == {
         key: value for key, value in tour.items() if key not in ("name", "note", "arms")}
+    # kl1-1's arms are big1-1's Ga and Gb at 2132 with a step size that follows the measured KL, on the job draws of
+    # big1-2's Ga and Gb, which are their controls: everything else is big1's, and only they have a band.
+    kl = stage.read_spec(REPOSITORY / "experiments/kl1-1.json", artifacts, artifacts / "claude-curriculum")
+    assert [arm["name"] for arm in kl["arms"]] == ["KGa", "KGb"]
+    for name, control in (("KGa", "Ga"), ("KGb", "Gb")):
+        arm = next(arm for arm in kl["arms"] if arm["name"] == name)
+        assert arm["settings"] == big_arms[control]["settings"] + " --kl-band 0.002,0.006 --kl-factor 1.25"
+        assert arm["parent"] == {"state": f"stages/big1-1/arms/{control}", "updates": 2132}
+        assert arm.get("seed_offset", 0) == big_arms[control].get("seed_offset", 0)
+        assert updates[("kl1-1", name)] == updates[("big1-1", control)]
+        assert plans[("kl1-1", name)] == plans[("big1-1", control)]
+        assert guards[("kl1-1", name)] == guards[("big1-1", control)]
+    assert {key: value for key, value in bands.items() if value[0]} == {
+        ("kl1-1", "KGa"): ((0.002, 0.006), 1.25), ("kl1-1", "KGb"): ((0.002, 0.006), 1.25)}
+    assert (kl["seed_base"], kl["rounds"], kl["games"]) == (big["seed_base"] + 12, big["rounds"], big["games"])
+    assert (kl["common"], kl["vcmi"], kl["readout"], kl["environment"]) == (
+        big["common"], big["vcmi"], big["readout"], big["environment"])
+    assert kl["evaluate"] == {**big["evaluate"], "updates": [2144]} and kl["contrasts"] == {}
 
 
 def test_the_tour_report_pairs_two_arms_by_draw_and_counts_what_the_kept_games_resolved(tmp_path, capsys):

@@ -151,6 +151,12 @@ class Config:
     games_per_update: int | None = None  # one update after all requested games unless a batch size is set
     backend: str = "mlx"  # "mlx" on Apple GPUs, "torch" for the slow reference
     ppo: PPOConfig = PPOConfig()
+    # A step size that follows the measured KL (heroes.train.step_size; journal, 2026-12-12). With ``kl_band``, two
+    # numbers LOW and HIGH, an update steps ``kl_factor`` times as far as the one before it when that one's
+    # approximate KL was below LOW, ``kl_factor`` times less far when it was above HIGH, and as far otherwise, from a
+    # tenth to ten times ``ppo.learning_rate``. Empty, the default, keeps ``ppo.learning_rate`` for every update.
+    kl_band: tuple = ()
+    kl_factor: float = 1.5
     initial_checkpoint: Path | None = None  # use when the chosen state has no saved checkpoint
 
     def imitation_weight(self, update):

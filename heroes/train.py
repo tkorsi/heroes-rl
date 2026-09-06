@@ -20,6 +20,7 @@ import fcntl
 import gc
 import itertools
 import json
+import math
 import multiprocessing
 import multiprocessing.connection
 import os
@@ -68,6 +69,30 @@ def restore(config, *, fresh=False, save=True):
     if save:
         checkpoint.save(config.state, state)
     return state
+
+
+def step_size(config, progress):
+    """The Adam step size of the next update, from the update that made the checkpoint (``progress``).
+
+    Without ``Config.kl_band`` it is ``ppo.learning_rate`` for every update. With the band (LOW, HIGH) an update
+    steps ``kl_factor`` times as far as the update before it when that one's approximate KL was below LOW,
+    ``kl_factor`` times less far when it was above HIGH, and as far otherwise, never below a tenth of
+    ``ppo.learning_rate`` nor above ten times it. The update before it is the one whose rate and KL the checkpoint's
+    progress keeps; a checkpoint without them, made without the band, starts the band from ``ppo.learning_rate``.
+
+    Why: an update moved the policy by a median KL of 0.0007 at the campaign's rate, against a target of 0.02, and a
+    rate set once larger overshot it (journal, 2026-12-05). A rate that follows the measured KL from update to update
+    is the remaining way to make an update move the policy measurably (journal, 2026-12-12).
+    """
+    base = config.ppo.learning_rate
+    if not config.kl_band:
+        return base
+    before, kl = progress.get("learning_rate"), progress.get("approximate_kl")
+    if before is None or kl is None or not math.isfinite(kl):
+        return base
+    low, high = config.kl_band
+    rate = before * config.kl_factor if kl < low else before / config.kl_factor if kl > high else before
+    return min(max(rate, base / 10), base * 10)
 
 
 def update_function(config):
@@ -782,7 +807,7 @@ def _train(config, games, update_policy, fresh, out, seed=None):
               defeat_penalty=config.defeat_penalty, defeat_limit=config.defeat_limit,
               gathering_bonus=config.gathering_bonus, gathering_limit=config.gathering_limit,
               growth_bonus=config.growth_bonus, growth_scale=config.growth_scale,
-              standing_bonus=config.standing_bonus,
+              standing_bonus=config.standing_bonus, kl_band=list(config.kl_band), kl_factor=config.kl_factor,
               economy_bonus=list(config.economy_bonus), economy_scales=list(config.economy_scales),
               **({} if starts is None else {"starts": starts.shares(), "starts_file": str(config.starts)}))
     # Failed and discarded games keep their numbers, so a number never names two games.
@@ -843,6 +868,9 @@ def _train(config, games, update_policy, fresh, out, seed=None):
             if config.teacher:
                 audit["teacher"] = _teacher_audit(batch, examples, imitation)
             extra = {"teacher": examples, "imitation": imitation} if examples else {}
+            rate = step_size(config, state.progress)  # the rate this update steps with (Config.kl_band)
+            for group in state.optimizer.param_groups:
+                group["lr"] = rate
             with _UpdateTurn() as turn:
                 waited = turn.waited
                 report = update_policy(state.model, state.optimizer, trajectories,
@@ -866,12 +894,14 @@ def _train(config, games, update_policy, fresh, out, seed=None):
             state.progress = {"updates": update, "games": state.progress["games"] + len(batch),
                               "decisions": state.progress["decisions"] + report.samples,
                               "optimizer_steps": state.progress["optimizer_steps"] + report.optimizer_steps}
+            if config.kl_band:  # what the next update's rate follows from (step_size), in this update's checkpoint
+                state.progress.update(learning_rate=rate, approximate_kl=report.approximate_kl)
             saved = checkpoint.save(config.state, state)
             saved_update = update
             del batch
             log.write("update", update=update, games=target, **tally, samples=report.samples,
                       optimizer_steps=report.optimizer_steps, policy_loss=report.policy_loss,
-                      value_loss=report.value_loss, approximate_kl=report.approximate_kl,
+                      value_loss=report.value_loss, approximate_kl=report.approximate_kl, learning_rate=rate,
                       clip_fraction=report.clip_fraction, collect_seconds=round(collected - started, 1),
                       update_seconds=round(updated - collected, 1), update_timings=report.timings_seconds,
                       **({"update_wait_seconds": round(waited, 1)} if waited else {}),

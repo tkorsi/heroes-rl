@@ -28,6 +28,10 @@ under the stage's name.
 | `gather1.json` | A bonus of 0.05 for each pile, chest or mine on long2-1's four arms, from update 2108 on their seeds; stopped after four or five updates when the campaign was finalized | 2026-12-05, "The policy's heroes barely move ..." |
 | `reuse1.json` | Six epochs instead of two on long2-1's four arms, from update 2108 on their seeds; run on 2026-12-06 at the user's instruction and closed by its rule | 2026-12-05, "More passes over each batch ...", and 2026-12-06, "reuse1 ..." |
 | `big1-1.json` | A zero-sum standing (`--standing-bonus 2`: each seat's share of the two whole armies, paid as it changes and settled by the outcome) on long2-1's rule-G arms, from update 2120, beside the same arms trained on unchanged as controls; the first of four segments of 12 rounds, the others made by `stage.py extend` | 2026-12-12, "The campaign reopened; big1 ..." |
+| `tourcheck.json` | A check, not an experiment of the tree: long2-1's Ga at 2120 with big1-1's Ga settings, on twelve draws with and without the guard's tour rule (`--tour`), the walk's engine folders kept | 2026-12-12, "Coarser actions (X2): the guard's tour rule, and tourcheck ..." |
+| `tour1-1.json` | Coarser actions on the rule-G arms: long2-1's Ga and Gb at 2120 with `--tour --stack-moves 4`, on big1-1's job draws, whose Ga and Gb are the controls in that stage | 2026-12-12, "tourcheck observed ...; tour1 registered ..." |
+| `tourstand1-1.json` | The walk with the standing: long2-1's Ga and Gb at 2120 with big1-1's SGa and SGb settings and `--tour --stack-moves 4`, on the same draws, completing a two-by-two with big1-1's and tour1-1's arms | 2026-12-12, "tourstand1: the walk with the standing ..." |
+| `kl1-1.json` | A step size that follows the measured KL (`--kl-band 0.002,0.006 --kl-factor 1.25`) on big1-1's Ga and Gb at 2132, on big1-2's job draws, whose Ga and Gb are the controls in that stage | 2026-12-12, "kl1: a step size that follows the measured KL ..." |
 
 `signal1` was prepared by hand before `stage.py` existed; its file records the same configuration.
 
