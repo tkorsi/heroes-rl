@@ -28266,3 +28266,51 @@ runs receive a version's.
   gain is the seat's: its profile-guided build saves 3.4% and 1.7% after the engine's link-time optimisation.
 
 The eleventh registered comparison started at 08:01 EET (list `batch-reg11.list`).
+
+### 2026-12-16 — The registered comparison of `t22`: every game `t21`'s; 2.7% and 2.5% fewer processor seconds a game; 2.37 and 4.60 times the base
+
+**What ran** (08:01:00 to 09:14:46 EET, list `batch-reg11.list`, private). Version `t22`: the seat of `t21`
+(source snapshot `src-t20a`) with its module and the network kernel built with the profile `seat-v1.profdata`, on
+runtime `claude-games10x-v19` (the engine of `t21` linked with ThinLTO), with
+`HEROES_HOSTED_ENGINE=1 HEROES_ALLOCATOR=tbb`; `t21` as in the tenth comparison; the base, commit `37a529f` on
+runtime `claude-nk-econ-v1`. Twelve runs of 300 recorded games, 24 slots, in the registered order, with the jobs,
+checkpoints, settings and 365-day limit of every registered comparison. The load average was 2.3 when it started
+and rose to 66 during the walk runs. Usable games an hour (processor seconds a game, system share, processors in
+use):
+
+| Run | Standing line | Walk line |
+|---|---|---|
+| base 1 | 1,644.4 (31.43, 10.1%, 14.35) | 1,797.5 (28.83, 5.5%, 14.39) |
+| `t21` 1 | 3,762.9 (13.86, 8.1%, 14.48) | 7,975.2 (6.36, 12.5%, 14.09) |
+| `t22` 1 | 3,903.2 (13.45, 8.1%, 14.58) | 8,308.4 (6.23, 12.3%, 14.39) |
+| base 2 | 1,653.3 (31.48, 10.1%, 14.46) | 1,789.7 (28.83, 5.4%, 14.33) |
+| `t22` 2 | 3,895.1 (13.45, 8.1%, 14.56) | 8,184.2 (6.21, 12.4%, 14.12) |
+| `t21` 2 | 3,759.2 (13.81, 7.9%, 14.42) | 8,129.0 (6.39, 12.6%, 14.44) |
+| mean base | 1,648.87 (31.454) | 1,793.55 (28.830) |
+| mean `t21` | 3,761.04 (13.833): **2.281** | 8,052.09 (6.379): **4.489** |
+| mean `t22` | 3,899.13 (13.453): **2.365** | 8,246.28 (6.222): **4.598** |
+
+- *Games.* 3,600 of 3,600 usable, none failed; in each standing run 22 games ended naturally and 278 at the day
+  limit, in each walk run 161 and 139. Each version's two runs give one digest a game. `t22`'s 1,200 games are
+  `t21`'s, and `t21`'s are the tenth comparison's (all 600 of each line in the class "game"). Against every base
+  run recorded so far (eleven labels of the standing line, twelve of the walk line): standing 600 the same game;
+  walk 584 the same game and 16 "seats", in each run the eight games of the ninth and tenth comparisons (56870,
+  56936, 56978, 57090, 57094, 57098, 57137 and 57144). Against this batch's base only: standing 600 the same game;
+  walk 572 the same game, 4 "seats" (56985 and 57144) and 24 "end" (twelve games). Nothing in the class that
+  disqualifies. The base's two runs disagree on 2 standing and 17 walk games.
+- *Against `t21`* (the registered measure): processor seconds a game 0.973 on the standing line (13.453 against
+  13.833, 2.7% fewer) and 0.975 on the walk line (6.222 against 6.379, 2.5% fewer); microseconds a decision 204.1
+  and 204.1 against 210.3 and 209.5 standing, 370.0 and 368.7 against 377.6 and 379.6 walking. Every `t22` run is
+  below every `t21` run on both lines (on the walk line the closest pair is 6.23 against 6.36). The registered
+  expectation (1 to 4% fewer on each line) is met on both. The alone measure gave 4.3% and 3.3%; the comparison
+  gave about two thirds and three quarters of that, as for the earlier slices. Usable games an hour are 1.037 and
+  1.024 times `t21`'s.
+- *Against the base:* 2.365 and 4.598 times its usable games an hour; `t21` gave 2.281 and 4.489 in this batch
+  and 2.271 and 4.576 in the tenth (its first walk run here, 7,975.2, ran while the load average rose from 28 to
+  66). Every run had 14.1 to 14.6 processors in use. The trainer's receiving time was 33 to 36 s a standing run and
+  18 to 21 s a walk run for the hosted versions (88 and 85 s, 148 and 161 s for the base).
+
+**Assessment.** Slice 7 is exact and saves 2.7% and 2.5% of a game's processor time against `t21`, inside the
+registered range on both lines. It stays in the product: `t22` is the fastest confirmed version, 2.37 and 4.60
+times the base. The goal of 10 is not met. The build-level changes (allocator, profiles, link-time optimisation)
+are now used up; the next gains must come from removing work.
