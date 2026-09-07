@@ -28199,3 +28199,42 @@ system share, processors in use):
 **Assessment.** Slices 5 and 6 together are exact and save 2.9% and 3.2% of a game's processor time against
 `t19`: just below the registered range on the standing line, inside it on the walk line. Both stay in the
 product. The goal of 10 is not met: 2.27 and 4.58 times the base.
+
+### 2026-12-16 — Slice 7: the engine linked whole with its profile, and the seat's code built with a profile (registered before its builds, gates and timing)
+
+**Why.** The tenth comparison confirmed that building the engine with a recorded profile saves processor time
+without changing a game. Two builds of the same kind remain. The engine's libraries are still compiled one source
+file at a time, so a call from one file into a small function of another (the bonus system's accessors, the JSON
+tree's, the serializer's) is never inlined, and the samples of `t19` show many such small functions. And the
+seat's own code (`heroes/model/native.cpp`, built `-O2`) and the network's C kernel (`heroes/model/fastnet.c`,
+`-O3 -ffp-contract=off`) have never been built with a profile of hosted games; the seat is about 46% of a standing
+game's processor time. On 2026-12-01 a profile-guided build moved the native actor by less than 1.5%, but the actor
+then held less of the game (no recorder, guard or message parsing in it). Neither build changes a source file or
+the order of any arithmetic: link-time optimisation and the profile change inlining, code layout and branches, and
+floating-point contraction stays what each file's compile decides (`-ffp-contract=off` for the kernel, as before).
+
+**Method.**
+
+1. *Version `t22a`*: the seat of `t21` (`src-t20a`) on runtime `claude-games10x-v19`, VCMI built in its own folder
+   (`vcmi/build-lto`) with the options of the profile-guided build of slice 6, the same profile
+   (`engine-v1.profdata`), and `-flto=thin` in the C, C++ and linker flags.
+2. *Profiles of the seat*: the six training games of slice 6 (standing 53285, 53359 and 53470; walk 56911, 56985
+   and 57096), each played alone by `t22a` with the seat's module and the kernel instrumented
+   (`HEROES_NATIVE_FLAGS=-fprofile-instr-generate`, `HEROES_FASTNET_FLAGS=-fprofile-instr-generate`, LLVM's
+   continuous mode), merged into one private file (`games-10x/pgo/seat-v1.profdata`). Each game must give the
+   digest recorded for it.
+3. *Version `t22`*: `t22a` with the seat's module and the kernel built with `-fprofile-instr-use` of that file
+   (their build names change with the flags, their source files do not).
+
+**Acceptance criteria.**
+
+- The gates: the 22 games for `t22a` and for `t22`, each with TBB loaded, every digest the known one, no check
+  failure.
+- Alone, four rounds of `t21`, `t22a` and `t22` with TBB on standing game 53313 and walk game 56880: `t22` at least
+  2% fewer processor seconds than `t21` on each. `t22a` against `t21` is reported without a bar.
+- Then the eleventh registered comparison (base, `t21`, `t22`, base, `t22`, `t21`; labels `s300j-*` and
+  `w300j-*`), as the tenth: every game usable, `t22`'s games `t21`'s, and expected 1 to 4% fewer processor seconds
+  a game than `t21` on each line.
+
+The alone runs and the gates receive `t22`'s build flags from the private tools' environment, as the comparison's
+runs receive a version's.
