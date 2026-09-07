@@ -28087,3 +28087,41 @@ army changes again. By the registered criteria, the tenth comparison is not run 
 (44 gates) and do not slow either game, so they stay in the product; their effect will be measured within the
 next slice's registered comparison. Lesson for the next slice: attribute the cost by samples, not by counts of
 values, before implementing.
+
+### 2026-12-16 — Slice 6: a profile-guided build of the engine (registered before its gates and timing)
+
+**Why.** The samples of `t19` are flat. Among the functions that take the processor themselves, none of the
+engine or the plugin is above 1.5% of a standing game. The largest items are the network's library (7%),
+`memcmp` (4.8%) and allocation (about 9% in the allocator itself, 13.7% with the calls that lead to it), spread
+over the plugin's JSON trees, the bonus system, the seat's strings and the engine's packs. The engine, the
+server, the plugin and the battle AI (`libvcmi`, `libvcmiclienthost`, `libExplorerRL`, `libBattleAI`) are built
+`Release` (`-O3`) without whole-program or profile-guided optimisation, and they take about 40% of a standing
+game's processor time and 45% of a walk game's. A profile-guided build changes no source and no arithmetic: the
+compiler's choices of inlining, code layout and branches follow a recorded profile, floating-point contraction is
+decided per expression as before, and nothing reorders sums. The seat's module is unchanged (`-O2`); an earlier
+profile-guided build of the native actor gave at most 1.5% (journal, the build variants of the native actor).
+
+**Method.**
+
+1. An instrumented build in its own folder (`vcmi/build-pgogen`: the options of `vcmi/build` plus
+   `-fprofile-instr-generate`), frozen as runtime `claude-games10x-v18gen`.
+2. Profiles from six games, none of them a game of the gates or the timing: standing games 53285, 53359 and 53470,
+   and walk games 56911, 56985 and 57096, each played alone by the seat of `t20` with TBB, in LLVM's continuous
+   mode (the hosted game ends with `os._exit`, so the profile cannot be written at exit). They are merged with
+   `llvm-profdata` into one private file (`games-10x/pgo/engine-v1.profdata`).
+3. A build with `-fprofile-instr-use` of that file in its own folder (`vcmi/build-pgo`), frozen as runtime
+   `claude-games10x-v18`. *Version `t21`* is the seat of `t20` (`src-t20a`) on runtime `claude-games10x-v18`.
+
+**Acceptance criteria.**
+
+- The gates: the 22 games of the earlier slices for `t21` with TBB loaded, every digest the known one, no check
+  failure.
+- Alone, four rounds of `t20` and `t21` with TBB on standing game 53313 and walk game 56880: `t21` at least 2%
+  fewer processor seconds than `t20` on each.
+- Then the tenth registered comparison (base, `t19`, `t21`, base, `t21`, `t19`; labels `s300i-*` and `w300i-*`),
+  as the ninth: every game usable, `t21`'s games `t19`'s, and expected 3 to 8% fewer processor seconds a game than
+  `t19` on each line (slice 5 included).
+
+Steps 1 and 2 and the build of step 3 ran from 06:14 to 06:18 EET, before this entry was written: the six training
+games gave their known digests under instrumentation (profile file sha256 `6125270a...de09`, 38.7 MB). Nothing
+had been timed.
