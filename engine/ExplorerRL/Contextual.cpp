@@ -460,6 +460,8 @@ void ExplorerRL::readVisibleMap(explorer_rl::VisibleMap & map)
 	// sees an object is asked once per object (playerVisibleObject), not again for every tile the object is on.
 	// The answers are those of the calls they replace, which a spectator or a neutral player still makes.
 	const TeamState * team = playerID.isValidPlayer() && !playerID.isSpectator() ? callback->getPlayerTeam(playerID) : nullptr;
+	// The tiles and the objects' visibility are read from the map and the team fog as the callback reads them.
+	const explorer_rl::PlayerSight sight(*callback, captureCheck);
 	std::vector<const CGObjectInstance *> answers;
 	std::vector<char> asked;
 	std::map<int, const CGObjectInstance *> negativeAnswers;  // ids below zero, which no tile should list
@@ -471,7 +473,7 @@ void ExplorerRL::readVisibleMap(explorer_rl::VisibleMap & map)
 		{
 			const auto [entry, fresh] = negativeAnswers.try_emplace(id.getNum(), nullptr);
 			if(fresh)
-				entry->second = explorer_rl::playerVisibleObject(*callback, id);
+				entry->second = sight.visibleObject(id);
 			return entry->second;
 		}
 		const size_t index = (size_t)id.getNum();
@@ -479,7 +481,7 @@ void ExplorerRL::readVisibleMap(explorer_rl::VisibleMap & map)
 		if(!asked[index])
 		{
 			asked[index] = 1;
-			answers[index] = explorer_rl::playerVisibleObject(*callback, id);
+			answers[index] = sight.visibleObject(id);
 		}
 		return answers[index];
 	};
@@ -492,7 +494,7 @@ void ExplorerRL::readVisibleMap(explorer_rl::VisibleMap & map)
 		{
 			const int3 position(x, y, 0);
 			// getTile answers for a visible tile only; it tests what isVisible tests.
-			const auto * tile = team ? (team->fogOfWarMap[position] ? callback->getTileUnchecked(position) : nullptr)
+			const auto * tile = team ? (team->fogOfWarMap[position] ? sight.tileUnchecked(position) : nullptr)
 				: callback->getTile(position, false);
 			if(!tile)
 			{
@@ -2255,7 +2257,7 @@ bool ExplorerRL::executeContextualAction(const JsonNode & action, int64_t decisi
 			else
 			{
 				const auto start = std::chrono::steady_clock::now();
-				const auto plan = explorer_rl::planRoute(*callback, *hero, destination);
+				const auto plan = explorer_rl::planRoute(*callback, *hero, destination, captureCheck);
 				if(timeoutSeconds > 0 && std::chrono::steady_clock::now() - start > std::chrono::seconds(timeoutSeconds))
 					throw std::runtime_error("Knowledge route planning timed out");
 				steps = plan.steps;

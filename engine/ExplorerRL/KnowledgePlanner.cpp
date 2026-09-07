@@ -55,8 +55,9 @@ uint8_t visitDirections(const CGObjectInstance & object)
 class KnowledgeMap final : public IGameInfoCallback
 {
 public:
-	KnowledgeMap(const CCallback & player, PlayerColor color)
-		: player(player), color(color), size(player.getMapSize()), grid(size.x, size.y, size.z), tiles(size), guards(size)
+	KnowledgeMap(const CCallback & player, PlayerColor color, bool check)
+		: player(player), color(color), sight(player, check), size(player.getMapSize()), grid(size.x, size.y, size.z), tiles(size),
+		guards(size)
 	{
 		// Rock is impassable land: an unknown tile is never a neighbour, never
 		// holds an object and never guards, so nothing behind the fog is read.
@@ -137,7 +138,7 @@ public:
 	bool isVisibleFor(const CGObjectInstance *, PlayerColor) const override { outsideKnowledge("isVisibleFor an object"); }
 	const IGameSettings & getSettings() const override { return player.getSettings(); }
 	int3 getMapSize() const override { return size; }
-	bool isInTheMap(const int3 & position) const override { return player.isInTheMap(position); }
+	bool isInTheMap(const int3 & position) const override { return sight.inTheMap(position); }
 	const TeamState * getTeam(TeamID) const override { outsideKnowledge("getTeam"); }
 
 	const TeamState * getPlayerTeam(PlayerColor other) const override
@@ -231,6 +232,7 @@ public:
 private:
 	const CCallback & player;
 	PlayerColor color;
+	PlayerSight sight; ///< the callback's answers about tiles and objects, read directly
 	int3 size;
 	KnowledgeGrid grid;
 	MapTilesStorage<TerrainTile> tiles; ///< known tiles with only visible objects listed, otherwise rock
@@ -240,12 +242,12 @@ private:
 
 	void capture(const int3 & position)
 	{
-		if(!player.isVisible(position))
+		if(!sight.tileVisible(position))
 		{
 			tiles[position] = unknown;
 			return;
 		}
-		const auto * real = player.getTile(position, false);
+		const auto * real = sight.visibleTile(position);
 		if(!real)
 			throw std::runtime_error("A known tile has no terrain");
 		TerrainTile tile = *real;
@@ -277,7 +279,7 @@ private:
 		const auto found = objects.find(id.getNum());
 		if(found != objects.end())
 			return found->second;
-		const auto * object = playerVisibleObject(player, id);
+		const auto * object = sight.visibleObject(id);
 		if(object)
 			objects.emplace(id.getNum(), object);
 		return object;
@@ -446,14 +448,14 @@ private:
 };
 }
 
-RoutePlan planRoute(const CCallback & player, const CGHeroInstance & hero, const int3 & destination)
+RoutePlan planRoute(const CCallback & player, const CGHeroInstance & hero, const int3 & destination, bool check)
 {
 	if(!player.getPlayerID() || *player.getPlayerID() != hero.getOwner())
 		throw std::logic_error("Knowledge routing requires the owned hero's player callback");
 	RoutePlan plan;
 	if(hero.inBoat())
 		return plan; // sailing is outside the travel modes
-	const KnowledgeMap knowledge(player, hero.getOwner());
+	const KnowledgeMap knowledge(player, hero.getOwner(), check);
 	if(!knowledge.isInTheMap(destination) || destination == hero.visitablePos())
 		throw std::logic_error("Plan only a different destination inside the map");
 	// Fresh paths, storage and configuration per plan: reused nodes keep stale costs.

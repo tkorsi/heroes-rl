@@ -1,9 +1,12 @@
 #pragma once
 
+#include "../../lib/CPlayerState.h"
 #include "../../lib/callback/CCallback.h"
+#include "../../lib/gameState/CGameState.h"
 #include "../../lib/mapObjects/CGHeroInstance.h"
 #include "../../lib/mapObjects/CGTownInstance.h"
 #include "../../lib/mapObjects/army/CStackInstance.h"
+#include "../../lib/mapping/CMap.h"
 #include "../../lib/mapping/TerrainTile.h"
 #include "VisibleState.h"
 
@@ -19,6 +22,122 @@ inline const CGObjectInstance * playerVisibleObject(const CCallback & callback, 
 	const auto * object = callback.getObj(objectID, false);
 	return object && object->ID != Obj::EVENT && callback.isVisible(object) ? object : nullptr;
 }
+
+/// What one player's callback answers about the map (isInTheMap, isVisible and getTile for a tile,
+/// getTileUnchecked, and playerVisibleObject), read from the map and the player's team fog directly. The callback
+/// reaches the map through two virtual calls for every tile, finds the team again for every tile it tests, and
+/// tests an object's whole footprint twice (getObj, then isVisible); a capture asks it about every tile and every
+/// object of the map, a route plan about every tile again. The answers follow CGameState::isVisibleFor line by
+/// line. Only a callback whose player is a valid one, neither neutral nor a spectator, is read directly; any other
+/// is asked. With check, every direct answer is compared with the callback's own.
+class PlayerSight
+{
+public:
+	explicit PlayerSight(const CCallback & callback, bool check = false)
+		: callback(callback), check(check)
+	{
+		const auto player = callback.getPlayerID();
+		if(!player || !player->isValidPlayer() || player->isSpectator())
+			return;
+		color = *player;
+		// The team CGameState::isVisibleFor finds (CGameInfoCallback::getPlayerTeam answers the player's own team
+		// with the same object), and the map MapInfoCallback::isInTheMap and getTile read.
+		team = callback.getPlayerTeam(color);
+		if(team)
+			map = &static_cast<const IGameInfoCallback &>(callback).gameState().getMap();
+	}
+
+	/// MapInfoCallback::isInTheMap
+	bool inTheMap(const int3 & position) const
+	{
+		if(!map)
+			return callback.isInTheMap(position);
+		const bool answer = map->isInTheMap(position);
+		if(check && answer != callback.isInTheMap(position))
+			differs("isInTheMap");
+		return answer;
+	}
+
+	/// CGameInfoCallback::isVisible for a tile: CGameState::isVisibleFor(position, player)
+	bool tileVisible(const int3 & position) const
+	{
+		if(!map)
+			return callback.isVisible(position);
+		const bool answer = map->isInTheMap(position) && team->fogOfWarMap[position];
+		if(check && answer != callback.isVisible(position))
+			differs("isVisible");
+		return answer;
+	}
+
+	/// CGameInfoCallback::getTile(position, false)
+	const TerrainTile * visibleTile(const int3 & position) const
+	{
+		if(!map)
+			return callback.getTile(position, false);
+		const TerrainTile * answer = map->isInTheMap(position) && team->fogOfWarMap[position] ? &map->getTile(position) : nullptr;
+		if(check && answer != callback.getTile(position, false))
+			differs("getTile");
+		return answer;
+	}
+
+	/// CGameInfoCallback::getTileUnchecked
+	const TerrainTile * tileUnchecked(const int3 & position) const
+	{
+		if(!map)
+			return callback.getTileUnchecked(position);
+		const TerrainTile * answer = map->isInTheMap(position) ? &map->getTile(position) : nullptr;
+		if(check && answer != callback.getTileUnchecked(position))
+			differs("getTileUnchecked");
+		return answer;
+	}
+
+	/// playerVisibleObject(callback, id): MapInfoCallback::getObj's object, which CGameInfoCallback::getObj keeps
+	/// when CGameState::isVisibleFor(object, player) says so, then the event test and isVisible, which asks that
+	/// again
+	const CGObjectInstance * visibleObject(ObjectInstanceID id) const
+	{
+		if(!map)
+			return playerVisibleObject(callback, id);
+		const CGObjectInstance * answer = nullptr;
+		if(id.hasValue())
+		{
+			const auto * object = map->getObject(id);
+			if(object && sees(*object) && object->ID != Obj::EVENT)
+				answer = object;
+		}
+		if(check && answer != playerVisibleObject(callback, id))
+			differs("playerVisibleObject");
+		return answer;
+	}
+
+private:
+	const CCallback & callback;
+	bool check;
+	PlayerColor color;
+	const TeamState * team = nullptr;
+	const CMap * map = nullptr;
+
+	/// CGameState::isVisibleFor(object, player) for this player, who is not neutral: an object is seen when it is
+	/// the player's own or when a tile of its footprint is in the map, covered by it and seen
+	bool sees(const CGObjectInstance & object) const
+	{
+		if(color == object.tempOwner)
+			return true;
+		for(int fy = 0; fy < object.getHeight(); ++fy)
+			for(int fx = 0; fx < object.getWidth(); ++fx)
+			{
+				const int3 position = object.anchorPos() + int3(-fx, -fy, 0);
+				if(map->isInTheMap(position) && object.coveringAt(position) && team->fogOfWarMap[position])
+					return true;
+			}
+		return false;
+	}
+
+	[[noreturn]] static void differs(const char * call)
+	{
+		throw std::runtime_error(std::string("Capture check: the player's sight differs from the callback's ") + call);
+	}
+};
 
 /// Terrain and flags of a tile the player sees, from the objects it can see there.
 inline VisibleTile visibleTileFacts(const CCallback & callback, const TerrainTile & tile)

@@ -28780,3 +28780,33 @@ Every `t27` round is below every `t26` round on 53313; on 56880 the ranges overl
 *Assessment.* (a) to (c) are met. The fourteenth comparison runs extended, as registered (list `batch-reg14.list`,
 started 13:34 EET). Before it, one game of each line was profiled alone with `t27` (macOS `sample`, private
 reports `one-stand-t27-53313.txt` and `one-walk-t27-56880.txt`) for the choice of the next slice.
+
+### 2026-12-16 — Slice 13: the map read from the map and the team's fog, not through the callback (registered before it is built)
+
+*Where the time is* (the profiles of one game of each line alone with `t27`, 13:33 EET, before the fourteenth
+comparison). The capture's `readVisibleMap` is 4.9% of the walking game's active samples and 1.2% of the standing
+one's; route planning (`planRoute`) is 8.5% of the walking game. Inside both, much of the time is the callback's
+way to the map rather than the map: `CGameInfoCallback::getObj` and `isVisible` each test an object's whole
+footprint with `CGameState::isVisibleFor`, which finds the player's team again for every tile it tests
+(`isVisibleFor` 27% of `readVisibleMap`, `getObj` 18%), and every bounds test or tile read reaches the map through
+two virtual calls (`isInTheMap` and `getMapConstPtr` together 31% of the pathfinder's `calculatePaths`, which the
+knowledge map answers through the player's callback).
+
+*Hypothesis.* Reading the map and the player's team fog directly, with the callback's answers computed as
+`CGameState::isVisibleFor` computes them, gives the same games with less processor time on the walk line.
+
+*Version `t28`.* The plugin only (the seat is `t27`'s, source `src-t26` with the pool): a class `PlayerSight`
+(`engine/ExplorerRL/VisibleWorld.h`) answers `isInTheMap`, `isVisible` and `getTile` for a tile, `getTileUnchecked`
+and `playerVisibleObject` from the map (`CMap::isInTheMap`, `getTile`, `getObject`) and the team that
+`CGameInfoCallback::getPlayerTeam` gives (the object `CGameState::isVisibleFor` reads), one footprint pass an object
+instead of two; for a callback without a valid player, a neutral one or a spectator it asks the callback. The
+capture's map read and the knowledge map of route planning use it. In the capture check mode
+(`HEROES_CAPTURE_CHECK=1`) every answer it reads directly is compared with the callback's own, and a difference
+stops the game. Built with an engine profile recorded again on the six training games of slice 6
+(`engine-v3.profdata`), runtimes `claude-games10x-v22gen` (instrumented) and `claude-games10x-v22`.
+
+*Acceptance before a comparison:* (a) the six training games give their known digests on the instrumented build;
+(b) the 22 gate games give their known digests with `t28`, plainly and in the check mode; (c) alone, four rounds of
+`t27` and `t28` in the copy path: `t28` at least 2% fewer processor seconds on the walking game 56880 and no more
+on the standing game 53313. *Then* the fifteenth comparison, registered with its list before it runs. *Anything
+else* (a different digest, a check difference) stops the slice until explained.

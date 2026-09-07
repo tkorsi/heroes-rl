@@ -40,6 +40,7 @@ struct RoutePlan
 /// their hidden garrisons. Native movement bonuses, costs, layer transitions
 /// and same-turn landing rules apply. Boats, teleports and implicit spell casts
 /// are outside the travel modes. The caller must hold the game-state read
-/// lock, and handles the hero's own tile and an empty movement pool first.
-RoutePlan planRoute(const CCallback & player, const CGHeroInstance & hero, const int3 & destination);
+/// lock, and handles the hero's own tile and an empty movement pool first. With check, every answer about the
+/// map read directly (PlayerSight) is compared with the callback's own.
+RoutePlan planRoute(const CCallback & player, const CGHeroInstance & hero, const int3 & destination, bool check = false);
 }
