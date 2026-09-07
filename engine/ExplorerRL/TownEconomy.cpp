@@ -24,8 +24,8 @@ namespace
 std::string buildingText(const CBuilding & building, bool description = false)
 {
 	const auto id = description ? building.getDescriptionTextID() : building.getNameTextID();
-	static const std::regex name("building\\.core\\.[A-Za-z][A-Za-z0-9_]{0,63}\\.[A-Za-z][A-Za-z0-9_]{0,63}\\.name");
-	static const std::regex detail("building\\.core\\.[A-Za-z][A-Za-z0-9_]{0,63}\\.[A-Za-z][A-Za-z0-9_]{0,63}\\.description");
+	static const std::regex name("building\\.[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){0,3}\\.[A-Za-z0-9][A-Za-z0-9_]{0,63}\\.[A-Za-z0-9][A-Za-z0-9_]{0,63}\\.name");
+	static const std::regex detail("building\\.[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){0,3}\\.[A-Za-z0-9][A-Za-z0-9_]{0,63}\\.[A-Za-z0-9][A-Za-z0-9_]{0,63}\\.description");
 	// Whether an id matches is a function of the id: each thread remembers the ids it found valid.
 	thread_local std::unordered_set<std::string> validNames, validDetails;
 	auto & valid = description ? validDetails : validNames;

@@ -163,7 +163,7 @@ bool creature(const Token & token)
 	// NewTurnProcessor::createInfoWindow supplies singular names, including
 	// both base and upgraded creatures for Deity of Fire. These are announced
 	// to all interfaces by the native new-week path, not inferred from a map.
-	static const std::regex name("creatures\\.core\\.[A-Za-z][A-Za-z0-9_]{0,63}\\.name\\.singular");
+	static const std::regex name("creatures\\.[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){0,3}\\.[A-Za-z0-9][A-Za-z0-9_]{0,63}\\.name\\.singular");
 	return token.operation == REPLACE_TEXT && std::regex_match(token.text, name);
 }
 
@@ -337,7 +337,7 @@ JsonNode shownComponent(const Component & component)
 
 bool nameToken(const Token & token, const char * prefix)
 {
-	const std::regex pattern(std::string(prefix) + "\\.core\\.[A-Za-z][A-Za-z0-9_]{0,63}\\.name");
+	const std::regex pattern(std::string(prefix) + "\\.[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){0,3}\\.[A-Za-z0-9][A-Za-z0-9_]{0,63}\\.name");
 	return token.operation == REPLACE_TEXT && std::regex_match(token.text, pattern);
 }
 

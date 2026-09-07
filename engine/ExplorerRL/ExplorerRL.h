@@ -214,6 +214,7 @@ private:
 	/// EXPLORER_RL_DELEGATION=native-rules-v1: windows and dialogs the policy's interface has no action for are
 	/// answered by a fixed rule (ExplorerRL::delegate) instead of failing the game; each one is logged with its rule.
 	bool delegation = false;
+	std::string refusalKind; // the kind of the action being executed, for the refusal log (stateMutex)
 	bool armyManagement = false; ///< opt-in protocol-8 explicit army operations and exchange queries
 	bool contextualIssueLockHeld = false; ///< worker thread only, during request()/requestSent()
 	explorer_rl::ContextualState contextState; ///< protected by stateMutex
