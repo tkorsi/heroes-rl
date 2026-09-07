@@ -399,6 +399,9 @@ def worker(config, pipe, trainer):
             # The engine's library is loaded here once, and every copy has it; with 0 each copy loads it itself.
             from .model import native
             native.module().host_preload(str(HostedEnv.library(engine)))
+        if os.environ.get("HEROES_HOSTED_PREPARE", "0") == "1":
+            # And started once: VCMI's start-up up to its library's loading runs here, not in every copy.
+            HostedEnv.prepare(engine, config.state / "engine-profiles" / f"actor-{os.getpid()}")
     else:
         threading.Thread(target=_end_with_trainer, args=(trainer,), daemon=True).start()
     env = (NativeEnv if native_seats(config, engine) else Env)(engine, config.limits)
@@ -442,6 +445,8 @@ def worker(config, pipe, trainer):
         pass  # the pipe closed: the trainer is gone
     finally:
         env.close()
+        if HostedEnv.prepared is not None:
+            shutil.rmtree(HostedEnv.prepared, ignore_errors=True)
 
 
 RENEW_AFTER_DECISIONS = 20_000  # an actor that played a game this long is replaced by a new process

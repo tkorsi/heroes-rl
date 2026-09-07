@@ -7646,6 +7646,38 @@ PyObject *py_host_preload(PyObject *, PyObject *arg) {
     Py_RETURN_NONE;
 }
 
+// host_prepare(library, arguments) -> status: the engine's start-up up to the end of its library's loading, once in
+// this process, on this thread (heroes_vcmi_prepare); every copy made afterwards starts its game's main with the
+// library loaded. 0 when it is loaded. The caller gives the environment and output a game's engine is given.
+PyObject *py_host_prepare(PyObject *, PyObject *args) {
+    const char *path;
+    PyObject *list;
+    if (!PyArg_ParseTuple(args, "sO", &path, &list)) return nullptr;
+    std::vector<std::string> arguments;
+    PyObject *sequence = PySequence_Fast(list, "arguments");
+    if (!sequence) return nullptr;
+    for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(sequence); i++) {
+        const char *text = PyUnicode_AsUTF8(PySequence_Fast_GET_ITEM(sequence, i));
+        if (!text) { Py_DECREF(sequence); return nullptr; }
+        arguments.push_back(text);
+    }
+    Py_DECREF(sequence);
+    void *handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!handle) { PyErr_Format(PyExc_OSError, "%s", dlerror()); return nullptr; }
+    auto entry = (int (*)(int, char **))dlsym(handle, "heroes_vcmi_prepare");
+    if (!entry) { PyErr_Format(PyExc_OSError, "%s has no heroes_vcmi_prepare", path); return nullptr; }
+    std::vector<char *> argv;
+    for (std::string &argument : arguments) argv.push_back(argument.data());
+    argv.push_back(nullptr);
+    int code;
+    Py_BEGIN_ALLOW_THREADS
+    try { code = entry((int)arguments.size(), argv.data()); } catch (...) { code = 70; }
+    std::cout.flush(); std::cerr.flush(); std::clog.flush();
+    fflush(nullptr);
+    Py_END_ALLOW_THREADS
+    return PyLong_FromLong(code);
+}
+
 PyObject *Hosted_start(HostedObject *self, PyObject *args) {  // start(library, arguments): the engine's main, on a thread of its own
     const char *path;
     PyObject *list;
@@ -7793,6 +7825,7 @@ PyMethodDef methods[] = {
     {"guard_supports", py_guard_supports, METH_VARARGS, "guard_supports(producer, the guard's settings...): GuardSupport fields (tests)"},
     {"guard_checks", py_guard_checks, METH_VARARGS, "guard_checks(producer, settings, candidates): supports, permits and movement coordinates (tests)"},
     {"host_preload", py_host_preload, METH_O, "host_preload(library): load the engine's library for hosted games"},
+    {"host_prepare", py_host_prepare, METH_VARARGS, "host_prepare(library, arguments): start the engine's library once for hosted games"},
     {nullptr, nullptr, 0, nullptr}};
 
 PyModuleDef module = {PyModuleDef_HEAD_INIT, "heroes_native", nullptr, -1, methods};

@@ -148,8 +148,39 @@ class Engine:
                                 stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                 start_new_session=True)
 
+    def _profile(self, profile, made=False):
+        """The data and config folders of the VCMI profile ``profile`` and the variables that name it to the engine;
+        unless ``made``, its folders are made and its data linked."""
+        if sys.platform == "darwin":
+            data_root, config_root = profile, profile / "config"
+            environment = {"VCMI_USER_DATA_DIR": str(profile)}
+        else:
+            data_root, config_root = profile / "data" / "vcmi", profile / "config" / "vcmi"
+            environment = {"XDG_DATA_HOME": str(profile / "data"), "XDG_CONFIG_HOME": str(profile / "config"),
+                           "XDG_CACHE_HOME": str(profile / "cache")}
+        if not made:
+            for folder in (data_root / "Maps", config_root):
+                folder.mkdir(parents=True, exist_ok=True)
+            (data_root / "Data").symlink_to(Path(self.data).resolve() / "Data", target_is_directory=True)
+        return data_root, config_root, environment
+
+    def prepare_profile(self, profile):
+        """Make the VCMI profile folder ``profile`` (new) for an engine library started before its games
+        (``heroes.engine.env.HostedEnv.prepare``); return the arguments and variables the start is given. Its
+        settings are a game's (any seed: the library's loading reads none that differs between games), and it holds
+        no map: each game writes its own there (``prepare`` with ``profile``)."""
+        profile = Path(profile).resolve()
+        profile.mkdir(parents=True)
+        (profile / "logs").mkdir()
+        _, config_root, environment = self._profile(profile)
+        (config_root / "settings.json").write_text(json.dumps(self.settings(0), indent=2, sort_keys=True) + "\n")
+        binary = Path(self.binary).resolve()
+        command = [str(binary), "--headless", "--testmap", "Maps/headless.vmap", "--nointro", "--disable-video",
+                   "--logLocation", str(profile / "logs")]
+        return command, environment
+
     def prepare(self, directory, episode, seed, ports=(), game_map=None, sockets=None, players=(0, 1), teacher=False,
-                tables=None):
+                tables=None, profile=None):
         """Make the game's folders in ``directory`` and return the engine's command line and the environment
         variables it is given; ``ports`` are the policy listeners of ``players``, in that order.
 
@@ -163,6 +194,10 @@ class Engine:
         on as well, one per player; an engine that knows them connects there. With ``teacher`` the engine records
         the built-in opponent's army requests (``EXPLORER_RL_TEACHER``, engine patch 0035) in
         ``engine/teacher-p<its player>.jsonl``, shown as the opponent's seat would be shown the map.
+
+        ``profile`` is the VCMI profile folder of an engine whose library this process prepared before the game
+        (``heroes.engine.env.HostedEnv.prepare``, made by ``prepare_profile``): the game's map and settings are
+        written there as well as into the game's own folder, and the engine reads them from there.
         """
         players = tuple(players)
         if players not in ((0, 1), (0,), (1,)) or len(ports) != (0 if tables is not None else len(players)) or (
@@ -174,23 +209,23 @@ class Engine:
         if teacher and self.views:
             raise ValueError("A turned view is not recorded for the built-in opponent")
         directory = Path(directory).resolve()  # the engine runs in its own folder, not ours
+        prepared = None if profile is None else Path(profile).resolve()
         profile, logs, engine = directory / "profile", directory / "logs", directory / "engine"
         for folder in (logs, engine):
             folder.mkdir(parents=True, exist_ok=True)
-        if sys.platform == "darwin":
-            data_root, config_root = profile, profile / "config"
-            environment = {"VCMI_USER_DATA_DIR": str(profile)}
-        else:
-            data_root, config_root = profile / "data" / "vcmi", profile / "config" / "vcmi"
-            environment = {"XDG_DATA_HOME": str(profile / "data"), "XDG_CONFIG_HOME": str(profile / "config"),
-                           "XDG_CACHE_HOME": str(profile / "cache")}
-        for folder in (data_root / "Maps", config_root):
-            folder.mkdir(parents=True, exist_ok=True)
-        (data_root / "Data").symlink_to(Path(self.data).resolve() / "Data", target_is_directory=True)
+        data_root, config_root, environment = self._profile(profile)
         played = self.game_map if game_map is None else game_map
         local_map = data_root / "Maps" / ("headless" + Path(played).suffix.lower())
         shutil.copyfile(played, local_map)
         (config_root / "settings.json").write_text(json.dumps(self.settings(seed), indent=2, sort_keys=True) + "\n")
+        if prepared is not None:  # the engine reads the game's files from the profile its library was started with
+            data_root, config_root, environment = self._profile(prepared, made=True)
+            for stale in (data_root / "Maps").iterdir():  # a new profile holds no map but the game's
+                if stale.name != local_map.name:
+                    stale.unlink()
+            shutil.copyfile(played, data_root / "Maps" / local_map.name)
+            (config_root / "settings.json").write_text(
+                json.dumps(self.settings(seed), indent=2, sort_keys=True) + "\n")
         environment.update({
             "VCMI_EXPERIMENT_DIR": str(engine), "VCMI_EXPERIMENT_NO_CHEATS": "1",
             "EXPLORER_RL_PLAYERS": ",".join(str(player) for player in players), "EXPLORER_RL_EPISODE": str(episode),

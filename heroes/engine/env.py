@@ -897,10 +897,47 @@ class HostedEnv(NativeEnv):
     was read. ``HEROES_HOSTED_ENGINE=1`` asks for it; without it nothing here is used.
     """
     hosted = True
+    prepared = None  # the VCMI profile folder of the engine library this process started before its games (prepare)
 
     def __init__(self, engine, limits=Limits()):
         super().__init__(engine, limits)
         self.started = False
+
+    @staticmethod
+    def prepare(engine, folder):
+        """Start ``engine``'s library in this process once, before the copies that play its games are made
+        (``HEROES_HOSTED_PREPARE=1``): VCMI's start-up up to the end of its library's loading (the filesystem, the
+        settings, the game's content) runs here, and each copy's main starts its game with it loaded. ``folder``
+        (new) becomes the VCMI profile every game of this process reads its map and settings from. The start's
+        output goes to the profile's log; nothing else of this process changes."""
+        from ..model import native
+        folder = Path(folder).resolve()
+        command, environment = engine.prepare_profile(folder)
+        saved = {key: os.environ.get(key) for key in environment}
+        here = os.getcwd()
+        for stream in (sys.stdout, sys.stderr):
+            stream.flush()
+        outputs = os.dup(1), os.dup(2)
+        log = os.open(folder / "logs" / "prepare.log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        try:
+            os.dup2(log, 1)
+            os.dup2(log, 2)
+            os.environ.update(environment)
+            code = native.module().host_prepare(str(HostedEnv.library(engine)), list(command))
+        finally:
+            os.dup2(outputs[0], 1)
+            os.dup2(outputs[1], 2)
+            for descriptor in (*outputs, log):
+                os.close(descriptor)
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+            os.chdir(here)  # the start works in the engine's folder, as a game does
+        if code != 0:
+            raise RuntimeError(f"The engine's library could not be started (status {code}): see {folder / 'logs'}")
+        HostedEnv.prepared = folder
 
     @staticmethod
     def library(engine):
@@ -967,6 +1004,8 @@ class HostedEnv(NativeEnv):
                                       self.limits.max_actions, SETTLE_SECONDS)
         episode, seed, game_map = self._game
         extra = {} if game_map is None else {"game_map": game_map}
+        if HostedEnv.prepared is not None:
+            extra["profile"] = HostedEnv.prepared
         command, environment = self.engine.prepare(self.directory, episode, seed, tables=(game.table(0), game.table(1)),
                                                    **extra)
         self._start(game, command, environment)

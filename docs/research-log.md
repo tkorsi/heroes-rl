@@ -28354,3 +28354,86 @@ twelfth registered comparison (base, `t22`, `t23`, base, `t23`, `t22`; labels `s
 usable and `t23`'s games `t22`'s; expected 2 to 6% fewer processor seconds a game than `t22` on the walk line and 1
 to 3% on the standing line (an actor's preparation is counted in its run). *Anything else* (a different digest, a
 failure) stops the step until explained.
+
+### 2026-12-16 — Slice 8's gates and alone timing: exact; 0.21 to 0.23 s fewer processor seconds in each game's copy
+
+*Implemented* (as registered; working tree on 4a29a1c, source snapshot `src-t23`, runtime `claude-games10x-v20`):
+1. `engine/NativeSession/HostEntry.cpp` exports `heroes_vcmi_prepare(argc, argv)`. Patch 0041 of
+   `clientapp/EntryPoint.cpp` adds `heroesPrepareLibrary`: `main`'s steps up to the end of the library's loading
+   (the working folder, the log at `--logLocation`, `GameLibrary` with its filesystem and settings, the library's
+   loading on a thread of its own, joined), with its log closed afterwards. A `main` after it skips those steps;
+   it lists the mount point `MAPS/` again (each game writes its map after the preparation), loads the settings
+   file again and restores the session values the loading wrote. `tools/prepare_vcmi.py --check` agrees.
+2. The seat's module gains `host_prepare(library, arguments)`, which calls the export without the interpreter's
+   lock. `Engine.prepare_profile(folder)` makes a VCMI profile (the data link, an empty `Maps`, the settings of any
+   game, a log folder) and returns the command and variables; `Engine.prepare(..., profile=folder)` writes the
+   game's map (removing any other) and settings into that profile as well and names it to the engine.
+   `HostedEnv.prepare(engine, folder)` sets the variables, sends the output to `logs/prepare.log`, calls
+   `host_prepare`, restores the variables, the working folder and the output, and fails on a non-zero status;
+   `HostedEnv.run` then passes the folder. `heroes.train.worker` prepares after loading the library when
+   `HEROES_HOSTED_PREPARE=1`, in `state/engine-profiles/actor-<pid>`, and removes the folder when the actor ends.
+   An actor that hosts its games is not renewed after a long game, so it prepares once in its life. The private
+   single-game tool does the same in its copy mode and reports the preparation's seconds and the actor's threads.
+3. Only `EntryPoint.cpp` and the two links were rebuilt (8 s, in the ThinLTO build of `v19`); the runtime was
+   frozen as `claude-games10x-v20`. Version files: `t23` (the switch on) and `t23off` (the same, switch off).
+
+*Tested* (09:35 to 09:51 EET; nothing else of mine running):
+- The scripted tests: 382 passed.
+- The 22 gate games give their known digests played in a copy of a prepared actor: both lists in the plain and
+  the check mode, and the two short games with typed rows off (09:41 to 09:45).
+- Several games for each actor: 24 walk and 24 standing games on four slots (about six games an actor), every one
+  usable and with `t22`'s digests (`w300j-t22`, `s300j-t22`; 09:45 to 09:47).
+- The actor has one thread after its preparation; a process that is copied for each game must.
+- Alone, four rounds of `t22`, `t23off` and `t23` in the copy path (09:47 to 09:51, load average 5 at the start):
+  processor seconds of the game's copy, means of four, with the actor's own in brackets:
+
+| Game | `t22` | `t23off` | `t23` | `t22` − `t23` |
+|---|---|---|---|---|
+| 57027 (walk, 189 decisions, 6 days) | 0.343 (0.03) | 0.340 (0.04) | 0.128 (0.24) | 0.215 |
+| 53313 (standing, 65,299 decisions, truncated) | 7.510 (0.05) | 7.418 (0.05) | 7.203 (0.24) | 0.308 |
+| 56880 (walk, 63,426 decisions, truncated) | 8.918 (0.06) | 8.918 (0.06) | 8.690 (0.25) | 0.228 |
+
+  Every `t23` run is below every `t22` and `t23off` run on all three games, and every digest is the game's own.
+  `t23off` matches `t22` (on 53313 `t22`'s third run, 7.69, is the outlier). Against `t23off` a game's copy
+  saves 0.21 to 0.23 s: 0.11 to 0.12 s of user and 0.10 to 0.11 s of system time. Its page faults do not fall
+  (28,600 against 27,900 on 57027). The preparation takes 0.19 to 0.20 s and adds about 0.2 processor seconds to
+  an actor once; in a run of 300 games on 24 slots that is about 0.016 s a game.
+
+*Assessment.* Every bar registered before the comparison is met (at least 0.1 s on each game). The twelfth
+registered comparison started at 09:51:50 EET.
+
+*Correction to the registration above.* "(56870's line, game 57027: ...)" is a slip: 57027 is a game of the walk
+line's recorded jobs, and "56870's line" means nothing. It should read "(game 57027: ...)".
+
+### 2026-12-16 — Slice 9: torch's tanh and exp as the network's own code, and the map unfolded in blocks (registered before its checks and timing)
+
+*Why.* In the profiles of `t22` (09:18 EET, one game of each line alone) the network's calls of SLEEF's tanh are
+7.9% of a walking game's active samples in the function itself (300 of its 370 samples in the coordinate head,
+which takes the tanh of 32 sums for every cell of the map at each move) and 2.3% of a standing game; exp is 0.4%
+and 0.8%. Each call goes through a pointer into `libtorch_cpu` (`fn_math`), computes four numbers, and loads its
+eleven constants again (148 instructions with two divisions). The map's convolutions spend about 4% of a walking
+game unfolding their input (`convolve`'s own samples and the copies it calls): one copy for every row of the map
+and every tap, about 21,000 copies of one row for the first layer of one map.
+
+*Hypothesis.* The same arithmetic, as code of the network's own file, gives the same games with less processor
+time: the walk line most.
+
+*Version `t24`.* `t23` plus two changes to `heroes/model/fastnet.c` (no engine change; runtime `v20`):
+1. `tanh4_copy` and `exp4_copy`: every instruction of torch 2.9.1's `Sleef_tanhf4_u10` and `Sleef_expf4_u10`
+   (arm64 macOS) written as the intrinsic that compiles to it, in the same order on the same values, so that each
+   result is the same bits. `fn_math` takes them only when the functions it is given are exactly that machine code
+   (148 and 61 words compared); with any other build of torch the pointers are called as before. `tanh_all`
+   computes four groups per pass with the copy; `tanh_remembered` and `sigmoid_all` use the copies too. The switch
+   `HEROES_FASTNET_COPY=0` keeps the pointers (for measuring the copies against them).
+2. The unfold of a convolution's input copies each tap's rows as one block of the input, shifted by the tap's
+   column, and sets to zero the cells the shift brought in from the next row; the rows outside the map are zeros.
+
+*Acceptance before a comparison.* (a) Both copies equal torch's functions for every one of the 2^32 float bit
+patterns (a private harness). (b) The block unfold gives the same unfolded matrix and the same layer as the row
+unfold, bit for bit, for every map size from 1 x 1 to 80 x 80 (a fifth of the sizes above 12 x 12) with both
+layers' channel counts, on random inputs. (c) The scripted tests pass. (d) The 22 gate games give their known
+digests played in a copy of a prepared actor. (e) Alone, four rounds in the copy path: `t24` at least 2% fewer
+processor seconds a game than `t23` on game 56880 and at least 0.5% on 53313. *Then* the thirteenth registered
+comparison (base, `t23`, `t24`, base, `t24`, `t23`; labels `s300l-*` and `w300l-*`): every game usable and `t24`'s
+games `t23`'s; expected 2 to 6% fewer processor seconds a game than `t23` on the walk line and 0.5 to 2% on the
+standing line. *Anything else* stops the step until explained.
