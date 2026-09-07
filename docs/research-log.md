@@ -28899,3 +28899,85 @@ on the binaries, `wine64 --version`). No game, Wine prefix or Wine server was st
   (logs, the battle log, saved games), and the screen. Hidden information must not reach a policy.
 - *Throughput.* Targets A and B are measured only from complete games under the rules above. Nothing is known yet
   about the time of one game; no estimate is made before one is measured.
+
+### 2026-12-16 — HotA feasibility step F1 registered: a research Wine prefix that shows nothing (before the run)
+
+**Built so far** (code in `hota/`, uncommitted at registration): an inventory of the installation (`python3 -m hota
+inventory`: HotA 1.8.1, HD mod defaults version 5008204, `wine-8.0.1 (CrossOverFOSS 23.7.1)`, only the `winemac`
+display driver, 826 game files the game does not write, listing digest `7d514793...`); a read-only check of the
+user's game and busy prefixes (`python3 -m hota check`: at 14:44 the user's prefix server is PID 70014 and the
+user's game PID 70037, working in the installation's folder); an instance builder (`python3 -m hota instance NAME`)
+whose instance `probe1` has its own settings, saves, generated maps and prefix, every other entry a link into the
+installation, and a sandbox profile denying writes into the installation's bundle and the user's support folder and
+all IP traffic; and `hotactl`, a 9 KB Windows console controller (original C in `hota/controller/hotactl.c`,
+compiled by Xcode's clang for `i686-pc-windows-msvc` and linked by `hota/pe.py`) that lists windows, copies a
+window's pixels and sends input through standard Win32 calls. Local tests without Wine (kept out of commits) passed
+6 of 6: the sandbox refused writes into a protected folder, also through a link, and refused a TCP connection to
+a local listener that the same profile without the network rule reached.
+
+**Step F1** (authorized by the user's second message): start Wine once in `probe1`'s new prefix, under its sandbox,
+with the macOS display and sound drivers disabled and the null display driver named in the prefix's registry, and
+run only `hotactl` (`screen`, `windows`, `quit`); no game. Acceptance: (1) the prefix is created inside the
+instance; (2) no process of the run registers as a foreground application (`lsappinfo`) and no window appears;
+(3) `hotactl` answers; (4) the user's prefix server and game keep their PIDs; (5) the installation's listing digest
+is unchanged after the run. A failure of (2), (4) or (5) stops all launches until understood.
+
+**F1 result** (14:50:02 to 14:50:19 EET). Wine created the prefix inside the instance ("configuration ... has been
+updated") and `hotactl` answered after 6 s: screen 1,024 by 768 (the null driver's), no top-level window. No process
+of the run registered with macOS as an application (`lsappinfo` listed only the user's game, PID 70037, and its
+desktop process, as before). The user's server and game kept PIDs 70014 and 70037; the installation's listing
+digest stayed `7d514793...`; the user's own settings files last changed at 14:48:40 and 14:48:42, before the run, by
+the user's game. Wine's mount manager gave the new prefix drive letters for the mounted volumes, as it does for the
+user's prefix; nothing of the research reads them. All five criteria hold.
+
+**Step F2 registered**: start `h3hota HD.exe` in `probe1` (same isolation), list its windows with `hotactl`, copy the
+largest window's pixels every 5 s for a minute through `BitBlt` and through `PrintWindow`, then end the instance's
+own server (`wineserver -k` with its prefix). Acceptance as F1's (2), (4), (5), plus: the game runs at least 30 s,
+and its window is listed. Recorded either way: whether the copies hold a real picture (with the null driver a
+window's drawing may be discarded), the files the game wrote in the instance, sandbox refusals, processor use.
+
+**F2 result** (14:51 to 15:05 EET; five starts of `h3hota HD.exe`, all in research instances, none on the user's
+screen).
+
+- *Starts 1 and 2* (`probe1`) ended by themselves after about 4 s with no window. The first replaced the instance's
+  `hota.ini` by the HD mod's defaults (the file had no `<Version>` line; the builder now writes it). Wine's file
+  trace of the second shows the cause: the game opens `Data\HotA_l_ext.lod` for reading and writing; the sandbox
+  refused the open (the file was a link into the installation), and the game raised four C++ exceptions and ended.
+- *Start 3* (`probe2`, whose two 92-byte archives `HotA_ext.lod` and `HotA_l_ext.lod` are the instance's own: empty
+  archives written from the format, magic `LOD\0`, kind 200, zero entries) ended the same way at the next archive,
+  `HotA_lng.lod`: the engine opens every archive of `Data` for reading and writing. The installed archives keep
+  their install times (8 November 2024 and 25 August 2026), so the user's own game opens them so and never writes.
+- *Change.* The sandbox now lets exactly the 13 installed archives of `Data` (`.lod`, `.snd`, `.vid`) be opened for
+  writing (`file-write-data` on each file); creating, deleting, renaming, or changing their mode or attributes stays
+  refused (local test: 7 of 7 pass, one new). The instance records each archive's size and modification time and
+  every run compares them afterwards; a difference stops all launches. Copying the archives (even as copy-on-write
+  clones) would avoid this exception but is excluded by the user's rule against copying proprietary assets.
+- *Start 4* (`probe3`) ran until stopped after 40 s: the window `Heroes of Might and Magic III: Horn of the Abyss`
+  (class `Heroes III`, 800 by 600 inside an 808 by 646 frame) existed from about 6.7 s after the start and was
+  in front in the instance's desktop; the game used one processor core fully while loading. No research process
+  registered with macOS as an application; the user's server and game kept their PIDs; the listing digest stayed
+  `7d514793...`; no archive changed. The game tried four HTTP connections (`create_netconn failed: 12029`), refused by
+  the sandbox although the instance's settings say `<Update.CheckAtStart> = 0`; the source of these attempts (the HD
+  mod or HotA's own updater) is not yet known.
+- *Copying the picture.* With the null driver, a window keeps its drawing in its own process: a test window of
+  `hotactl` copied its own four colored quarters exactly, but a second process could not copy it (`BitBlt` failed),
+  nor the game's window, nor the screen through the desktop's DC (error 1400); `PrintWindow` gave a black picture.
+  Under this Wine build only the game's own process can read the game's pixels.
+
+**What this means.** A research instance can run the genuine game without appearing on the user's screen or taking
+input, and input can be sent to it, but nothing outside the game process can see what it shows. Navigation of its
+menus and any perception for a neural player need one of: (a) a capture that runs inside the game's process in the
+research instance (for example a library Windows loads into every program through `AppInit_DLLs`, set in the
+instance's own registry; the installation is not changed, and only the window's pixels are read); (b) runs with the
+macOS display driver at times the user names, with windows on the user's screen; (c) a Wine build with an X11 driver
+and a virtual X server, which would have to be downloaded. The choice is the user's; asked on 2026-12-16.
+
+**F2i** (15:12 EET, `probe3`, 66 s, headless): the game took about 10 s of one core to reach its menu (98% for the
+first 10 s), then used 10 to 16% of one core while the menu stood (the HD mod's default `Sys.CPU.SmartReduceUsage =
+1`), with a resident size of 151 MB. No archive changed. These are start-up and idle costs only; nothing about the
+time of a game is known yet.
+
+*Plugins.* `AppInit_DLLs` cannot carry a capture into the game: this Wine's `LoadAppInitDlls` is the stub of upstream
+Wine and no library reads the key. The installed HD mod has its own plugin mechanism (`_HD3_Data\Packs\<name>\*.dll`,
+the launcher's "Plugins" list); a capture plugin placed in a research instance's own `_HD3_Data` would leave the
+installation unchanged. Nothing of the kind is built or run until the user chooses how instances may see the game.
