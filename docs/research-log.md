@@ -28511,3 +28511,31 @@ an hour (processor seconds a game, system share, processors in use):
 **Assessment.** Slice 8 is exact and saves 1.5% and 5.3% of a game's processor time against `t22`, inside the
 registered range on both lines. It stays in the product: `t23` is the fastest confirmed version, 2.39 and 4.84
 times the base. The goal of 10 is not met. Slice 9's checks started when the batch ended.
+
+### 2026-12-16 — Slice 10's row check fails: Accelerate's products depend on their number of rows; the slice revised to tanh on the chosen rows only
+
+**What ran** (11:06:05, in the chain of slice 9's checks; private `tool/mathcopy/rows.c`). Acceptance (a) of slice
+10: 1,920 subsets of calls of 1 to 20,736 rows, 1,687,087 rows compared with their rows in the whole call. The
+first layer differs on 1,519 rows and the second on 1,322; a closer look (same check, counted by size) finds
+differences already for one row taken out of a call of two. Accelerate's `sgemm` gives a row bits that depend on
+the size of the call (or the row's place in it), so a head over the permitted cells alone is not the whole map's
+head. **Acceptance (a) fails: the slice as registered is not built.**
+
+**Revision (version `t25` as before).** Both products run over every cell, as now; only the tanh between them is
+computed on the rows of the cells the walk may choose. Each output of the second product reads its own row only,
+and every call has the size and every row the place of the whole computation. The question that decided the
+revision was checked *before* this registration (11:10, private `tool/mathcopy/partial.c`): 17 sizes from 1 to
+20,736 rows, three inputs each, 24 subsets of each (a random share of the rows from 0 to 100%), the skipped rows
+keeping their sums or overwritten with large values, infinities or NaN: 1,224 partial heads, 1,779,656 chosen rows
+compared with the whole head, **0 differ**. In the walk line's profile, tanh is 300 of the head's 387 samples; the
+saving depends on the share of the map the walk may choose. The seat passes the chosen cells as a mask (a cell
+listed twice gets one tanh). `HEROES_COORDINATE_SUBSET=0` computes the whole head as before, and with
+`HEROES_CAPTURE_CHECK=1` the seat also computes the whole head at every such step and stops the game if any chosen
+cell's logit differs in a single bit.
+
+*Acceptance (revised).* (a) The check above. (b) The scripted tests pass. (c) The 22 gate games give their known
+digests, plainly and in the check mode. (d) Alone, four rounds in the copy path: `t25` at least 2% fewer
+processor seconds a game than `t24` on game 56880 and no more than 0.5% more on 53313. *Then* the fourteenth
+registered comparison (base, `t24`, `t25`, base, `t25`, `t24`; labels `s300m-*` and `w300m-*`) after the
+thirteenth: every game usable and `t25`'s games `t24`'s; expected 2 to 5% fewer processor seconds a game than
+`t24` on the walk line and less than 1% on the standing line. *Anything else* stops the step until explained.
