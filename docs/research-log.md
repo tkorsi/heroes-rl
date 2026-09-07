@@ -28677,3 +28677,39 @@ seconds a game, system share, processors in use):
 **Assessment.** Slice 10 is exact and saves 3.2% of a walking game's processor time and 0.3% of a standing game's
 against `t23`, inside the registered ranges. It stays in the product: `t25` is the fastest confirmed version, 2.39
 and 4.97 times the base in this batch. The goal of 10 is not met. Slice 11's checks started when the batch ended.
+
+### 2026-12-16 — Slice 12: VCMI's bonus lists regenerated without quadratic moves (registered before it is built)
+
+*Why.* In the `t22` profiles VCMI's bonus system (`getAllBonuses` with what it calls) is 10.1% of the standing
+game's active samples and 6.8% of the walking game's. Its own hottest instructions (48 of its 138 own samples
+standing, about 20 of 105 walking) are one loop: the inlined `erase` of one element in
+`CBonusSystemNode::limitBonuses`, which erases every decided bonus from the front of the undecided list, so a list
+of n bonuses takes about n²/2 moves at each regeneration (the erase takes an `int` position, as only that call
+does). `BonusList::stackBonuses` removes non-stacking bonuses the same way, and `getAllBonusesRec` copies every
+bonus once more at each level of the tree.
+
+*Change* (patch 0042, `lib/bonuses/CBonusSystemNode.cpp` and `lib/bonuses/BonusList.cpp`). `limitBonuses` decides
+the undecided bonuses in their order as before, but a decided bonus leaves a gap, closed before a limiter is asked
+and at the end of each pass: every limiter is given the accepted list and the undecided list that erasing each
+decided bonus gave, and every pass decides as it did. `stackBonuses` keeps the bonuses in one pass, comparing each
+with the bonus kept before it, as the erasing loop did. `getAllBonusesRec` appends the parents' and the node's own
+bonuses to the caller's list and replaces there each one with an updater by its updated bonus, in the same order.
+The lists, and the limiters' and updaters' calls, are the same by construction; only the moving of the lists is
+less. The limiters that read the undecided list (`HasAnotherBonusLimiter`, `TerrainLimiter`, `HasChargesLimiter`)
+only ask whether one of its bonuses matches, but the list they are given is kept exact regardless.
+
+*Build.* The engine's profile is recorded again, since a profile-guided build treats a function whose profile is
+out of date as unprofiled: the instrumented folder `vcmi/build-pgogen` with the patches through 0042 (runtime
+`claude-games10x-v21gen`); the six training games of slice 6 (standing 53285, 53359 and 53470; walk 56911, 56985
+and 57096) played alone, merged into `games-10x/pgo/engine-v2.profdata`; then `vcmi/build-lto` with that profile
+(runtime `claude-games10x-v21`). Version `t27` is `t26` on runtime `claude-games10x-v21` (`t25` on it if slice 11
+is not adopted).
+
+*Acceptance.* (a) The six training games give their known digests under instrumentation. (b) The 22 gate games
+give their known digests with `t27`, plainly and in the check mode. (c) Alone, four rounds of `t26` and `t27`
+(the same allocator): `t27` at least 1.5% fewer processor seconds on 53313 and no more on 56880. *Then* the
+fourteenth comparison, extended: base, `t25`, `t26`, `t27`, base, `t27`, `t26`, `t25` on each line (labels
+`s300m-*` and `w300m-*`); every game usable and the games of `t26` and `t27` `t25`'s; expected for `t27` 1.5 to
+3% fewer processor seconds a game than `t26` on the standing line and up to 2% on the walk line, and for `t26` what
+slice 11 registered. If slice 12 is not ready or fails (a) to (c), the fourteenth comparison runs as slice 11
+registered it. *Anything else* stops the step until explained.
