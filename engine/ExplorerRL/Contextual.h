@@ -26,13 +26,13 @@ struct VisibleMap
 {
 	struct Tile
 	{
-		int x, y, terrain, road;
+		int x, y, z, terrain, road;
 		bool blocked, visitable;
 		bool operator==(const Tile &) const = default;
 	};
 	struct Object
 	{
-		int id, x, y, kind, subtype;
+		int id, x, y, z, kind, subtype;
 		int owner; ///< 0 self, 1 opponent, 2 neutral: the relative owner the policy is told
 		/// A neutral stack's size band as its hover text names it (CCreature::CreatureQuantityId, 1 "few" to 9
 		/// "legion") when EXPLORER_RL_STACK_SIZE=1, else 0 and not written.
@@ -43,7 +43,7 @@ struct VisibleMap
 		int threat = 0;
 		bool operator==(const Object &) const = default;
 	};
-	std::vector<Tile> tiles; ///< row by row, as the observation lists them
+	std::vector<Tile> tiles; ///< level by level and row by row, as the observation lists them
 	std::vector<Object> objects; ///< in the order their tiles were met
 	bool operator==(const VisibleMap &) const = default;
 };

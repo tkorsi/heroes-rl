@@ -35,7 +35,14 @@ class Engine:
     interface: str = contract.EXPANDED_ENVIRONMENT
     army_information: str | None = contract.OWN_ARMY_INFORMATION
     equipment_policy: str | None = "no-artifacts-v1"
+    # "native-rules-v1": windows and dialogs the interface has no action for get the plugin's fixed answers (a
+    # teleporter's exit is the engine's, other windows close, unreadable dialogs are declined), each logged by the
+    # engine as "Experiment delegated: player=P day=D rule=R"; None fails the game on them, as training requires.
+    delegation: str | None = None
     replay_ledger: bool = False  # let the engine write its replay ledger: 130 KB per decision that training never reads
+    # Without the ledger, still let the server write its replay log (engine/replay.jsonl): both seats' requests and the
+    # engine's digest after each, all a replay needs (vcmireplay), at about 0.5 KB per request.
+    replay_log: bool = False
     # Players shown the map mirrored left to right (EXPLORER_RL_MIRROR_<player>=1): every x the engine shows them is
     # width - 1 - x, and an x they name is mapped back. On a mirror-symmetric map both seats then see the world from
     # the same side, so what one learns serves the other.
@@ -78,6 +85,15 @@ class Engine:
     hero_threats: bool = False
     # And each visible neutral town's, for the guard's towns rule (EXPLORER_RL_TOWN_THREAT=1), the same way.
     town_threats: bool = False
+    # The HotA path (2026-12-16): a mod folder (the community port) linked into each profile's Mods and named, with
+    # VCMI's own "vcmi", in the profile's modSettings.json, so the worker loads it with its default submods. None
+    # keeps the base game alone, as every earlier path had it.
+    mods: Path | None = None
+    # StartInfo's difficulty (settings general.lastDifficulty): 0 (Pawn) on the legacy paths, whose built-in opponent
+    # (engine patch 0023) requires it; 4 (King) for the HotA path's built-in seats.
+    difficulty: int = 0
+    # The built-in adventure AI of every seat the policy does not play.
+    adventure_ai: str = "Nullkiller"
 
     def check(self):
         """Fail early, with the path, when the runtime is not where the configuration says."""
@@ -88,6 +104,12 @@ class Engine:
             raise FileNotFoundError(f"Original game assets not found: {Path(self.data) / 'Data'}")
         if not Path(self.game_map).is_file():
             raise FileNotFoundError(f"Map not found: {self.game_map}")
+        if self.mods is not None and not (Path(self.mods) / "mod.json").is_file():
+            raise FileNotFoundError(f"Mod folder without mod.json: {self.mods}")
+        if type(self.difficulty) is not int or not 0 <= self.difficulty <= 4:
+            raise ValueError(f"Difficulty is 0 (Pawn) to 4 (King): {self.difficulty}")
+        if self.delegation not in (None, "native-rules-v1"):
+            raise ValueError(f"Unknown delegation rules: {self.delegation}")
         if self.mirrored and self.seat_relative:
             raise ValueError("Mirror fixed players or mirror seats by their start, not both")
         if (self.mirrored or self.seat_relative) and not mirrors(binary):
@@ -130,9 +152,9 @@ class Engine:
         if self.equipment_policy is not None:
             server["experimentEquipmentPolicy"] = self.equipment_policy
         return {
-            "general": {"lastDifficulty": 0, "music": 0, "sound": 0},
+            "general": {"lastDifficulty": self.difficulty, "music": 0, "sound": 0},
             "server": server,
-            "ai": {"adventureEnemyAI": "Nullkiller", "adventureAlliedAI": "Nullkiller",
+            "ai": {"adventureEnemyAI": self.adventure_ai, "adventureAlliedAI": self.adventure_ai,
                    "combatEnemyAI": "BattleAI", "combatAlliedAI": "BattleAI", "combatNeutralAI": "BattleAI"},
             # Outcomes are read from info-level log lines; trace logging is far slower.
             "logging": {"loggers": [{"domain": "global", "level": "info"}, {"domain": "rng", "level": "info"}]},
@@ -162,6 +184,13 @@ class Engine:
             for folder in (data_root / "Maps", config_root):
                 folder.mkdir(parents=True, exist_ok=True)
             (data_root / "Data").symlink_to(Path(self.data).resolve() / "Data", target_is_directory=True)
+            if self.mods is not None:
+                mods = Path(self.mods).resolve()
+                (data_root / "Mods").mkdir()
+                (data_root / "Mods" / mods.name).symlink_to(mods, target_is_directory=True)
+                # Unnamed submods take the mod's own defaults (active unless keepDisabled): VCMI's ModManager.
+                (config_root / "modSettings.json").write_text(json.dumps(
+                    {"activePreset": "default", "presets": {"default": {"mods": ["vcmi", mods.name]}}}, indent=2) + "\n")
         return data_root, config_root, environment
 
     def prepare_profile(self, profile):
@@ -256,11 +285,15 @@ class Engine:
             environment["EXPLORER_RL_BUILTIN_OPPONENT"] = BUILTIN_OPPONENT
         if not self.replay_ledger:
             environment["VCMI_EXPERIMENT_LEDGER"] = "0"
-            # Nor the server's replay log: the recorder then keeps only the counts its shutdown reads. A game's
-            # files are removed when it ends unless they are kept, and the log is only read from kept games.
-            environment["VCMI_EXPERIMENT_REPLAY_LOG"] = "0"
+            # Nor the server's replay log, unless asked for: the recorder then keeps only the counts its shutdown
+            # reads. A game's files are removed when it ends unless they are kept, and the log is only read from kept
+            # games.
+            if not self.replay_log:
+                environment["VCMI_EXPERIMENT_REPLAY_LOG"] = "0"
         if self.army_information is not None:
             environment["EXPLORER_RL_ARMY_INFORMATION"] = self.army_information
+        if self.delegation is not None:
+            environment["EXPLORER_RL_DELEGATION"] = self.delegation
         for player in own_start_on_right(played) if self.seat_relative else self.mirrored:
             if player in players:  # the built-in opponent reads the engine's own map
                 environment[f"EXPLORER_RL_MIRROR_{player}"] = "1"

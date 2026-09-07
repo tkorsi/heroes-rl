@@ -636,7 +636,7 @@ JsonNode normalizeNotice(EInfoWindowMode mode, const MetaString & text,
 				supported = true;
 	// CGameHandler::giveHeroExperience: the recipient's current owned heroes,
 	// including recruits. A syntactically valid name alone grants no visibility.
-	static const std::regex heroName("hero\\.core\\.[A-Za-z][A-Za-z0-9_]{0,63}\\.name");
+	static const std::regex heroName("hero\\.[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){0,3}\\.[A-Za-z0-9][A-Za-z0-9_]{0,63}\\.name");
 	if(mode == EInfoWindowMode::MODAL && tokens.size() == 2 && components.empty()
 		&& exact(tokens[0], APPEND_LOCAL, "core.genrltxt.1") && tokens[1].operation == REPLACE_TEXT
 		&& std::regex_match(tokens[1].text, heroName)

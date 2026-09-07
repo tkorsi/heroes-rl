@@ -1,0 +1,51 @@
+diff --git a/AI/Nullkiller2/Analyzers/HeroManager.cpp b/AI/Nullkiller2/Analyzers/HeroManager.cpp
+--- a/AI/Nullkiller2/Analyzers/HeroManager.cpp
++++ b/AI/Nullkiller2/Analyzers/HeroManager.cpp
+@@ -133,7 +133,7 @@
+ 	logAi->trace("HeroManager::update Max number of main heroes (globalMainCount) is %d", globalMainCount);
+ 
+ 	std::sort(myHeroes.begin(), myHeroes.end(), scoreSort);
+-	heroToRoleMap.clear();
++	std::map<HeroPtr, HeroRole> roles;
+ 
+ 	for(const auto hero : myHeroes)
+ 	{
+@@ -149,9 +149,11 @@
+ 			role = globalMainCount-- > 0 ? MAIN : SCOUT;
+ 		}
+ 
+-		heroToRoleMap[heroPtr] = role;
++		roles[heroPtr] = role;
+ 		logAi->trace("HeroManager::update Hero %s has role %s", heroPtr.nameOrDefault(), role == MAIN ? "main" : "scout");
+ 	}
++	std::unique_lock lock(heroToRoleMutex);
++	heroToRoleMap.swap(roles);
+ }
+ 
+ HeroRole HeroManager::getHeroRoleOrDefaultInefficient(const  CGHeroInstance * hero) const
+@@ -162,9 +164,9 @@
+ // TODO: Mircea: Do we need this map on HeroPtr or is enough just on hero?
+ HeroRole HeroManager::getHeroRoleOrDefault(const HeroPtr & heroPtr) const
+ {
+-	if(heroToRoleMap.find(heroPtr) != heroToRoleMap.end())
+-		return heroToRoleMap.at(heroPtr);
+-	return HeroRole::SCOUT;
++	std::shared_lock lock(heroToRoleMutex);
++	const auto found = heroToRoleMap.find(heroPtr);
++	return found != heroToRoleMap.end() ? found->second : HeroRole::SCOUT;
+ }
+ 
+ int HeroManager::selectBestSkillIndex(const HeroPtr & heroPtr, const std::vector<SecondarySkill> & skills) const
+diff --git a/AI/Nullkiller2/Analyzers/HeroManager.h b/AI/Nullkiller2/Analyzers/HeroManager.h
+--- a/AI/Nullkiller2/Analyzers/HeroManager.h
++++ b/AI/Nullkiller2/Analyzers/HeroManager.h
+@@ -45,6 +45,9 @@
+ 	CCallback * cc; //this is enough, but we downcast from CCallback
+ 	const Nullkiller * aiNk;
+ 	std::map<HeroPtr, HeroRole> heroToRoleMap; // can get out of sync with cc->getHeroesInfo() and include lost heroes
++	/// A level-up's answer (AIGateway::heroGotLevel) rebuilds the map on another thread while the turn's parallel
++	/// decomposition reads it: readers share this lock, update() swaps a map it built aside under it alone.
++	mutable std::shared_mutex heroToRoleMutex;
+ 	std::map<ObjectInstanceID, float> knownFightingStrength;
+ 
+ public:

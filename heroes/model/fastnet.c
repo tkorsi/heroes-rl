@@ -51,10 +51,11 @@ typedef struct {
     long used, capacity;
     float *work;            /* scratch for the map, sequences and the heads */
     long work_size;
-    /* the map's layers as last computed for each of two callers (fn_map_use): each layer's sums before tanh and
-     * after it, so a group of four sums equal to the last ones takes the last tanh instead of computing it */
-    float *map_cache[2];
-    long map_cache_cells[2];
+    /* the map's layers as last computed for each of two callers (fn_map_use) and each of two map levels: each
+     * layer's sums before tanh and after it, so a group of four sums equal to the last ones takes the last tanh
+     * instead of computing it */
+    float *map_cache[4];
+    long map_cache_cells[4];
     int map_which;
 } Net;
 
@@ -81,7 +82,7 @@ Net *fn_create(long capacity) {
 void fn_destroy(Net *net) {
     if (!net) return;
     for (int i = 0; i < P_COUNT; i++) free(net->p[i]);
-    free(net->map_cache[0]); free(net->map_cache[1]);
+    for (int i = 0; i < 4; i++) free(net->map_cache[i]);
     free(net->arena); free(net->work); free(net);
 }
 
@@ -415,61 +416,76 @@ static void convolve(const float *input, long channels, long width, long height,
 }
 
 /* The map: per cell a terrain and a road number (each already raised by one, 0 for a cell not seen) and five
- * flags; the objects seen, each with its 67 attributes and its cell. Fills ``cells`` (cells x 16) and returns
- * the slot of the map's summary, or -1 when the arena or memory is exhausted. */
+ * flags; the objects seen, each with its 67 attributes and its cell. A map of two levels lists its cells level
+ * after level (cell (x, y, z) at (z * height + y) * width + x); each level goes through both layers alone, as a
+ * batch of levels goes through torch's, and the summary is the mean of the levels' summaries (one level: its
+ * own). Fills ``cells`` (levels x height x width x 16) and returns the slot of the map's summary, or -1 when the
+ * arena or memory is exhausted. */
 long fn_map(Net *net, const int *terrain, const int *road, const float *flags, const float *attributes,
-            const int *object_cells, long objects, long width, long height, float *cells) {
+            const int *object_cells, long objects, long width, long height, long levels, float *cells) {
     const long count = width * height;
+    if (levels < 1 || levels > 2) return -1;
     if (net->used >= net->capacity) return -1;
     /* work: the objects' encodings, the grid and both layers channel after channel, the unfolded input */
     if (room(net, objects * 16 + count * (33 + 16 + 16 + 9 * 33))) return -1;
     float *encoded = net->work, *grid = encoded + objects * 16, *first = grid + count * 33, *second = first + count * 16,
           *unfolded = second + count * 16;
-    memset(grid + 12 * count, 0, (size_t)(16 * count) * sizeof(float));
-    for (long i = 0; i < count; i++) {
-        const float *ground = net->p[P_TERRAIN] + (long)terrain[i] * 8, *path = net->p[P_ROAD] + (long)road[i] * 4;
-        for (long c = 0; c < 8; c++) grid[c * count + i] = ground[c];
-        for (long c = 0; c < 4; c++) grid[(8 + c) * count + i] = path[c];
-        for (long c = 0; c < 5; c++) grid[(28 + c) * count + i] = flags[i * 5 + c];
-    }
     if (objects) {
         affine_rows(net->p[P_OBJECT_W], net->p[P_OBJECT_B], attributes, objects, 16, 67, encoded);
         tanh_all(encoded, objects * 16);
-        for (long k = 0; k < objects; k++)
-            for (long j = 0; j < 16; j++) grid[(12 + j) * count + object_cells[k]] += encoded[k * 16 + j];
     }
-    /* each layer's sums and tanh as this caller's last map had them (count * 16 numbers each, four arrays) */
-    const int which = net->map_which;
-    int known = net->map_cache[which] != NULL && net->map_cache_cells[which] == count;
-    if (!known) {  /* another size, or nothing yet: every group is computed and remembered */
-        free(net->map_cache[which]);
-        net->map_cache[which] = malloc((size_t)(count * 16 * 4) * sizeof(float));
-        net->map_cache_cells[which] = 0;
-    }
-    float *cache = net->map_cache[which];
-    convolve(grid, 33, width, height, net->p[P_CONV1_W], net->p[P_CONV1_B], unfolded, first,
-             cache, cache ? cache + count * 16 : NULL, known);
-    convolve(first, 16, width, height, net->p[P_CONV2_W], net->p[P_CONV2_B], unfolded, second,
-             cache ? cache + count * 32 : NULL, cache ? cache + count * 48 : NULL, known);
-    if (cache) net->map_cache_cells[which] = count;
-    for (long i = 0; i < count; i++)
-        for (long c = 0; c < 16; c++) cells[i * 16 + c] = second[c * count + i];
-    /* the summary: every channel averaged over a 4 x 4 grid of regions, then one layer */
-    float pooled[256];
-    for (long c = 0; c < 16; c++)
-        for (long i = 0; i < 4; i++) {
-            const long y0 = (i * height) / 4, y1 = ((i + 1) * height + 3) / 4;
-            for (long j = 0; j < 4; j++) {
-                const long x0 = (j * width) / 4, x1 = ((j + 1) * width + 3) / 4;
-                float sum = 0.0f;
-                for (long y = y0; y < y1; y++)
-                    for (long x = x0; x < x1; x++) sum += second[(c * height + y) * width + x];
-                pooled[c * 16 + i * 4 + j] = sum / (float)(x1 - x0) / (float)(y1 - y0);
-            }
-        }
     float *out = slot(net, net->used);
-    affine_rows(net->p[P_GLOBAL_W], net->p[P_GLOBAL_B], pooled, 1, F, 256, out);
-    tanh_all(out, F);
+    for (long level = 0; level < levels; level++) {
+        const long offset = level * count;
+        memset(grid + 12 * count, 0, (size_t)(16 * count) * sizeof(float));
+        for (long i = 0; i < count; i++) {
+            const float *ground = net->p[P_TERRAIN] + (long)terrain[offset + i] * 8,
+                        *path = net->p[P_ROAD] + (long)road[offset + i] * 4;
+            for (long c = 0; c < 8; c++) grid[c * count + i] = ground[c];
+            for (long c = 0; c < 4; c++) grid[(8 + c) * count + i] = path[c];
+            for (long c = 0; c < 5; c++) grid[(28 + c) * count + i] = flags[(offset + i) * 5 + c];
+        }
+        for (long k = 0; k < objects; k++) {
+            const long cell = object_cells[k] - offset;
+            if (cell < 0 || cell >= count) continue;  /* on the other level */
+            for (long j = 0; j < 16; j++) grid[(12 + j) * count + cell] += encoded[k * 16 + j];
+        }
+        /* each layer's sums and tanh as this caller's last map of this level had them (count * 16 numbers each,
+         * four arrays) */
+        const int which = net->map_which * 2 + (int)level;
+        int known = net->map_cache[which] != NULL && net->map_cache_cells[which] == count;
+        if (!known) {  /* another size, or nothing yet: every group is computed and remembered */
+            free(net->map_cache[which]);
+            net->map_cache[which] = malloc((size_t)(count * 16 * 4) * sizeof(float));
+            net->map_cache_cells[which] = 0;
+        }
+        float *cache = net->map_cache[which];
+        convolve(grid, 33, width, height, net->p[P_CONV1_W], net->p[P_CONV1_B], unfolded, first,
+                 cache, cache ? cache + count * 16 : NULL, known);
+        convolve(first, 16, width, height, net->p[P_CONV2_W], net->p[P_CONV2_B], unfolded, second,
+                 cache ? cache + count * 32 : NULL, cache ? cache + count * 48 : NULL, known);
+        if (cache) net->map_cache_cells[which] = count;
+        for (long i = 0; i < count; i++)
+            for (long c = 0; c < 16; c++) cells[(offset + i) * 16 + c] = second[c * count + i];
+        /* the summary: every channel averaged over a 4 x 4 grid of regions, then one layer */
+        float pooled[256], summary[F];
+        for (long c = 0; c < 16; c++)
+            for (long i = 0; i < 4; i++) {
+                const long y0 = (i * height) / 4, y1 = ((i + 1) * height + 3) / 4;
+                for (long j = 0; j < 4; j++) {
+                    const long x0 = (j * width) / 4, x1 = ((j + 1) * width + 3) / 4;
+                    float sum = 0.0f;
+                    for (long y = y0; y < y1; y++)
+                        for (long x = x0; x < x1; x++) sum += second[(c * height + y) * width + x];
+                    pooled[c * 16 + i * 4 + j] = sum / (float)(x1 - x0) / (float)(y1 - y0);
+                }
+            }
+        affine_rows(net->p[P_GLOBAL_W], net->p[P_GLOBAL_B], pooled, 1, F, 256, level ? summary : out);
+        tanh_all(level ? summary : out, F);
+        /* torch's mean over two levels: their sum, halved (exact for a power of two) */
+        if (level)
+            for (long c = 0; c < F; c++) out[c] = (out[c] + summary[c]) / 2.0f;
+    }
     return net->used++;
 }
 

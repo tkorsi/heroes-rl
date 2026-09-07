@@ -391,7 +391,7 @@ namespace
 JsonNode tileJson(const explorer_rl::VisibleMap::Tile & tile, const explorer_rl::ContextualState & state)
 {
 	JsonNode item;
-	item["position"] = coordinates(state.shown(int3(tile.x, tile.y, 0)));
+	item["position"] = coordinates(state.shown(int3(tile.x, tile.y, tile.z)));
 	item["terrain"].Integer() = tile.terrain;
 	item["road"].Integer() = tile.road;
 	item["blocked"].Bool() = tile.blocked;
@@ -407,7 +407,7 @@ void writeObjects(JsonNode & observation, const explorer_rl::VisibleMap & map, e
 	{
 		JsonNode entry;
 		entry["handle"].String() = state.handle(object.id);
-		entry["position"] = coordinates(state.shown(int3(object.x, object.y, 0)));
+		entry["position"] = coordinates(state.shown(int3(object.x, object.y, object.z)));
 		entry["kind"].Integer() = object.kind;
 		entry["subtype"].Integer() = object.subtype;
 		entry["owner"].String() = object.owner == 0 ? "self" : object.owner == 1 ? "opponent" : "neutral";
@@ -438,7 +438,8 @@ bool writeMapChange(JsonNode & observation, const explorer_rl::VisibleMap & prev
 	if(previous.tiles.size() != map.tiles.size())
 		return false;
 	for(size_t index = 0; index < map.tiles.size(); ++index)
-		if(previous.tiles[index].x != map.tiles[index].x || previous.tiles[index].y != map.tiles[index].y)
+		if(previous.tiles[index].x != map.tiles[index].x || previous.tiles[index].y != map.tiles[index].y
+			|| previous.tiles[index].z != map.tiles[index].z)
 			return false;
 	auto & changes = observation["tile_changes"].Vector();
 	for(size_t index = 0; index < map.tiles.size(); ++index)
@@ -452,7 +453,7 @@ bool writeMapChange(JsonNode & observation, const explorer_rl::VisibleMap & prev
 void ExplorerRL::readVisibleMap(explorer_rl::VisibleMap & map)
 {
 	const auto size = callback->getMapSize();
-	map.tiles.reserve((size_t)size.x * (size_t)size.y);
+	map.tiles.reserve((size_t)size.x * (size_t)size.y * (size_t)size.z);
 	// per object id: whether it was met on a visitable tile, and what playerVisibleObject answered (by id, flat)
 	std::vector<char> seen;
 	// A capture runs after every pack and reads every tile. Whether the player sees a tile is its team's fog
@@ -489,10 +490,12 @@ void ExplorerRL::readVisibleMap(explorer_rl::VisibleMap & map)
 	{
 		return std::any_of(objects.begin(), objects.end(), [&](const auto id) { return visibleObject(id) != nullptr; });
 	};
+	// The surface, then the underground on a map that has one: the order of the cells (policy.cell_index).
+	for(int z = 0; z < size.z; ++z)
 	for(int y = 0; y < size.y; ++y)
 		for(int x = 0; x < size.x; ++x)
 		{
-			const int3 position(x, y, 0);
+			const int3 position(x, y, z);
 			// getTile answers for a visible tile only; it tests what isVisible tests.
 			const auto * tile = team ? (team->fogOfWarMap[position] ? sight.tileUnchecked(position) : nullptr)
 				: callback->getTile(position, false);
@@ -504,7 +507,7 @@ void ExplorerRL::readVisibleMap(explorer_rl::VisibleMap & map)
 			}
 			const explorer_rl::VisibleTile facts{tile->getTerrainID().getNum(), anyVisible(tile->blockingObjects),
 				anyVisible(tile->visitableObjects)};
-			map.tiles.push_back({x, y, facts.terrain, tile->getRoadID().getNum(), facts.blocked, facts.visitable});
+			map.tiles.push_back({x, y, z, facts.terrain, tile->getRoadID().getNum(), facts.blocked, facts.visitable});
 			for(const auto id : tile->visitableObjects)
 			{
 				const auto * object = visibleObject(id);
@@ -529,7 +532,7 @@ void ExplorerRL::readVisibleMap(explorer_rl::VisibleMap & map)
 				const auto owner = object->getOwner();
 				const auto [quantity, threat] = armyFields(*object, stackSizes, threatLevels, strongestHero);
 				// This is a visible visitable tile, never an unseen footprint anchor.
-				map.objects.push_back({id.getNum(), x, y, object->ID.getNum(), object->subID.getNum(),
+				map.objects.push_back({id.getNum(), x, y, z, object->ID.getNum(), object->subID.getNum(),
 					owner == playerID ? 0 : owner.isValidPlayer() ? 1 : 2, quantity, threat});
 			}
 		}
@@ -657,8 +660,8 @@ std::optional<explorer_rl::ViewPrint> ExplorerRL::mapViewPrint(explorer_rl::Visi
 	// in it whether or not this interface reports them: a print may differ where
 	// the views do not, never the other way.
 	const auto size = callback->getMapSize();
-	if(size.z != 1 || size.x <= 0 || size.y <= 0)
-		throw std::runtime_error("Contextual interface requires one map level");
+	if(size.z < 1 || size.z > 2 || size.x <= 0 || size.y <= 0)
+		throw std::runtime_error("Contextual interface reads one or two map levels");
 	explorer_rl::ViewPrint print;
 	bool accepted = true;
 	const auto stacks = [&](const CArmedInstance & object)
@@ -969,8 +972,8 @@ JsonNode ExplorerRL::contextualObservation(explorer_rl::VisibleMap & map, bool m
 	// The tiles and objects go to ``map`` as numbers; writeVisibleMap turns
 	// them into the observation's "tiles" and "objects" when a view needs them.
 	const auto size = callback->getMapSize();
-	if(size.z != 1 || size.x <= 0 || size.y <= 0)
-		throw std::runtime_error("Contextual interface requires one map level");
+	if(size.z < 1 || size.z > 2 || size.x <= 0 || size.y <= 0)
+		throw std::runtime_error("Contextual interface reads one or two map levels");
 	JsonNode observation;
 	observation["size"] = coordinates(size);
 	for(const char * key : {"resources", "heroes", "towns"})
@@ -2170,7 +2173,12 @@ bool ExplorerRL::executeContextualAction(const JsonNode & action, int64_t decisi
 			const auto size = callback->getMapSize();
 			if(action["x"].Integer() < 0 || action["x"].Integer() >= size.x || action["y"].Integer() < 0 || action["y"].Integer() >= size.y)
 				throw std::runtime_error("Destination outside public map bounds");
-			destination = contextState.actual(int3(static_cast<int>(action["x"].Integer()), static_cast<int>(action["y"].Integer()), 0));
+			// A destination is on the level the hero stands on; another level is reached through its gates.
+			const auto * mover = callback->getHero(subject);
+			if(!mover)
+				throw std::runtime_error("Unknown moving hero");
+			destination = contextState.actual(int3(static_cast<int>(action["x"].Integer()), static_cast<int>(action["y"].Integer()),
+				mover->visitablePos().z));
 		}
 		contextState.executing = true;
 		contextState.commands = 0;
@@ -2365,6 +2373,9 @@ void ExplorerRL::showStructuredInfoDialog(EInfoWindowMode mode, const MetaString
 	}
 	catch(const explorer_rl::UnsupportedNotice & error)
 	{
+		// With delegation the notice is not shown to the policy (an observation gap, no control).
+		if(delegate(QueryID(-1), 0, "notice-unshown"))
+			return;
 		// The refusal's reason, the display mode, the component types and the start of the native text go into the
 		// failure message for diagnosis only; the policy never sees them.
 		std::string shown = text.toString();
@@ -2381,7 +2392,10 @@ void ExplorerRL::showStructuredInfoDialog(EInfoWindowMode mode, const MetaString
 void ExplorerRL::showInfoDialog(EInfoWindowMode mode, const std::string & text, const std::vector<Component> & components, int sound)
 {
 	if(contextual)
-		unsupported("unsupported_interaction: unstructured informational notice");
+	{
+		if(!delegate(QueryID(-1), 0, "notice-unshown"))
+			unsupported("unsupported_interaction: unstructured informational notice");
+	}
 	else
 		CAdventureAI::showInfoDialog(mode, text, components, sound);
 }
@@ -2389,12 +2403,14 @@ void ExplorerRL::showInfoDialog(EInfoWindowMode mode, const std::string & text, 
 // These inherited notifications normally default to no-ops for an AI. The
 // contextual contract requires a visible unsupported stop, including windows
 // without a query identifier. Preserve the legacy interface's behavior.
-void ExplorerRL::showShipyardDialog(const IShipyard *) { if(contextual) unsupported("unsupported_interaction: shipyard"); }
-void ExplorerRL::showPuzzleMap() { if(contextual) unsupported("unsupported_interaction: puzzle map"); }
-void ExplorerRL::viewWorldMap() { if(contextual) unsupported("unsupported_interaction: world map"); }
-void ExplorerRL::showHillFortWindow(const CGObjectInstance *, const CGHeroInstance *) { if(contextual) unsupported("unsupported_interaction: hill fort"); }
-void ExplorerRL::showThievesGuildWindow(const CGObjectInstance *) { if(contextual) unsupported("unsupported_interaction: thieves guild"); }
-void ExplorerRL::showQuestLog() { if(contextual) unsupported("unsupported_interaction: quest log"); }
+// With delegation these windows, which have no query, are left unanswered as an AI's defaults leave them: nothing is
+// bought, upgraded or shown to the policy.
+void ExplorerRL::showShipyardDialog(const IShipyard *) { if(contextual && !delegate(QueryID(-1), 0, "shipyard-ignored")) unsupported("unsupported_interaction: shipyard"); }
+void ExplorerRL::showPuzzleMap() { if(contextual && !delegate(QueryID(-1), 0, "puzzle-map-ignored")) unsupported("unsupported_interaction: puzzle map"); }
+void ExplorerRL::viewWorldMap() { if(contextual && !delegate(QueryID(-1), 0, "world-map-ignored")) unsupported("unsupported_interaction: world map"); }
+void ExplorerRL::showHillFortWindow(const CGObjectInstance *, const CGHeroInstance *) { if(contextual && !delegate(QueryID(-1), 0, "hill-fort-ignored")) unsupported("unsupported_interaction: hill fort"); }
+void ExplorerRL::showThievesGuildWindow(const CGObjectInstance *) { if(contextual && !delegate(QueryID(-1), 0, "thieves-guild-ignored")) unsupported("unsupported_interaction: thieves guild"); }
+void ExplorerRL::showQuestLog() { if(contextual && !delegate(QueryID(-1), 0, "quest-log-ignored")) unsupported("unsupported_interaction: quest log"); }
 void ExplorerRL::askToAssembleArtifact(const ArtifactLocation & location)
 {
 	if(!contextual || expandedInterface)

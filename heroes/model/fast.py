@@ -125,7 +125,8 @@ def library():
             ("fn_logits", ctypes.c_int, (pointer, pointer, pointer, number, pointer)),
             ("fn_quantity", None, (pointer, pointer, number, pointer, pointer)),
             ("fn_coordinate", ctypes.c_int, (pointer, pointer, number, pointer, pointer, number, pointer)),
-            ("fn_map", number, (pointer, pointer, pointer, pointer, pointer, pointer, number, number, number, pointer))):
+            ("fn_map", number, (pointer, pointer, pointer, pointer, pointer, pointer, number, number, number, number,
+                                pointer))):
         function = getattr(lib, name)
         function.restype, function.argtypes = result, arguments
     if hasattr(lib, "fn_python"):
@@ -298,28 +299,28 @@ class FastPolicy:
 
     # -- the map ---------------------------------------------------------------------
     def _encode_map(self, observation):
-        width, height, _ = observation.size
+        width, height, levels = observation.size
         if width > self.config.max_map_side or height > self.config.max_map_side:
             raise ValueError("Map exceeds declared model configuration")
-        count = width * height
+        count = width * height * levels
         ground = _policy.ground(observation.tiles, observation.size)  # kept from view to view; its arrays are read only
         flags = ground[4].copy()
         for hero in observation.heroes:
-            flags[hero.position[1] * width + hero.position[0], 3] += 1.0
+            flags[_policy.cell_index(hero.position, width, height), 3] += 1.0
         for town in observation.towns:
-            flags[town.position[1] * width + town.position[0], 4] += 1.0
+            flags[_policy.cell_index(town.position, width, height), 4] += 1.0
         described = (observation.size, _policy.object_entries(observation.objects))
         things = self.things
         if things is None or things[0] != described:
             objects = sorted(described[1])  # by position, kind, subtype, owner, band, threat
             attributes = np.array([_policy.object_row(*entry[1:]) for entry in objects],
                                   dtype=np.float32).reshape(-1, 67)
-            indices = np.array([entry[0][1] * width + entry[0][0] for entry in objects], dtype=np.int32)
+            indices = np.array([_policy.cell_index(entry[0], width, height) for entry in objects], dtype=np.int32)
             things = self.things = (described, attributes, indices)
         cells = np.empty((count, 16), dtype=np.float32)
         summary = self._slot(self.lib.fn_map(
             self.net, ground[2].ctypes.data, ground[3].ctypes.data, flags.ctypes.data, things[1].ctypes.data,
-            things[2].ctypes.data, len(things[2]), width, height, cells.ctypes.data))
+            things[2].ctypes.data, len(things[2]), width, height, levels, cells.ctypes.data))
         return summary, cells
 
     def _observation_features(self, observation):
@@ -444,7 +445,8 @@ class FastDistribution(ContextualDistribution):
             policy.logits = np.zeros(2 * count, dtype=np.float32)
             policy.logits_address = policy.logits.ctypes.data
         given = positions.numpy()
-        if policy.lib.fn_coordinate(policy.net, self.state.address, target, self.cells.ctypes.data, given.ctypes.data,
+        cells = self._level_cells(subject, width, height)  # the hero's level: a contiguous run of rows
+        if policy.lib.fn_coordinate(policy.net, self.state.address, target, cells.ctypes.data, given.ctypes.data,
                                     count, policy.logits_address):
             raise MemoryError("No memory for the coordinate head")
         return self._tensor(count)
@@ -510,7 +512,8 @@ def proven(twin, model):
         cells = np.empty((count, 16), dtype=np.float32)
         given = [np.ascontiguousarray(value.numpy()) for value in (terrain.to(torch.int32), road.to(torch.int32), flags,
                                                                    attributes, indices.to(torch.int32))]
-        found = lib.fn_map(net, *(value.ctypes.data for value in given), len(indices), width, height, cells.ctypes.data)
+        found = lib.fn_map(net, *(value.ctypes.data for value in given), len(indices), width, height, 1,
+                           cells.ctypes.data)
         if found < 0 or not _same(read(found), summary) or not _same(cells, expected_cells):
             return False
         # The recurrent step from a state that is not zero, then every head on what it gives.

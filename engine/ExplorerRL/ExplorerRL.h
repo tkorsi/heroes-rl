@@ -177,6 +177,8 @@ private:
 	{
 		QueryID query;
 		JsonNode payload;
+		/// A delegated answer (EXPLORER_RL_DELEGATION): sent as it is, never asked of the policy.
+		std::optional<int> automatic = std::nullopt;
 	};
 	std::deque<QueryID> turns;
 	std::deque<Decision> decisions;
@@ -209,6 +211,9 @@ private:
 	bool heroRecruitment = false; ///< opt-in protocol-7 owned-town tavern and multiple heroes
 	bool armyTransfer = false; ///< opt-in protocol-6 overview armies and exact transfers
 	bool adventureDialogs = false; ///< opt-in protocol-9 explicit native adventure choices
+	/// EXPLORER_RL_DELEGATION=native-rules-v1: windows and dialogs the policy's interface has no action for are
+	/// answered by a fixed rule (ExplorerRL::delegate) instead of failing the game; each one is logged with its rule.
+	bool delegation = false;
 	bool armyManagement = false; ///< opt-in protocol-8 explicit army operations and exchange queries
 	bool contextualIssueLockHeld = false; ///< worker thread only, during request()/requestSent()
 	explorer_rl::ContextualState contextState; ///< protected by stateMutex
@@ -354,6 +359,8 @@ private:
 		bool * issued = nullptr, const std::function<bool()> & beforeIssue = {});
 	bool ended();
 	void unsupported(const std::string & operation);
+	/// With delegation on: log the rule and, for a query, queue its fixed reply; false (nothing done) without it.
+	bool delegate(QueryID query, int reply, const char * rule);
 	void runContextualTurn(QueryID queryID, bool modalOnly = false);
 	void captureContextual(); ///< stable game state; acquires stateMutex
 	void captureContextualLocked(); ///< stable game state and stateMutex held

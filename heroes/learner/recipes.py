@@ -257,9 +257,11 @@ def _map_recipe(model, observation, arena, cache=None, small=False):
     key = (observation.size, token, heroes, towns, described)  # ``map_key`` with the tiles by their number
     parts = cache.get(key)
     if parts is None:
-        width, height, _ = observation.size
+        width, height, levels = observation.size
         if width > model.config.max_map_side or height > model.config.max_map_side:
             raise ValueError("Map exceeds declared model configuration")
+        if levels != 1:  # its plans (map_plan.py) convolve one level of rows; a second level would bleed into it
+            raise ValueError("The learner's map replay reads one map level")
         flags_key = (observation.size, token, heroes, towns)
         grounds = cache[_FLAGS].get((observation.size, token))
         flags = cache[_FLAGS].get(flags_key)
