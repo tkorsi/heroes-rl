@@ -7,7 +7,7 @@
 // vcmimapgen writes one map made by VCMI's own random map generator (lib/rmg) to a .vmap file, the way the map
 // editor's "Generate random map" does, from a seed and options given on the command line. It starts no game.
 //
-//   vcmimapgen --seed N --out map.vmap [--size 36] [--levels 1] [--players 2] [--template ID] [--faction castle]
+//   vcmimapgen --seed N --out map.vmap [--size 36] [--levels 1] [--players 2] [--template ID] [--faction castle|random]
 //              [--water none|normal|islands|random] [--monsters weak|normal|strong|random]
 //              [--ban-categories bonus,dwelling,...] [--ban-objects seerHut,...] [--town-factions castle,...]
 //              [--report report.json]
@@ -29,6 +29,8 @@
 #include "../lib/callback/EditorCallback.h"
 #include "../lib/json/JsonNode.h"
 #include "../lib/logging/CBasicLogConfigurator.h"
+#include "../lib/entities/faction/CFaction.h"
+#include "../lib/mapObjects/CGTownInstance.h"
 #include "../lib/mapping/CMap.h"
 #include "../lib/mapping/CMapService.h"
 #include "../lib/modding/IdentifierStorage.h"
@@ -146,7 +148,7 @@ JsonNode restrictTowns(const CRmgTemplate & chosen, const std::string & factions
 int usage()
 {
 	std::cerr << "Usage: vcmimapgen --seed N --out map.vmap [--size 36] [--levels 1] [--players 2] [--template ID]\n"
-		"                  [--faction castle] [--water none|normal|islands|random]\n"
+		"                  [--faction castle|random] [--water none|normal|islands|random]\n"
 		"                  [--monsters weak|normal|strong|random] [--ban-categories LIST] [--ban-objects LIST]\n"
 		"                  [--town-factions LIST] [--report report.json]\n"
 		"       vcmimapgen --list-templates [the same options]\n";
@@ -189,8 +191,11 @@ int main(int argc, const char * argv[])
 		std::string factionName = options.at("faction");
 		if(factionName.rfind("core:", 0) == 0)
 			factionName = factionName.substr(5);
-		const auto faction = LIBRARY->identifiers()->getIdentifier("core", "faction", factionName);
-		if(!faction)
+		// "random" leaves each player's town to the generator, as a game's random-map setup does.
+		const bool randomFaction = factionName == "random";
+		const auto faction = randomFaction ? std::optional<si32>()
+			: LIBRARY->identifiers()->getIdentifier("core", "faction", factionName);
+		if(!randomFaction && !faction)
 			throw std::runtime_error("Unknown --faction " + options.at("faction"));
 
 		CMapGenOptions mapOptions;
@@ -211,8 +216,9 @@ int main(int argc, const char * argv[])
 				|| mapOptions.getHumanOrCpuPlayerCount() != players || mapOptions.getCompOnlyPlayerCount() != 0)
 				throw std::runtime_error("Template " + options.at("template") + " does not allow these options");
 		}
-		for(const auto & player : mapOptions.getPlayersSettings())
-			mapOptions.setStartingTownForPlayer(player.first, FactionID(*faction));
+		if(!randomFaction)
+			for(const auto & player : mapOptions.getPlayersSettings())
+				mapOptions.setStartingTownForPlayer(player.first, FactionID(*faction));
 		JsonNode bans;
 		JsonNode townFactions;
 		if(options.count("town-factions"))
@@ -275,6 +281,18 @@ int main(int argc, const char * argv[])
 				player["can_computer_play"].Bool() = info.canComputerPlay;
 				report["player_info"].Vector().push_back(player);
 			}
+			for(const auto & id : map->getAllTowns())
+			{
+				const auto * town = dynamic_cast<const CGTownInstance *>(map->getObject(id));
+				if(!town)
+					continue;
+				JsonNode entry;
+				entry["faction"].String() = town->getFaction()->getJsonKey();
+				entry["owner"].Integer() = town->getOwner().getNum();
+				entry["position"] = position(town->anchorPos());
+				report["towns"].Vector().push_back(entry);
+			}
+			report["map_levels"].Integer() = map->levels();
 			const auto line = report.toCompactString();
 			std::cout << line << "\n";
 			if(options.count("report"))

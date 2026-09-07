@@ -267,9 +267,9 @@ cmake -S vcmi -B vcmi/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH=/opt/homebrew -DENABLE_GOLDMASTER=ON \
   -DENABLE_STRICT_COMPILATION=OFF -DENABLE_EXPLORER_RL=ON \
   -DENABLE_LAUNCHER=OFF -DENABLE_EDITOR=OFF -DENABLE_DISCORD=OFF \
-  -DENABLE_MMAI=OFF -DENABLE_NULLKILLER2_AI=OFF -DENABLE_TRANSLATIONS=OFF
+  -DENABLE_MMAI=OFF -DENABLE_NULLKILLER2_AI=ON -DENABLE_TRANSLATIONS=OFF
 cmake --build vcmi/build --parallel 2 \
-  --target vcmiclient vcmiserver ExplorerRL Nullkiller BattleAI vcmireplay
+  --target vcmiclient vcmiserver ExplorerRL Nullkiller Nullkiller2 BattleAI vcmireplay vcmimapgen
 test -d vcmi/build/bin/config || ln -s ../../config vcmi/build/bin/config
 test -d vcmi/build/bin/Mods || ln -s ../../Mods vcmi/build/bin/Mods
 ```

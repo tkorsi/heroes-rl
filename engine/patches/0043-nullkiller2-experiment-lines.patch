@@ -1,0 +1,20 @@
+diff --git a/AI/Nullkiller2/Engine/Nullkiller.cpp b/AI/Nullkiller2/Engine/Nullkiller.cpp
+index 13a97dc..16d29e4 100644
+--- a/AI/Nullkiller2/Engine/Nullkiller.cpp
++++ b/AI/Nullkiller2/Engine/Nullkiller.cpp
+@@ -93,6 +93,15 @@ void Nullkiller::init(const std::shared_ptr<CCallback> & cbInput, AIGateway * ai
+ 		useObjectGraph = false;
+ 		openMap = false;
+ 	}
++	const char * recordingDirectory = std::getenv("VCMI_RECORD_DIR");
++	const char * experimentDirectory = std::getenv("VCMI_EXPERIMENT_DIR");
++	if((recordingDirectory && *recordingDirectory) || (experimentDirectory && *experimentDirectory))
++	{
++		logAi->info("Experiment AI visibility: player=%d cheats_allowed=%d open_map=%d use_object_graph=%d",
++			playerID.getNum(), cc->getStartInfo()->extraOptionsInfo.cheatsAllowed, openMap, useObjectGraph);
++		logAi->info("Experiment AI module: player=%d adventure=Nullkiller2 difficulty=%d battle=%s",
++			playerID.getNum(), static_cast<int>(cc->getStartInfo()->difficulty), aiGw->getBattleAIName());
++	}
+ 
+ 	baseGraph.reset();
+ 	priorityEvaluator.reset(new PriorityEvaluator(this));
