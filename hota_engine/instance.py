@@ -23,6 +23,7 @@ import os
 from pathlib import Path
 import shlex
 import struct
+import subprocess
 
 from .install import Installation
 from . import sandbox
@@ -98,7 +99,9 @@ class Settings:
         "Autosave": "1",
         "Main Game Full Screen": "0",
     })
-    hota: dict[str, str] = field(default_factory=lambda: {"Enable Bckgr Sounds": "false"})
+    # HotA.dll reads AutoUpdate from this file; its updater (HotA_Update.dll) tried HTTP at start (refused by the
+    # sandbox in any case).
+    hota: dict[str, str] = field(default_factory=lambda: {"Enable Bckgr Sounds": "false", "AutoUpdate": "false"})
     language: str = "ru_RU.UTF-8"   # what the bundle's own launcher sets
 
 
@@ -225,8 +228,12 @@ def _launcher(installation: Installation, instance: Instance, settings: Settings
 
 
 def build(installation: Installation, name: str, settings: Settings | None = None,
-          parent: Path | None = None) -> Instance:
-    """Lay out a new instance; starts no process. The folder must not exist yet."""
+          parent: Path | None = None, prefix_from: "Instance | None" = None) -> Instance:
+    """Lay out a new instance; starts no process. The folder must not exist yet.
+
+    ``prefix_from``: an instance whose initialized prefix is cloned (APFS copy-on-write; Wine's own files, not
+    the game's) so the new instance skips Wine's first-start setup. Its server must not be running.
+    """
     settings = settings or Settings()
     if not name or "/" in name or name.startswith("."):
         raise InstanceError(f"Bad instance name: {name!r}")
@@ -249,8 +256,19 @@ def build(installation: Installation, name: str, settings: Settings | None = Non
     (instance.game / "HotA_Settings.ini").write_text(
         "[Game Settings]\r\n\r\n" + "".join(f"{key}={value}\r\n" for key, value in settings.hota.items()),
         encoding="latin-1")
-    instance.prefix.mkdir(parents=True)
-    (instance.prefix / "user.reg").write_text(_user_reg())
+    if prefix_from is not None:
+        from .check import server_pid
+        if not (prefix_from.prefix / "system.reg").is_file():
+            raise InstanceError(f"{prefix_from.prefix} is not an initialized prefix")
+        if server_pid(prefix_from.prefix) is not None:
+            raise InstanceError(f"{prefix_from.prefix} is in use")
+        subprocess.run(["cp", "-c", "-R", str(prefix_from.prefix), str(instance.prefix)], check=True)
+        link = instance.prefix / "drive_c/Games/HotA"
+        if link.is_symlink():
+            link.unlink()
+    else:
+        instance.prefix.mkdir(parents=True)
+        (instance.prefix / "user.reg").write_text(_user_reg())
     instance.profile.write_text(sandbox.profile(installation.protected,
                                                 open_for_writing=opened_for_writing(installation)))
     instance.launcher.write_text(_launcher(installation, instance, settings))
@@ -263,6 +281,7 @@ def build(installation: Installation, name: str, settings: Settings | None = Non
         "linked_entries": len(linked),
         "settings": {"hd": hd, "game": game, "hota": settings.hota, "language": settings.language},
         "wine_dll_overrides": DLL_OVERRIDES,
+        "prefix_from": str(prefix_from.root) if prefix_from is not None else None,
         "launch": launch_command(installation, instance, settings),
     }, indent=2) + "\n")
     verify(installation, instance)
