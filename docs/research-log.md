@@ -22260,3 +22260,90 @@ not a strength reading; the count is the one used for tour1-1 above):
   - The policies never trained with the budget. Masked swaps leave the rest of their choices renormalized.
   - One plan of 236 games per policy, so it is an agent comparison, not a measure of learning.
   - The machine is shared with big1-2 and tourstand1-2, so no time here is a speed measurement.
+
+### 2026-12-12 — kl1: a step size that follows the measured KL (registered before its first game)
+
+- *The question.* Each update's step size follows the measured KL into a band of 0.002 to 0.006, three to fourteen
+  times the KL of the controls' updates. After 12 updates, does a G policy trained this way come closer to Nullkiller
+  than the same policy trained at the fixed rate on the same job draws?
+- *Why.*
+  - The campaign closed (2026-12-05) with a first open problem: an update barely moves the policy. Over 425 updates
+    the median approximate KL was 0.0007, against a target of 0.02. big1-1's Ga and Gb have since had 0.0003 to
+    0.0011, and once 0.0023.
+  - Of the closing entry's two proposals, reuse1 (six passes) did not move the policy much farther: its median KL
+    was 0.00092. The other proposal, a step size that follows the measured KL, is untried.
+  - A rate set once larger overshot instead. step1 used 1e-2 in place of 3e-3, 3.3 times larger. Its KL reached
+    0.35 after one epoch, 5 to 854 times its controls' where a small step would give about 11. Its G arms then made
+    2.1 to 2.6 times fewer decisions than their controls.
+  - The KL thus rises far faster than the square of the rate somewhere below 1e-2. A rule that raises the rate in
+    small factors while the KL stays low, and lowers it when the KL is high, approaches that edge without crossing
+    it far.
+  - Whether larger steps that stay in a band help against Nullkiller has not been tested. step1 was stopped after
+    two or three updates, before any benchmark.
+- *Implemented* (`heroes.train.step_size`; `--kl-band LOW,HIGH`, `--kl-factor F`, default 1.5).
+  - An update steps F times as far as the update before it when that update's approximate KL was below LOW. It steps
+    F times less far when that KL was above HIGH, and as far otherwise.
+  - The rate stays between a tenth of `--learning-rate` and ten times it.
+  - The checkpoint's progress keeps the rate and the KL it was made with, so the rule carries on across runs and
+    stages. A checkpoint without them starts from `--learning-rate`.
+  - Each update record carries `learning_rate`, and the start record `kl_band` and `kl_factor`. The training readout
+    prints the rate beside the KL.
+  - Without the band nothing changes: every update steps with `--learning-rate`, as before.
+  - The MLX update takes its rate from the optimizer's parameter group (`heroes/learner/mlx/update.py`, `_manifest`),
+    which the trainer sets before each update.
+- *What the KL is.* The reported approximate KL is the sample-weighted mean of the KL measured before each optimizer
+  step, over both epochs. It is therefore below the KL at the update's end. The target of 0.02 still ends an update
+  between epochs, on the latest steps' KL.
+- *Arms* (`experiments/kl1-1.json`).
+  - KGa and KGb are big1-1's Ga and Gb at 2132 with `--kl-band 0.002,0.006 --kl-factor 1.25`.
+  - They use seed base 2026130536 with offsets 0 and 200, as big1-2 does. Each arm therefore plays its control's job
+    draws. The controls are big1-2's Ga and Gb, in another stage.
+  - The stage has 12 rounds (2133–2144), 12 game slots and one update at a time, beside big1-2 and the walk stages.
+- *The band and the factor.*
+  - 0.002 is three to five times the median KL of big1-1's Ga and Gb (0.00043 and 0.00064). Under a square law the
+    rate would enter the band at about twice the base, near 6e-3.
+  - The factor 1.25 changes the KL by about 1.6 under that law, less than the band's width of 3. The rate can
+    therefore settle inside the band.
+  - Smaller factors approach step1's edge in smaller steps. From 3e-3 the rates go 3.75e-3, 4.7e-3, 5.9e-3, 7.3e-3
+    and 9.2e-3.
+- *Implementation checks*, read after round 2.
+  - Round 1 steps at 3e-3 from the controls' parents and on their draws. Its games should be the controls' (as step1's
+    and gather1's round 1 were), and so should round 2's, played with update 2133's weights.
+  - The weights after 2133 are compared with big1-2's. A difference with identical games would come from the
+    update's arithmetic, and would be recorded.
+  - Update 2134 should step at 3.75e-3 if 2133's KL was below 0.002.
+- *The benchmark* at 2144 runs on the fixed plan under big1's guard, as big1-2's arms do.
+- *The reading.* `gates.py` over big1-2's Ga-2144 and Gb-2144 and kl1-1's KGa-2144 and KGb-2144, with
+  `--contrast band=KGa-2144:Ga-2144,KGb-2144:Gb-2144`.
+  - The primary measures are big1's: at or above parity on day 14 (+), on day 28 (+), and Nullkiller won before
+    day 14 (−).
+  - A measure *helps* at p < 0.017 when both pairs point the same way. It *harms* at p < 0.05 with both pairs.
+- *The rule, as tour1's.*
+  - A validity problem or a stopped follow-up ends the stage.
+  - Otherwise the arms go on for 12 more rounds at a time (`stage.py extend`). Each segment is read against big1's Ga
+    and Gb at the same update; if big1 has stopped, a continuation of Ga and Gb alone is registered first.
+  - The same primary measure harmed at two consecutive segments stops it.
+  - At 2168 the band is adopted if a measure helps and none harms.
+  - Each extension is started by hand from the reading.
+- *Described, not decisive.*
+  - Each update's rate and KL, and how many updates fall inside the band.
+  - In training, against big1-2's Ga and Gb on the same draws: the seats that never recruited, the decided games, and
+    the neutral fights and hires per seat.
+  - Wins, losses and Nullkiller towns taken in the benchmark.
+- *Limits.*
+  - One band and one factor.
+  - The controls train in another stage.
+  - The machine is shared with big1-2 and a walk stage, so no time here is a speed measurement.
+  - A rate that overshoots is lowered only for the next update. One update can still move the policy as far as one
+    epoch of step1 did.
+- *Tested before the start.*
+  - The full suite (`python -m pytest`): 260 passed in 4 min 56 s. After the factor was set to 1.25, the spec and
+    trainer test files again: 58 passed. Commit 1a63438.
+  - A unit test of the rule covers below, inside and above the band, both limits, a checkpoint without the band and
+    a KL that is not a number.
+  - A scripted run tests the carry-over (torch backend, `tests/fake_vcmi.py`). Its games leave the policy one choice
+    per decision, so no update moves it and every KL is below the band. With factor 2 the updates step at 1e-3, 2e-3
+    and 4e-3. A later run on the same state goes on at 8e-3, then 1e-2, the limit. A run without the band returns to
+    1e-3, and its checkpoint keeps no rate.
+  - The spec test checks that KGa and KGb are big1-1's Ga and Gb with the band, on their parents at 2132 and
+    big1-2's seeds, and that only they have a band.
