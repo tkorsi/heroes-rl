@@ -22347,3 +22347,18 @@ not a strength reading; the count is the one used for tour1-1 above):
     1e-3, and its checkpoint keeps no rate.
   - The spec test checks that KGa and KGb are big1-1's Ga and Gb with the band, on their parents at 2132 and
     big1-2's seeds, and that only they have a band.
+
+### 2026-12-12 — kl1-1 launched; tourstand1-2's first round (under the instruction of 00:47)
+
+- *kl1-1.* Prepared from commit 5e09aad, the registration above (frozen source 5e09aad378d9, 92 files). Its job and
+  follow-up started at 07:43:51 (`local.heroes.kl1-1`, `local.heroes.kl1-1ev`). The stage was added to the resume
+  agent's list.
+  - Checked before the start: the job script gives both arms `--kl-band 0.002,0.006 --kl-factor 1.25`. The seed base
+    is 2026130536 with KGb at offset 200. The common settings are big1-2's. KGa's parent is big1-1's Ga at 2132
+    (weights 76a37e02…).
+  - It runs beside big1-2 (four arms), tourstand1-2 and the budget benchmark. The load average was 285 at 07:38 with
+    93% of memory free. Each stage takes one update at a time on the GPU (big1-2 two), so up to four updates can run
+    at once.
+- *tourstand1-2, round 1 (update 2133).* Both arms are valid: 100 games each and no failed game, and the initial check
+  passed. The approximate KL was 0.00053 (STa) and 0.00127 (STb), with 20 optimizer steps each. The runs took 454 s and
+  598 s.
