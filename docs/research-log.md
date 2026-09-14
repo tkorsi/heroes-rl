@@ -22362,3 +22362,43 @@ not a strength reading; the count is the one used for tour1-1 above):
 - *tourstand1-2, round 1 (update 2133).* Both arms are valid: 100 games each and no failed game, and the initial check
   passed. The approximate KL was 0.00053 (STa) and 0.00127 (STb), with 20 optimizer steps each. The runs took 454 s and
   598 s.
+
+### 2026-12-12 — The stack-move budget at play time, read: no measure helps or harms (observed)
+
+**What ran.** `local.heroes.budgetplay` from `src-big1-1`: Ga-2132-s4 from 07:30:06 to 07:40:01, then Gb-2132-s4 to
+07:51:36. Each played 236 games with no failed game. Both plans carry the guard
+`…+stack-moves-4+reorders-2+useful-windows-1`.
+
+*A deviation.* The run script left out the battle reports, which `gates.py` reads, so its reading step stopped with
+exit 1. The reports were then made as `stage.py after` makes them: `battle_report.py` with big1-1's maps and creature
+ids, from `src-big1-1`. Both were valid ("every check passed"). `gates.py` was then run with the registered
+arguments (`analysis/budget-play/reading.txt`, `reading.json`).
+
+| Policy | Stack moves a day | Wins | Losses | Cutoffs | NK town taken | Recruited | Parity d7 | d14 | d28 | NK won before d14 | No hero d7 | d14 | Median decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Ga-2132 | 32 | 0 | 218 | 18 | 4 | 145 | 65 | 78 | 43 | 25 | 9 | 30 | 2,229 |
+| Ga-2132-s4 | 4 | 0 | 212 | 24 | 9 | 141 | 64 | 71 | 38 | 27 | 19 | 28 | 1,488 |
+| Gb-2132 | 32 | 0 | 212 | 24 | 12 | 117 | 58 | 68 | 43 | 34 | 31 | 29 | 1,937 |
+| Gb-2132-s4 | 4 | 0 | 208 | 28 | 15 | 116 | 53 | 58 | 32 | 35 | 40 | 41 | 1,533 |
+
+**The registered reading.** The figures are map-sides with the budget only against without it only, over two pairs,
+with the pairs that point each way.
+
+- Day-14 parity: 45/62 (p 0.122), both pairs lower with the budget.
+- Day-28 parity: 37/53 (p 0.113), both pairs lower.
+- Nullkiller won before day 14: 39/36 (p 0.818).
+- No primary measure helps, and none harms.
+
+**Described.**
+
+- No hero at day 7: 42/23 (p 0.025), both pairs with more such games under the budget.
+- Nullkiller towns taken: 20/12 (p 0.215). Recruited anything: 62/67. Parity at day 7: 42/48.
+- Under the budget a game had a third fewer decisions at the median.
+
+**What the evidence supports.** At play time, a budget of four stack moves a day does not bring the frozen G policies
+closer to Nullkiller. Both pairs point toward lower parity at days 14 and 28 and toward more games without a hero at
+day 7, though only the last reaches p < 0.05. Policies trained with the budget are another matter, and this does not
+read them.
+
+**What follows, by the rule.** No training line with the budget alone is registered. The budget stays part of the
+walk lines (tour1, tourstand1) only.
