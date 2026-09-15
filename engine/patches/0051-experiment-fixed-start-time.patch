@@ -1,0 +1,14 @@
+diff --git a/server/CVCMIServer.cpp b/server/CVCMIServer.cpp
+--- a/server/CVCMIServer.cpp
++++ b/server/CVCMIServer.cpp
+@@ -314,6 +314,10 @@
+ 		case EStartMode::NEW_GAME:
+ 			logNetwork->info("Preparing to start new game");
+ 			si->startTime = std::time(nullptr);
++			// Paired experiment runs on copies of one saved map can fix the wall clock, which the start state records
++			// (StartInfo::startTime, serialized with the game state). Play never reads it.
++			if(const char * fixedStartTime = std::getenv("VCMI_EXPERIMENT_START_TIME"))
++				si->startTime = static_cast<time_t>(std::stoll(fixedStartTime));
+ 			si->fileURI = mi->fileURI;
+ 			newGH->init(si.get(), progressTracking);	// may throw
+ 			started = true;

@@ -29978,3 +29978,60 @@ order; verify mode checks each slot's own fields against its key) and `hasBetter
 candidate node (with a shared pointer) into its predicate on every call and now takes it by reference (the predicate
 only reads it). In the serial arm's profiles `hasBetterChain` was 2.9% of busy samples. The registered criteria
 are unchanged.
+
+## 2026-12-16 — Start-time field in paired starts; paired-diagnostic rule; label check registered (written at 20:37)
+
+*User direction, about 20:10.* The user checked seeds 4101-4107 of the running saved-map comparison: identical map
+bytes and matching start chains and RNG digests in every pair, but identical raw start digests only for 4106;
+the differing StartInfo bytes look like `StartInfo::startTime`. Verify the cause; keep the strict raw replay
+checks; for paired diagnostics show separately whether normalizing only this timestamp in copies gives identical
+complete start states, or fix the start time in future paired runs; exclude unresolved pairs from any decision;
+continue the A optimizations; add a small check of exact action arguments against the legal player-visible
+choices in a verified replay, so usable training labels are measured apart from type coverage. No training.
+
+*Correction of the 19:26 entry.* The differing StartInfo field is not the map header's creation time but
+`StartInfo::startTime`: `server/CVCMIServer.cpp` sets it to the wall clock (`std::time`) right before
+`CGameHandler::init`, `StartInfo::serialize` writes it, and `CGameState` serializes `scenarioOps` and
+`initialOpts`, so it enters the state digest's `game_state` part. Copies of one saved map therefore do not give
+identical recorded starts unless both games start within the same second; the statement that they should was wrong.
+Play does not read the field: outside the server its only uses are the client's quick-load match and its autosave
+folder name.
+
+*Checked in bytes (read-only, 20:36, the eleven pairs 4101-4111 started so far).* Every pair has equal map bytes
+and an equal start chain; the init and start digests differ only in the `game_state` part (the randomizer part
+and the others are equal). In each StartInfo exactly one encoded integer lies within a day of the game's start, at
+the same offset in both arms (5 bytes, VCMI's variable-length encoding); it decodes to that game's start time (2 to
+700 s apart between arms), and every other byte of the two StartInfos is equal. Seed 4106 started at the same
+second in both arms, and its raw StartInfo and digests are equal.
+
+*Registered paired diagnostic (before it runs).* `tools/perf/hota_start_pairs_local.py` (local) works only on
+copies under a scratch folder, never on a game's own log. For each pair it replays B's recorded init and start
+(`vcmireplay --prefix`) with three logs: A's own two records unchanged (control, must verify); B's unchanged
+StartInfo against A's recorded digests, chain and counts (control, must fail unless the times are equal); and B's
+StartInfo with only the start-time field replaced by A's value against A's records. A pair is resolved if its map
+bytes are equal and either its raw starts are equal or the normalized copy verifies, that is B's complete state
+after init and after start is then exactly A's. Unresolved pairs enter no decision. The strict replay checks are
+unchanged. The P/Q decision registered at 20:05 now uses resolved pairs instead of raw-equal starts only;
+everything else in it stays.
+
+*Fixed start time for future paired runs.* Engine patch 0051: `VCMI_EXPERIMENT_START_TIME` (Unix seconds), when
+set, replaces the wall clock as `StartInfo::startTime` for a new game; the runner passes it with `--start-time`.
+Not built yet; it is built together with 0049/0050 and used in the switch on/off comparison on the saved maps,
+where raw starts must then be equal per pair.
+
+*Registered label check (before it runs).* `vcmireplay --labels` (with `--demonstrations`) adds to each command
+line whether its exact arguments are among the choices the portable interface offers that seat at that moment,
+judged from the seat's own callback before the command is applied. Moves: the interface's own route planner
+(ExplorerRL `planRoute`, the planner its `move_to` uses) must give exactly the recorded single step with the same
+transit flag; staying on the own tile (revisits, teleports), sailing and multi-step commands are outside its travel
+modes. End of turn: the seat is making its turn. Construction: the building's state is `ALLOWED`. Recruitment:
+offered by that dwelling, amount within the available count, affordable, a free or matching slot in a present
+destination (town and external dwelling apart). Hiring: the hero is offered there, gold, hero limits and a free
+tavern (town and map tavern apart). Dialog replies: hero level-up reply within the offered skills; blocking
+dialogs through the interface's own dialog reader (`normalizeDialog`), whose families must include the dialog
+and whose replies must include the answer; garrison and window queries close. Teleport exits have no interface
+type. Other adventure types are reported as unchecked; battle actions (BattleAI and Nullkiller2's retreats) are
+apart. It runs on one verified game (serial run P, seed 4007: 89 days, 20,567 inputs) after the next build.
+Criteria: the replay still verifies with the check on; the report gives per seat the checked commands, the
+commands whose exact arguments the interface offers ("validated executable labels"), each other verdict, and the
+unchecked types, apart from type coverage.

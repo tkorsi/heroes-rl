@@ -9,7 +9,12 @@
 #include <chrono>
 #ifdef HEROES_CONTEXTUAL_REPLAY
 #include "ContextualReplay.h"
+#include "../AI/ExplorerRL/Dialog.h"
+#include "../AI/ExplorerRL/KnowledgePlanner.h"
 #include "../lib/callback/ExperimentHooks.h"
+#include "../lib/CCreatureHandler.h"
+#include "../lib/IGameSettings.h"
+#include "../lib/mapObjects/CGTownInstance.h"
 #endif
 
 #include "../AI/ExplorerRL/VisibleWorld.h"
@@ -69,6 +74,13 @@ void unsetEnvironment(const char * key)
 /// that moment, its explored tiles and visible objects, and which of the objects and tiles the command names that
 /// capture does not contain. It pairs every decision of a game with its player's pre-action view, rebuilt from the
 /// recorded inputs alone; nothing in it reaches a player.
+///
+/// --labels (with --demonstrations, in builds with the contextual client) adds to each line whether the command's
+/// exact arguments are among the choices the portable interface offers that player at that moment, judged from the
+/// player's own callback: "exact" when the interface could issue exactly this command (moves: the interface's own
+/// route planner, ExplorerRL/KnowledgePlanner, gives exactly this step and transit flag; dialogs: the interface's
+/// own dialog reader offers this reply); otherwise why not, or "unchecked" for command types this check does not
+/// cover yet. It reads the state only, before the command is applied, and changes no replay check.
 ///
 /// --prefix accepts a log the environment cut short by stopping the engine:
 /// its records are replayed in full, and observations the clients recorded
@@ -259,6 +271,7 @@ class Replay
 	std::map<int, int64_t> observationsChecked;
 	std::ofstream trace;
 	std::ofstream demonstrations; ///< --demonstrations
+	bool labels = false; ///< --labels
 	int64_t inputs = 0;
 	std::map<std::string, int64_t> boundaries;
 	JsonNode terminals;
@@ -358,6 +371,160 @@ class Replay
 			return "generic";
 		return "other";
 	}
+
+#ifdef HEROES_CONTEXTUAL_REPLAY
+	/// --labels: the interface action a recorded command would be and whether exactly this command is among that
+	/// action's legal choices for its player now (see the file's head comment). Reads the player's callback only.
+	JsonNode checkLabel(const CPackForServer & pack, int player, const CCallback * callback)
+	{
+		JsonNode result;
+		const auto verdict = [&result](const char * kind, const char * status)
+		{
+			if(kind)
+				result["kind"].String() = kind;
+			result["status"].String() = status;
+			return result;
+		};
+		const PlayerColor color(player);
+		if(dynamic_cast<const MakeAction *>(&pack))
+			return verdict(nullptr, "battle_action");
+		if(dynamic_cast<const AdvInterfaceReady *>(&pack))
+			return verdict(nullptr, "technical");
+		if(!callback)
+			return verdict(nullptr, "no_player_callback");
+		if(dynamic_cast<const EndTurn *>(&pack))
+			return verdict("end_turn", callback->isPlayerMakingTurn(color) ? "exact" : "not_its_turn");
+		if(const auto * move = dynamic_cast<const MoveHero *>(&pack))
+		{
+			const auto * hero = callback->getHero(move->hid);
+			if(!hero || hero->getOwner() != color)
+				return verdict("move_to", "hero_not_own");
+			if(move->path.size() != 1)
+				return verdict("move_to", "several_steps_in_one_command");
+			const int3 step = hero->convertToVisitablePos(move->path.front());
+			if(step == hero->visitablePos())
+				return verdict("move_to", "stay_or_teleport"); // move_to reports its hero's own tile as reached
+			if(hero->inBoat())
+				return verdict("move_to", "sailing"); // outside the interface's travel modes
+			if(hero->movementPointsRemaining() == 0)
+				return verdict("move_to", "no_movement_points");
+			try
+			{
+				const auto plan = explorer_rl::planRoute(*callback, *hero, step);
+				if(!plan.known)
+					return verdict("move_to", "no_known_route");
+				if(plan.steps.empty())
+					return verdict("move_to", "movement_limit");
+				if(plan.steps.size() != 1 || plan.steps.front().position != step)
+					return verdict("move_to", "different_route");
+				if(plan.steps.front().transit != move->transit)
+					return verdict("move_to", "different_transit");
+				return verdict("move_to", "exact");
+			}
+			catch(const std::logic_error &)
+			{
+				return verdict("move_to", "planner_refused");
+			}
+		}
+		if(const auto * build = dynamic_cast<const BuildStructure *>(&pack))
+		{
+			const auto * town = dynamic_cast<const CGTownInstance *>(callback->getObj(build->tid, false));
+			if(!town || town->getOwner() != color)
+				return verdict("construct", "town_not_own");
+			const auto state = callback->canBuildStructure(town, build->bid);
+			result["building_state"].Integer() = static_cast<int64_t>(state);
+			return verdict("construct", state == EBuildingState::ALLOWED ? "exact" : "not_allowed");
+		}
+		if(const auto * recruit = dynamic_cast<const RecruitCreatures *>(&pack))
+		{
+			const auto * object = callback->getObj(recruit->tid, false);
+			const auto * dwelling = dynamic_cast<const CGDwelling *>(object);
+			const auto * army = dynamic_cast<const CArmedInstance *>(callback->getObj(recruit->dst, false));
+			const auto * town = dynamic_cast<const CGTownInstance *>(object);
+			const char * kind = town ? "recruit" : "recruit_at_dwelling";
+			if(!dwelling || !army || army->getOwner() != color
+				|| (dwelling->getOwner() != color && dwelling->getOwner() != PlayerColor::UNFLAGGABLE))
+				return verdict(kind, "not_own");
+			if(town ? (army != town && army != town->getGarrisonHero() && army != town->getVisitingHero())
+				: army->visitablePos() != dwelling->visitablePos())
+				return verdict(kind, "destination_not_present");
+			int64_t available = -1;
+			for(size_t level = 0; level < dwelling->creatures.size(); ++level)
+				if((recruit->level == -1 || static_cast<int>(level) == recruit->level)
+					&& vstd::contains(dwelling->creatures[level].second, recruit->crid))
+					available = std::max<int64_t>(available, dwelling->creatures[level].first);
+			if(available < 0)
+				return verdict(kind, "not_offered");
+			if(recruit->amount < 1 || recruit->amount > available)
+				return verdict(kind, "amount_outside_offer");
+			const auto * creature = recruit->crid.toCreature();
+			if(creature->maxAmount(callback->getResourceAmount()) < static_cast<int>(recruit->amount))
+				return verdict(kind, "not_affordable");
+			if(!army->getSlotFor(recruit->crid).validSlot())
+				return verdict(kind, "no_slot");
+			return verdict(kind, "exact");
+		}
+		if(const auto * hire = dynamic_cast<const HireHero *>(&pack))
+		{
+			const auto * object = callback->getObj(hire->tid, false);
+			const auto * town = dynamic_cast<const CGTownInstance *>(object);
+			const char * kind = town ? "hire_hero" : "hire_hero_at_tavern";
+			if(!object)
+				return verdict(kind, "tavern_unseen");
+			bool offered = false;
+			for(const auto * hero : callback->getAvailableHeroes(object))
+				offered = offered || (hero && hero->getHeroTypeID() == hire->hid);
+			if(!offered)
+				return verdict(kind, "not_offered");
+			if(callback->getResourceAmount(EGameResID::GOLD) < GameConstants::HERO_GOLD_COST)
+				return verdict(kind, "not_affordable");
+			const auto & settings = callback->getSettings();
+			if(callback->getHeroCount(color, false) >= settings.getInteger(EGameSettings::HEROES_PER_PLAYER_ON_MAP_CAP)
+				|| callback->getHeroCount(color, true) >= settings.getInteger(EGameSettings::HEROES_PER_PLAYER_TOTAL_CAP))
+				return verdict(kind, "hero_limit");
+			if(town && (callback->getPlayerRelations(town->getOwner(), color) == PlayerRelations::ENEMIES
+				|| !town->hasBuilt(BuildingID::TAVERN) || town->getVisitingHero()))
+				return verdict(kind, "tavern_unavailable");
+			return verdict(kind, "exact");
+		}
+		if(const auto * reply = dynamic_cast<const QueryReply *>(&pack))
+		{
+			const auto query = gameHandler->queries->getQuery(reply->qid);
+			const bool own = query && std::find(query->players.begin(), query->players.end(), color) != query->players.end();
+			if(dynamic_cast<const CTeleportDialogQuery *>(query.get()))
+				return verdict(nullptr, "no_interface_type");
+			if(dynamic_cast<const CGarrisonDialogQuery *>(query.get()) || dynamic_cast<const OpenWindowQuery *>(query.get()))
+				return verdict("close", own ? "exact" : "not_own");
+			if(const auto * levelUp = dynamic_cast<const CHeroLevelUpDialogQuery *>(query.get()))
+			{
+				if(!own)
+					return verdict("choose_level_up", "not_own");
+				const auto offered = static_cast<int64_t>(levelUp->hlu.skills.size());
+				const int64_t answer = reply->reply ? *reply->reply : -1;
+				return verdict("choose_level_up", (offered ? answer >= 0 && answer < offered : answer == 0) ? "exact" : "reply_not_offered");
+			}
+			if(const auto * blocking = dynamic_cast<const CBlockingDialogQuery *>(query.get()))
+			{
+				if(!own)
+					return verdict("choose_dialog", "not_own");
+				try
+				{
+					const auto dialog = explorer_rl::normalizeDialog(blocking->bd.text, blocking->bd.components,
+						blocking->bd.selection(), blocking->bd.cancel());
+					result["family"].String() = dialog.panel["family"].String();
+					const bool offered = reply->reply && vstd::contains(dialog.replies, *reply->reply);
+					return verdict("choose_dialog", offered ? "exact" : "reply_not_offered");
+				}
+				catch(const std::exception &)
+				{
+					return verdict("choose_dialog", "dialog_not_supported");
+				}
+			}
+			return verdict(nullptr, "no_interface_type");
+		}
+		return verdict(nullptr, "unchecked");
+	}
+#endif
 
 	/// One --demonstrations line for a recorded input, before it is applied (see the file's head comment).
 	void writeDemonstration(const JsonNode & input, const CPackForServer & pack)
@@ -491,6 +658,13 @@ class Replay
 			detail["side_player"].Integer() = battle ? battle->getSidePlayer(action->ba.side).getNum() : -2;
 		}
 		line["detail"] = detail;
+#ifdef HEROES_CONTEXTUAL_REPLAY
+		if(labels)
+		{
+			PhaseTimer labelTimer(timings["labels"]);
+			line["label"] = checkLabel(pack, player, callback);
+		}
+#endif
 		if(callback)
 		{
 			const auto snapshot = explorer_rl::captureVisible(explorer_rl::CallbackWorld{*callback, PlayerColor(player), callback->getMapSize()});
@@ -582,6 +756,8 @@ public:
 		if(!demonstrations)
 			throw std::runtime_error("Cannot write " + path);
 	}
+
+	void checkLabels() { labels = true; }
 
 #ifdef HEROES_CONTEXTUAL_REPLAY
 	void setContextual(ContextualReplay & value) { contextual = &value; }
@@ -802,6 +978,7 @@ int replayMain(int argc, const char * argv[])
 	std::string contextualPath;
 	bool allowPlatformMismatch = false;
 	bool prefix = false;
+	bool labels = false;
 	for(int i = 1; i < argc; ++i)
 	{
 		const std::string argument = argv[i];
@@ -827,6 +1004,8 @@ int replayMain(int argc, const char * argv[])
 			allowPlatformMismatch = true;
 		else if(argument == "--prefix")
 			prefix = true;
+		else if(argument == "--labels")
+			labels = true;
 		else
 		{
 			std::cerr << "Unknown argument " << argument << "\n";
@@ -836,7 +1015,7 @@ int replayMain(int argc, const char * argv[])
 	if(logPath.empty() || reportPath.empty())
 	{
 		std::cerr << "Usage: vcmireplay --log replay.jsonl --report report.json [--observations dir] [--trace trace.jsonl]"
-			" [--demonstrations demonstrations.jsonl] [--prefix]\n";
+			" [--demonstrations demonstrations.jsonl [--labels]] [--prefix]\n";
 		return 2;
 	}
 
@@ -896,6 +1075,16 @@ int replayMain(int argc, const char * argv[])
 			replay.openTrace(tracePath);
 		if(!demonstrationsPath.empty())
 			replay.openDemonstrations(demonstrationsPath);
+		if(labels)
+		{
+#ifdef HEROES_CONTEXTUAL_REPLAY
+			if(demonstrationsPath.empty())
+				throw std::runtime_error("--labels needs --demonstrations");
+			replay.checkLabels();
+#else
+			throw std::runtime_error("This server-only build has no interface to check labels against");
+#endif
+		}
 		report["summary"] = replay.run(records, allowPlatformMismatch, prefix,
 			boost::filesystem::absolute(reportPath).parent_path().string());
 #ifdef HEROES_CONTEXTUAL_REPLAY
