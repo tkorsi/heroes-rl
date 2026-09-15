@@ -29666,3 +29666,79 @@ uniform choice would give 8.3%.
 generator does the same is not checked. The generator tool could take one faction per player, drawn uniformly from
 the seed by the runner, so that "random" means a uniform faction for each player; that changes the maps of every
 later run, so it is proposed, not made. The current runs keep VCMI's behaviour.
+
+## 2026-12-16 — Target A: the final timed measurement, registered (written at 18:17)
+
+*Question.* How many verified natural Nullkiller2-against-Nullkiller2 games does this machine complete per hour on
+fresh full L maps with the port, end to end (generation, play, recording), in repeated hours?
+
+*Design.* After the TBB comparison and the B rate run, A alone (nothing else of mine; the user's applications run):
+the A runner's window mode, 10 games at once, `--threads 4 --compress`, the allocator the TBB comparison's
+criteria choose, fresh seeds from 7001, window 3 hours. A game running at the window's end is cut off there and not
+counted. After the window, every counted game is replayed from its recorded inputs with no AI
+(`tools/perf/hota_replay_local.py`, several at once); a game whose replay does not verify to its recorded end and
+final digest is not counted. The replay time is reported apart; it is verification after the fact, not play.
+
+*Measures.* Verified natural games ending in each hour (`verified_ended_by_hour`): hour 1 is reported apart as the
+warm-up (no game can end in its first minutes), hours 2 and 3 are the repeated measurements. Also: games started,
+cutoffs by kind, crashes and other failures, generation and play seconds, processor seconds per game and per day,
+peak memory, days per game, the factions and templates of the counted games.
+
+*Criteria.* None for adoption; the run measures. It is valid if no game fails for a reason the runner cannot name
+and every counted game passes the per-game checks (both seats Nullkiller2 at difficulty 4 with BattleAI, cheats off,
+no open map, the port with 12 factions, two levels, King starting resources) and its replay.
+
+## 2026-12-16 — The user's decisions of about 18:30, and amendments to the registered runs (written at 18:32)
+
+*The user's decisions.* (1) An opt-in guard rule for B, only for purchases the seat's own visible army proves
+impossible at every count (recruit: no_capacity), keeping merges, smaller purchases, other destinations and every
+other action; the baseline guard unchanged; compared on seed 5005 and fresh maps for refusals, progress and natural
+outcomes, with whether the networks reach the other level, meet and capture towns; delegated play and BattleAI
+apart; one full B game replay-verified before B is scaled. (2) VCMI's own random factions stay; their distribution is
+reported; no uniform override. (3) Water: the user found that only 8 of the 17 verified natural games of the
+thread-cap short run had water on either level (the runners' maps read again here: 8 of 17). Mixed results stay
+diagnostics. Target runs ask the generator for water (`--water normal`: the random template is then one that allows
+it), read each map's actual terrain from the map file, report a map with no water tile on either level apart (dry)
+and generate another in its place, generation and retries inside the elapsed time. (4) A game begun before a
+measured window is not counted as a full game in it. No training; everything local and unpublished.
+
+*Amendments.* The TBB comparison (registered above) runs with `--water normal --require-water` in both arms, the
+dry maps reported apart; seeds from 4001 in both arms, so a dry seed is dry in both. The final timed A run becomes
+three separate one-hour windows, each a fresh start (every worker begins a new map at the window's start, a game
+still running at its end is cut off and not counted), so every counted game started and ended inside its window and
+no game carries over; the three hours are the repeated measurements, with no warm-up hour. Water as above. The B
+rate run is likewise asked for water. The runners now record each map's terrain (tiles by terrain code and level)
+and each color's start faction.
+
+## 2026-12-16 — Interruption and priority change: target A only; B suspended (written at 18:46)
+
+*What stopped.* The user stopped my turn and the fresh-map B task (seeds 5005-5007) at about 18:42. Checked at
+18:43 by the process list: no runner, engine client, server or generator process of mine remained. Kept as they were
+(`vcmi-hota/runs/fresh-b-20261216`): seed 5005, wall limit at day 1,339 (495,832 and 648,233 decisions; refused
+purchases with a full army: Red 142,738, Blue 215,781; merges 2 and 8; BattleAI 55 battles); seed 5006, wall limit at
+day 1,174 (651,314 and 344,883 decisions; refused purchases: Red 179,606, Blue none; merges none; BattleAI 58;
+template Dwarven Tunnels); seed 5007, interrupted at day 477 (18:42:09), no record line, its raw replay log (17 MB)
+and logs kept. Diagnostics only; none of the three ended naturally.
+
+*The user's direction (about 18:42), in summary.* All benchmarking and optimization of the old neural policies is
+suspended, including the guard comparison and the B queue; this supersedes the earlier instructions about B. The
+work is target A alone: 1,000 verified naturally completed games per hour on this M4 Max, stock-strength Nullkiller2
+against Nullkiller2 at King, headless VCMI with the HotA port, full random two-level L 108x108 1v1, water verified,
+all factions and mechanics, fog on, no cheats; the allocator comparison as planned; the dominant Nullkiller2 costs
+profiled and reduced without weakening play; repeated fresh one-hour measurements including generation, retries and
+recording, with failures and cutoffs reported apart. Demonstrations for future learning are kept compact and
+reproducible, and on a completed game it is to be verified that both sides' actual decisions are paired with their
+own pre-action player-visible observations or can be reconstructed deterministically from the saved data, with
+hidden information, action coverage and missing labels checked per seat and BattleAI and other delegated actions
+apart; a replay that only reproduces the record does not by itself make the data ready for training. The 5,000 an
+hour of B is deferred until a network trained on these Nullkiller demonstrations exists; no training is authorized.
+
+*What was done with the B work.* The unfinished opt-in capacity rule (Python guard, native guard, guard settings)
+and a compact progress trace for the replay tool were not committed: saved as one patch in private storage
+(`hota/suspended/b-capacity-guard-and-progress-trace-20261216.patch`, sha256 aea7f494...), with the local test
+file and the B runner as they were, and the four files restored to the last commit; the guard tests pass again (65).
+The B runner's water, terrain and parallel-window changes stay in the local tool, unused.
+
+*Target A now.* The allocator comparison (registered above, with water) started at 18:46: arm S and arm T at once,
+five games each, four threads a game, window 1,800 s. Before it, one smoke game of the changed runner (seed 4001,
+30 s, `--water normal --require-water`): the map read back with 2,074 water tiles on the surface (template 8XM12).
