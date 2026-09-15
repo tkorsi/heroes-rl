@@ -30283,3 +30283,24 @@ vcmireplay, `--tolerate-state` (written, not yet built): a boundary state mismat
 part and the replay continues; every other check still stops it, and such an attempt never counts as verified.
 Run on each failing game, it shows whether the difference ever reaches what the server sends. Strict replays are
 unchanged, except that a state divergence now lists every differing part.
+
+## 2026-12-17 — Serial loops in one-hour windows: 31 and 31 games, threshold not met; parallel loops stay (written at 02:28)
+
+*What ran* (registered at 00:06). S1 00:27:42-01:27:47 (seeds from 6001) and S2 01:27:47-02:27:52 (seeds from 6501),
+alone, the 20:48 build, identical to A1 and A2 except `--serial-ai` (patch 0047): 16 games at once, 4 threads,
+recording on, fresh maps with water required. Run folders `vcmi-hota/runs/hour-S1-20261217` and `hour-S2-20261217`.
+
+| window | loops | started | verified natural | cut off | failures, crashes | dry maps | proc. s per verified game | proc. s per game day | cores busy | on cut-offs | skipped exchanges |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| A1 | parallel | 48 | 32 | 16 | 0, 0 | 0 | 1,147 | 2.893 | 92.3% | 31.0% | 2 |
+| A2 | parallel | 45 | 29 | 16 | 0, 0 | 0 | 1,210 | 2.882 | 93.6% | 34.9% | 4 |
+| S1 | serial | 47 | 31 | 16 | 0, 0 | 0 | 1,044 | 2.893 | 93.7% | 40.0% | 0 |
+| S2 | serial | 47 | 31 | 16 | 0, 0 | 0 | 1,227 | 2.850 | 92.3% | 28.4% | 0 |
+
+*Decision by the registered rule.* Serial loops needed at least 65 verified natural games in S1 and S2 together;
+they had 62 (A1 and A2: 61), so parallel loops stay in the hourly configuration. At 16 games at once the processor
+time per game day was the same in both modes (2.85-2.89 s), so the saving seen on the saved maps with ten games at
+once (median Q/P 0.861) did not appear at saturation. Every counted game of S1 and S2 passed the runner's checks
+and had water on the surface level only. Serial play skipped no exchange (by construction); the parallel windows
+skipped six in two games. Over the four windows the hourly configuration gives 29 to 32 verified natural games an
+hour (mean 30.75).
