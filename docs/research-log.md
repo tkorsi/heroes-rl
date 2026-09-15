@@ -30528,3 +30528,54 @@ when a set is switched has its deciding value inside that set; one that still di
 outside; a third outcome (another divergence) means several values matter, and is followed separately. The found file
 is then read for the variable; A2 6504 serves as a check. Driver and results: scratchpad `bisect_step.py`,
 `replay-diagnostics-20261217/bisect/`. Diagnostic only; the original build file is restored afterwards.
+
+## 2026-12-17 — Bisection stopped after four steps: no single file decides; leads only (written at 12:27)
+
+*What ran* (registered and approved 12:09-12:11). In the pattern tree only, each step compiled the listed objects
+with zero and without the precompiled header, rebuilt, and replayed A2 6505 and S2 6512 two at a time (limit 300 s;
+none was stopped). V = verified to the recorded end; D = the all-pattern divergence (same input, same value).
+
+| step | objects compiled with zero (all others pattern) | time | 6505 | 6512 |
+|---|---|---|---|---|
+| all pattern (12:04 test) | none | - | D: 42,567 randomizer | D: 35,063 BattleAttack |
+| s1 | server library 22, replay program 23 (6 core, 17 ExplorerRL), vcmiserver 2 | 12:12:30-12:13:26 | V | V |
+| s2 | server library 22 | 12:13:35-12:14:03 | V | D |
+| s3a | server library 22, core replay files 6 | 12:14:30-12:14:46 | D | D |
+| s3b | server battle processors 4 | 12:14:46-12:15:19 | V | D |
+| all zero (12:04 test) | everything, game library included | - | V | V |
+
+*Reading.* For 6505 a superset of zero files (s3a) gives the pattern outcome while two of its subsets (s2, s3b)
+verify, so the outcome is not decided by the fill of variables in one file, and the registered halving cannot locate
+one; it was stopped here. For 6512 only s1 verified; s1 differs from s3a in the 17 ExplorerRL objects, whose code does
+not run per input in a plain replay (the contextual hooks are null and the label code is off; only their static
+initializers run at start-up). The pattern tree was restored to its original build file at 12:19 (four objects
+recompiled). The user relayed a review from Codex during the bisect: treat the splits as leads, server-only failure
+does not exclude an interaction, the dropped precompiled header and code layout are confounders, and causality needs
+the actual field and read path. This entry follows that.
+
+*Confounders, measured afterwards without runs.* (1) Switched objects were compiled without the precompiled header.
+(2) Every switch changes code layout. (3) A header-inline function exists in every object that uses it, and the linker
+keeps the first copy; replay and ExplorerRL objects come before the server library. Of the 1,733 inline functions
+that server objects define, the binary takes 746 from replay (695) or ExplorerRL (51) copies, and 98 of those copies
+contain auto-init pattern stores: mostly serialization, logging, string and container code; a few are called from
+the battle processors (MetaString's copy constructor, std::vector<bool>::resize, the vector of combat-event effects).
+So no step compiled all code the server runs with zero, and switching replay objects changes server-executed code.
+
+*Evidence per game, from saved data.* 6505: the randomizer differs at a battle_end boundary, 16 battle actions after
+the last matching end_turn check, and every pack sent in that battle matched. Draws that send nothing fit this: a
+failed morale, luck or combat-ability roll (each also moves that army's bias by an amount that depends on the
+chance), the first roll for an army (which seeds its generator from the global one, even at chance 0), or the Eagle
+Eye draw at battle end. 6504 (12:04 test, not in the bisect) is the same kind, after 10 battle actions. 6512: in the
+ninth battle action after an end_turn check the replay sends a different BattleAttack and a slightly different log
+message, while the start, end and next-stack packs match; candidates are the damage roll, a luck or death-blow flag,
+or an earlier silent draw in the same battle. No field or read path is identified for any game.
+
+*Correction to the 12:06 entry and the README.* The zero/pattern difference shows that how uninitialized automatic
+storage is filled, or the code differences that come with it, changes replay outcomes in 3 of 14 games. It does not
+show which variable, that the read is in server code, or that a value rather than layout decides. No causal claim
+is made until the field and its read path are found.
+
+*Proposed next step (not started; needs approval).* An opt-in trace of every random draw in the replay program only
+(input number, caller, actor, chance, result, bias before and after) on the existing zero and pattern trees. First
+check that the trace leaves both games' outcomes unchanged; then the first differing draw before the divergence names
+the read path and the argument that differed, and a second trace of that argument's sources names the field.
