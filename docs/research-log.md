@@ -30120,3 +30120,28 @@ not cover yet. The missing labels are boats, teleports and revisits (outside the
 unsupported dialog families. Limits: one game of 89 days; the legality rules for recruitment and hiring mirror the
 engine's rules rather than the interface's own offer lists; army and artifact transfers, trades and upgrades are
 not checked.
+
+## 2026-12-16 — Shortcuts 0049/0050 exact in verify mode; 0051 gives equal raw starts; speed check registered (written at 21:20)
+
+*What ran.* 20:49:13-21:19:16, check (a) of the 19:47 registration on the 20:48 build: a parallel arm and a serial
+arm at once, 4 games each, saved maps 4101-4108, `--fast-paths verify` (every shortcut result also computed the
+stock way and compared, a mismatch logged as an error), `--start-time 1797400000`, window 1,800 s.
+
+*Result.* 16 games, no failures or crashes; 10 natural ends (parallel 6, serial 4) and 6 cut off; 7,551 game days
+in all (2,929 in the games that ended naturally). The shortcuts were active in every game (both of each game's
+maps, the server's and the client's, built their neighbour table) and no game logged a single mismatch. Criterion
+met: zero mismatches over at least four natural ends and 1,000 game days. Not covered by a comparison in verify mode:
+the single-evaluation limiter (a pure function now evaluated once instead of twice) and the cached last helper
+(re-read: the helper map is never cleared and each pathfinding run is single-threaded, so the cached pointer is the
+one the lookup returns). Patch 0051: with the fixed start time all eight map pairs had byte-equal raw StartInfo,
+start digest, start chain and map file across the two arms.
+
+*Registered: check (b), the speed comparison.* The 20:48 build, parallel AI loops (the configuration that stays),
+switch off against switch on (`--fast-paths 1`), both arms at once, saved maps 4101-4112 in the same order, 5 games
+per arm, 4 threads per game, window 2,400 s, recording on, `--start-time 1797400000` in both arms, so raw starts
+must be equal per map (pairs that are not are excluded). Measure as in the P/Q comparison: per map the processor
+seconds at red's turn start on the largest tenth day both games reached, the ON/OFF ratio and its median. Adopt the
+shortcuts if the median is at most 0.95 and the ON arm has no failures. The 19:47 registration named only metric
+and threshold for (b); the P/Q rule's verified-share condition is not used here, because (a) established that the
+shortcuts compute the stock results, so they cannot change a game except through the engine's existing
+nondeterminism. Verified shares are reported.
