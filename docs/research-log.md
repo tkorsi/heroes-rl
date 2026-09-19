@@ -22402,3 +22402,6 @@ read them.
 
 **What follows, by the rule.** No training line with the budget alone is registered. The budget stays part of the
 walk lines (tour1, tourstand1) only.
+
+*Correction (same entry).* "A third fewer decisions" holds for Ga only. The median decisions per game fell from 2,229
+to 1,488 for Ga (a third) and from 1,937 to 1,533 for Gb (a fifth).
