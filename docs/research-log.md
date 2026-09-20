@@ -22405,3 +22405,50 @@ walk lines (tour1, tourstand1) only.
 
 *Correction (same entry).* "A third fewer decisions" holds for Ga only. The median decisions per game fell from 2,229
 to 1,488 for Ga (a third) and from 1,937 to 1,533 for Gb (a fifth).
+
+### 2026-12-12 — kl1-1's checks after round 2 (observed), and a correction to what was expected
+
+**What was read.** The implementation checks registered in the entry "kl1: a step size that follows the measured KL",
+from the arm logs of `stages/kl1-1` and `stages/big1-2`, at 09:26 and, for KGb's update 2134, at 09:34.
+
+- *Round 1, the games for update 2133.* Each arm's 100 games are its control's. Matched by engine seed and both
+  policy seeds, all 200 have the same status, end, outcomes, last day, samples, training rewards, start and weights
+  (the parents at 2132: 76a37e02… for KGa and Ga, fb19b560… for KGb and Gb).
+  - In 5 of KGa's games and 2 of KGb's, one seat's recorded decision count differs from the control's by one or two,
+    while the samples are equal. All seven games were decided before the day limit, and in each it is the losing
+    seat's count. The cause was not traced.
+- *Update 2133* stepped at 3e-3 in both arms, as registered, with 20 optimizer steps each. Its KL was 0.00033 (KGa)
+  and 0.00050 (KGb), against 0.00030 (Ga) and 0.00059 (Gb).
+- *The weights after 2133 differ from big1-2's* in both arms: KGa 8a7384ec… against Ga b30355a1…, and KGb 714900ae…
+  against Gb 7da0eb7d…. The registration expected a difference only from the update's arithmetic. In fact the steps
+  took other games. The first step's samples were 682,112 against 655,090 (KGa, Ga) and 481,742 against 483,151
+  (KGb, Gb).
+  - In the frozen source a batch lists its games in the order they finished (`games.append` in `heroes/train.py`).
+    The update shuffles their indices with the generator saved in the checkpoint (`game_minibatches` in
+    `heroes/learner/ppo.py`, called from `heroes/learner/mlx/games.py`).
+  - The same permutation over another finishing order groups other games. The arms' games finished in another order
+    than the controls' did: the same position in 10 and 1 of 100.
+- *Round 2, the games for update 2134,* was therefore not the controls'. On the same seeds, KGa's 100 games had Ga's
+  outcome in 84 and Ga's last day in 81, and KGb's had Gb's outcome in 86 and Gb's last day in 74. No game had its
+  control's samples.
+- *Update 2134* stepped at 3.75e-3 in both arms, as the rule gives after a KL below 0.002. Its KL was 0.00052 (KGa)
+  and 0.00105 (KGb).
+- No game failed in either round, and the initial check passed at both updates of both arms (largest
+  log-probability difference at 2133: 1.6e-5 and 4.4e-5, limit 0.02).
+
+**Correction to the registration.** "And so should round 2's, played with update 2133's weights" was wrong.
+
+- An update is not a function of its games and its checkpoint alone. It also depends on the order in which the
+  games finished, and that order depends on the machine's timing.
+- Two lines from one checkpoint on the same seeds therefore share at most their first round, even with the same
+  settings. This holds for every paired line so far.
+- The kl1 reading at 2144 compares benchmark results and does not rest on shared games. But the contrast between
+  KGa and Ga carries this run-to-run variation along with the band's effect. The gates' p-values treat each policy
+  as fixed, and do not include it.
+- Sorting a batch by job number before its update would remove this dependence. The running stages keep their
+  frozen sources, so it is not done there.
+
+**Described so far.** KL at the fixed 3e-3: Ga 0.00030, 0.00029 and 0.00053 (updates 2133–2135); Gb 0.00059 and
+0.00055 (2133–2134). With the band: KGa 0.00033 at 3e-3, then 0.00052 at 3.75e-3; KGb 0.00050, then 0.00105. The
+band's lower edge, 0.002, is 2 to 7 times these values. The rule raises the rate by 1.25 at each update until a KL
+reaches 0.002.
