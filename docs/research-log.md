@@ -30846,3 +30846,12 @@ equal-ranked bonuses that differ in other fields (source, duration) can still va
 takes the first matching bonus; games recorded before the fix can still diverge from a replay with it wherever the
 live run kept both copies. Validation would need a build and replays (6512 repeated, and the earlier sweep), which
 need the user's approval.
+
+## 2026-12-17 — Registered: validating patch 0052 on S2 6512 (written at 13:16)
+
+The user approved at about 13:16 ("Yes, build and replay"). *Question.* With 0052, does S2 6512 replay the same way on
+every run? *Procedure.* Build the main tree (vcmi/build, Release) with the canonical sources including 0052; then six
+plain replays of 6512 on it, two at a time, limit 300 s each, stall stop 60 s. *Reading.* The live run of 6512 kept
+one copy (the verified replays match it), so the fix should verify every run. Six verified runs are consistent with
+the fix removing this run-dependence for 6512 (they do not prove determinism in general). Any divergence is reported
+with its point; one at 35,063 would mean the fix does not work as intended. No other game is claimed.
