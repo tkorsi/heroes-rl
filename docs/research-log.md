@@ -30786,3 +30786,44 @@ order and the stacked lists differ, ordering explains the difference; if they di
 arose elsewhere and is named; if a run's cached list differs from its own fresh stacked list, the cache is stale. If
 all lists match but a component differs, the component's other inputs are named. Nothing beyond what the records
 show is claimed.
+
+## 2026-12-17 — Dump result for S2 6512: a duplicated native-terrain bonus survives stacking in some runs (written at 13:08)
+
+*What ran* (registered 12:57). Build 13:04:18-13:04:20 (five objects, no errors); the five sources restored and the
+canonical check passed. Five replays 13:05:21-13:07:01 (one alone, then pairs; none stopped): r1-r3 verified, r4-r5
+diverged at 35,063 with the same pack value as before. Both outcomes appeared, so the comparison is valid. Each trace
+holds the 65 draw records, 28 damage calculations and about 19,200 bonus-list lines (5.5 MB, kept privately with
+the build patch, scripts and the comparison output under damage-dump/).
+
+*Result.* The draws first differ at the damage range of the shot at 35,063, as at 12:49. Its components differ in
+one value: the attacker's attack is 13 in the diverged runs and 12 in the verified runs (defense 37 in both). The
+defense skill factor is therefore 0.600 instead of 0.625, the total factor 0.170 instead of 0.159, and the range
+32-43 instead of 30-40. All other factors, counts and base damages are equal. The attacker's stacked list holds one
+entry more in the diverged runs: the same object, PRIMARY_SKILL attack +1 from TERRAIN_NATIVE (no stacking key,
+duration one battle), appears twice. In the verified runs it appears once. The fresh lists before stacking hold the
+same entries in all runs, in a different order; each run's cached list equals its own fresh stacked list, so the
+cache is not stale.
+
+*Read path.* The battle setup (BattleInfo.cpp, native terrain bonuses) adds the three native-terrain bonuses (speed,
+attack, defense) with addNewBonus, which puts each in the node's exported and own lists. Applying the battle-start
+pack then calls BattleInfo::localInit, whose exportBonuses() appends every exported bonus to the own list again. The
+dumps show the battle node's own list holding each of these three objects twice, in every run. A stack inherits from
+the battle node, so its list holds two copies. stackBonuses removes a second copy of an object only when it lands
+next to the first after an unstable sort that ranks bonuses only by stacking key, type, subtype, value type and
+absolute value. The stack's own creature bonus, attack +1 with no stacking key, ranks equal to the terrain bonus. In
+the diverged runs it lands between the two copies, so both copies stay; in the verified runs the copies are
+adjacent and one is removed. Which happens follows the order of the list before sorting, and that order differs
+between runs: propagated bonuses enter the battle node's list in address order (newRedDescendant, a set ordered by
+pointer), as the lists' differing order at every calculation in the window shows.
+
+*Reading.* For S2 6512 this identifies the field (the attacker's attack, from a duplicated native-terrain bonus kept
+twice) and the read path above. Evidence for 6505 and 6504 is still missing; their battle-end randomizer divergences
+may come from the same duplicates (speed and defense are duplicated too) but are not traced. The duplicate and the
+order dependence are in VCMI's code, not in the project's patches; live games are subject to them as well, so a
+live game's battles may also differ from a replay of the same inputs.
+
+*Possible fixes (not made; need a decision).* Removing a second copy of an object regardless of position in
+stackBonuses, or not appending bonuses already present in exportBonuses, would make the result independent of
+order: a native stack would always get +1, not sometimes +2. Making propagation order independent of addresses
+would also make it deterministic but keep the double bonus in some battles. Either changes game results relative
+to the recorded games, so existing recordings would still diverge where the live run kept two copies.
