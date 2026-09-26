@@ -287,14 +287,20 @@ def build(spec, commit, curriculum):
 
 
 def benchmark_command(spec, arm, update, guard_name, maps):
-    """One arm's checkpoint against Nullkiller on the plan's maps: the label, the output folder and the command."""
+    """One arm's checkpoint against Nullkiller on the plan's maps: the label, the output folder and the command.
+
+    An arm trained with the threat levels (``--threat-levels`` in its settings or the common ones) is shown them
+    against Nullkiller too, as it is shown the size bands."""
     stage, evaluate = Path(spec["stage"]), spec["evaluate"]
     label = f"{arm}-{update}"
     out = stage / "evals" / f"nk-{evaluate['seed']}-{label}"
     checkpoint = stage / "arms" / arm / "checkpoints" / f"update-{update:06d}.pt"
+    settings = next((item.get("settings", "") for item in spec.get("arms", ()) if item["name"] == arm), "")
+    threats = "--threat-levels" in shlex.split(spec.get("common", "")) + shlex.split(settings)
     command = [spec["python"], "tools/experiments/nullkiller.py", "--policy", f"{label}={checkpoint}", "--maps", *maps,
                "--seed", str(evaluate["seed"]), "--seat-relative", "--idle-seconds", "120", "--vcmi", spec["vcmi"],
                "--workers", str(evaluate["workers"]), "--trace", "--battles", "--stack-sizes",
+               *(["--threat-levels"] if threats else []),
                *(["--day-lines"] if evaluate.get("day_lines") else []),
                *(["--guard", guard_name] if guard_name else []), "--out", str(out)]
     return label, out, checkpoint, command

@@ -32,6 +32,7 @@ under the stage's name.
 | `tour1-1.json` | Coarser actions on the rule-G arms: long2-1's Ga and Gb at 2120 with `--tour --stack-moves 4`, on big1-1's job draws, whose Ga and Gb are the controls in that stage | 2026-12-12, "tourcheck observed ...; tour1 registered ..." |
 | `tourstand1-1.json` | The walk with the standing: long2-1's Ga and Gb at 2120 with big1-1's SGa and SGb settings and `--tour --stack-moves 4`, on the same draws, completing a two-by-two with big1-1's and tour1-1's arms | 2026-12-12, "tourstand1: the walk with the standing ..." |
 | `kl1-1.json` | A step size that follows the measured KL (`--kl-band 0.002,0.006 --kl-factor 1.25`) on big1-1's Ga and Gb at 2132, on big1-2's job draws, whose Ga and Gb are the controls in that stage | 2026-12-12, "kl1: a step size that follows the measured KL ..." |
+| `threat1-1.json` | Neutral stacks' threat levels shown to the policy (`--threat-levels`, runtime `claude-nk-threat-v1`) on big1-1's Ga and Gb at 2132 with their threat inputs zeroed (`tools/experiments/threat_parent.py`), on big1-2's job draws, whose Ga and Gb are the controls in that stage | 2026-12-12, "threat1: neutral stacks' threat levels shown to the policy ..." |
 
 `signal1` was prepared by hand before `stage.py` existed; its file records the same configuration.
 

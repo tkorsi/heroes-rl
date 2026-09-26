@@ -223,7 +223,8 @@ def round_metrics(games, update, prefix, yardstick=None, limit=None):
 
 def settings(start):
     """What must stay the same over an arm's runs: the update's settings, the guard and the rewards."""
-    names = ("ppo", "guard", "both_seats", "seat_relative", "stack_sizes", "parity_bonus", "parity_scales",
+    names = ("ppo", "guard", "both_seats", "seat_relative", "stack_sizes", "threat_levels", "parity_bonus",
+             "parity_scales",
              "parity_days", "parity_complete", "parity_measure", "parity_weights", "day_lines", "defeat_penalty",
              "defeat_limit", "growth_bonus", "growth_scale", "economy_bonus", "economy_scales",
              "starts_file", "games",

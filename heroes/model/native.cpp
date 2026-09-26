@@ -4727,10 +4727,10 @@ const Ground &ground_of(int32_t tiles, int64_t width, int64_t height) {
 
 struct Things { std::vector<float> attributes; std::vector<int> indices; std::vector<std::tuple<int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int32_t>> described; };
 
-const std::vector<float> &object_row(int64_t kind, int64_t subtype, int32_t owner, int64_t band) {  // policy.object_row
-    static std::map<std::tuple<int64_t, int64_t, int32_t, int64_t>, std::vector<float>> known;
+const std::vector<float> &object_row(int64_t kind, int64_t subtype, int32_t owner, int64_t band, int64_t threat) {  // policy.object_row
+    static std::map<std::tuple<int64_t, int64_t, int32_t, int64_t, int64_t>, std::vector<float>> known;
     FRESH(known);
-    auto key = std::make_tuple(kind, subtype, owner, band);
+    auto key = std::make_tuple(kind, subtype, owner, band, threat);
     auto found = known.find(key);
     if (found != known.end()) return found->second;
     int64_t code = subtype;
@@ -4741,8 +4741,16 @@ const std::vector<float> &object_row(int64_t kind, int64_t subtype, int32_t owne
         }
         code = subtype | (((int64_t)1 << band) - 1) << 16;
     }
+    int64_t shown = kind;
+    if (threat) {  // policy.THREAT_BIT: the threat level as a thermometer code in the kind's bits 16 to 27
+        if ((kind >> 16) != 0 || threat < 1 || threat > 12) {
+            PyErr_SetString(PyExc_ValueError, "A threat level needs a kind below 2**16 and a level from 1 to 12");
+            throw Fail();
+        }
+        shown = kind | (((int64_t)1 << threat) - 1) << 16;
+    }
     std::vector<float> row;
-    for (int64_t value : {kind, code}) for (int bit = 0; bit < 32; bit++) row.push_back((float)((value >> bit) & 1));
+    for (int64_t value : {shown, code}) for (int bit = 0; bit < 32; bit++) row.push_back((float)((value >> bit) & 1));
     for (const char *side : {"self", "opponent", "neutral"}) row.push_back(str_is_text(owner, side) ? 1.f : 0.f);
     return known.emplace(key, std::move(row)).first->second;
 }
@@ -4752,7 +4760,12 @@ int64_t object_band(int32_t item) {  // policy.object_entries: ObjectView.quanti
     return none(quantity) ? 0 : num(quantity);
 }
 
-// The objects a map shows, sorted by position, kind, subtype, owner and band, as fn_map reads them (FastPolicy._encode_map)
+int64_t object_threat(int32_t item) {  // policy.object_entries: ObjectView.threat, 0 where none is shown
+    const int32_t threat = F(item, "threat");
+    return none(threat) ? 0 : num(threat);
+}
+
+// The objects a map shows, sorted by position, kind, subtype, owner, band and threat, as fn_map reads them (FastPolicy._encode_map)
 const Things &things_of(int32_t objects, int64_t width) {
     static std::map<std::pair<int32_t, int64_t>, Things> known;
     FRESH(known);
@@ -4760,19 +4773,19 @@ const Things &things_of(int32_t objects, int64_t width) {
     auto found = known.find(key);
     if (found != known.end()) return found->second;
     if (known.size() >= 4096) known.clear();
-    struct Entry { std::tuple<int64_t, int64_t, int64_t> position; int64_t kind, subtype; std::string owner; int32_t owner_value; int64_t band; };
+    struct Entry { std::tuple<int64_t, int64_t, int64_t> position; int64_t kind, subtype; std::string owner; int32_t owner_value; int64_t band, threat; };
     std::vector<Entry> entries;
     for (int32_t item : items_of(objects)) {
         const auto &position = items_of(F(item, "position"));
         const int32_t owner = F(item, "owner");
         entries.push_back(Entry{std::make_tuple(num(position[0]), num(position[1]), num(position[2])), num(F(item, "kind")), num(F(item, "subtype")),
-                                none(owner) ? std::string() : str(owner), owner, object_band(item)});
+                                none(owner) ? std::string() : str(owner), owner, object_band(item), object_threat(item)});
     }
     std::stable_sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
-        return std::tie(a.position, a.kind, a.subtype, a.owner, a.band) < std::tie(b.position, b.kind, b.subtype, b.owner, b.band); });
+        return std::tie(a.position, a.kind, a.subtype, a.owner, a.band, a.threat) < std::tie(b.position, b.kind, b.subtype, b.owner, b.band, b.threat); });
     Things made;
     for (const Entry &entry : entries) {
-        const auto &row = object_row(entry.kind, entry.subtype, entry.owner_value, entry.band);
+        const auto &row = object_row(entry.kind, entry.subtype, entry.owner_value, entry.band, entry.threat);
         made.attributes.insert(made.attributes.end(), row.begin(), row.end());
         made.indices.push_back((int)(std::get<1>(entry.position) * width + std::get<0>(entry.position)));
     }
@@ -4886,7 +4899,7 @@ struct Recorder {
         std::vector<int64_t> out;
         for (int32_t item : items_of(objects)) {
             out.push_back(F(item, "position")); out.push_back(num(F(item, "kind"))); out.push_back(num(F(item, "subtype")));
-            out.push_back(F(item, "owner")); out.push_back(object_band(item));
+            out.push_back(F(item, "owner")); out.push_back(object_band(item)); out.push_back(object_threat(item));
         }
         return described.emplace(objects, std::move(out)).first->second;
     }

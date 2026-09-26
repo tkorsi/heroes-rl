@@ -613,6 +613,8 @@ def _play(task):
         engine = replace(engine, day_lines=True)
     if spec.get("stack_sizes"):  # --stack-sizes: the seat is shown each visible neutral stack's size band
         engine = replace(engine, stack_sizes=True)
+    if spec.get("threat_levels"):  # --threat-levels: and each one's threat level against its strongest hero
+        engine = replace(engine, threat_levels=True)
     battles = (None, 0)
     if job["policy"] in spec.get("turned", ()):
         view = row["view"] = turn_toward(job["gates"], job["focal"], view)
@@ -842,6 +844,10 @@ def main(argv=None):
     parser.add_argument("--stack-sizes", action="store_true",
                         help="show every policy each visible neutral stack's size band, as its hover text names it "
                              "(needs an engine that can; for policies trained with heroes train --stack-sizes)")
+    parser.add_argument("--threat-levels", action="store_true",
+                        help="show every policy each visible neutral stack's threat level against its strongest hero, "
+                             "as VCMI's popup names it (needs an engine that can; for policies trained with heroes "
+                             "train --threat-levels)")
     parser.add_argument("--temperature", action="append", default=[], metavar="[NAME=]T",
                         help="diagnostic: sample this policy's choices (every policy's, without NAME=) at temperature "
                              "T instead of 1. Below 1 each choice leans toward what the policy holds most likely, 0 "
@@ -871,7 +877,7 @@ def main(argv=None):
             raise SystemExit(f"This engine cannot record every day (its ExplorerRL plugin has no EXPLORER_RL_DAY_LINES): {vcmi}")
     for game_map in maps:
         replace(config, game_map=game_map, vcmi=vcmi, seat_relative=arguments.seat_relative,
-                stack_sizes=arguments.stack_sizes).engine().check()
+                stack_sizes=arguments.stack_sizes, threat_levels=arguments.threat_levels).engine().check()
     if arguments.turned:
         from heroes.engine.process import turns
         if not set(arguments.turned) <= set(policies):
@@ -885,7 +891,8 @@ def main(argv=None):
     spec = {"vcmi": str(vcmi), "max_days": arguments.max_days, "max_actions": arguments.max_actions,
             "idle_seconds": arguments.idle_seconds, "guard": arguments.guard, "seat_relative": arguments.seat_relative,
             "turned": sorted(set(arguments.turned)), "trace": arguments.trace, "battles": arguments.battles,
-            "stack_sizes": arguments.stack_sizes, "temperatures": temperatures, "day_lines": arguments.day_lines,
+            "stack_sizes": arguments.stack_sizes, "threat_levels": arguments.threat_levels, "temperatures": temperatures,
+            "day_lines": arguments.day_lines,
             "opponent": {"module": "Nullkiller", "difficulty": 0, "difficulty_name": "pawn", "cheats": False,
                          "combat": "BattleAI"},
             "work": str(out / "work"), "kept": str(out / "failed-games"), "checkpoints": policies}

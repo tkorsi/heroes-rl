@@ -26,6 +26,19 @@
 
 namespace
 {
+/// A neutral stack's threat level against a hero, as CGCreature::getPopupText names it with VCMI's interface
+/// enhancements: the stack's strength over the hero's total strength, cut at the popup's limits, 0 "effortless" to
+/// 11 "impossible". Returned one higher, so that 0 can stand for "not shown".
+int threatLevel(uint64_t armyStrength, uint64_t heroStrength)
+{
+	const double ratio = static_cast<double>(armyStrength) / static_cast<double>(heroStrength);
+	static constexpr double limits[] = {0.1, 0.25, 0.6, 0.9, 1.1, 1.3, 1.8, 2.5, 4, 8, 20};
+	int choice = 0;
+	while(choice < 11 && ratio >= limits[choice])
+		++choice;
+	return choice + 1;
+}
+
 JsonNode coordinates(const int3 & position)
 {
 	JsonNode node;
@@ -227,6 +240,8 @@ void writeObjects(JsonNode & observation, const explorer_rl::VisibleMap & map, e
 		entry["owner"].String() = object.owner == 0 ? "self" : object.owner == 1 ? "opponent" : "neutral";
 		if(object.quantity)
 			entry["quantity"].Integer() = object.quantity;
+		if(object.threat)
+			entry["threat"].Integer() = object.threat;
 		objects.push_back(std::move(entry));
 	}
 }
@@ -276,6 +291,12 @@ void ExplorerRL::readVisibleMap(explorer_rl::VisibleMap & map)
 	std::vector<char> asked;
 	std::map<int, const CGObjectInstance *> negativeAnswers;  // ids below zero, which no tile should list
 	std::set<int> negativeSeen;
+	// The hero a neutral stack's threat level is told against (EXPLORER_RL_THREAT=1): the player's strongest, by
+	// the total strength VCMI's popup compares (CGHeroInstance::getTotalStrength). Without a hero there is none.
+	uint64_t strongestHero = 0;
+	if(threatLevels)
+		for(const auto * hero : callback->getHeroesInfo())
+			strongestHero = std::max<uint64_t>(strongestHero, hero->getTotalStrength());
 	const auto visibleObject = [&](ObjectInstanceID id)
 	{
 		if(id.getNum() < 0)
@@ -341,9 +362,14 @@ void ExplorerRL::readVisibleMap(explorer_rl::VisibleMap & map)
 				if(stackSizes && object->ID == Obj::MONSTER)
 					if(const auto * monster = dynamic_cast<const CGCreature *>(object); monster && !monster->stacks.empty())
 						quantity = static_cast<int>(monster->stacks.begin()->second->getQuantityID());
+				// Its threat level against the strongest hero, as VCMI's popup names it (CGCreature::getPopupText).
+				int threat = 0;
+				if(threatLevels && strongestHero > 0 && object->ID == Obj::MONSTER)
+					if(const auto * monster = dynamic_cast<const CGCreature *>(object); monster && !monster->stacks.empty())
+						threat = threatLevel(monster->getArmyStrength(), strongestHero);
 				// This is a visible visitable tile, never an unseen footprint anchor.
 				map.objects.push_back({id.getNum(), x, y, object->ID.getNum(), object->subID.getNum(),
-					owner == playerID ? 0 : owner.isValidPlayer() ? 1 : 2, quantity});
+					owner == playerID ? 0 : owner.isValidPlayer() ? 1 : 2, quantity, threat});
 			}
 		}
 }

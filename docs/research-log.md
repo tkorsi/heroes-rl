@@ -22452,3 +22452,140 @@ from the arm logs of `stages/kl1-1` and `stages/big1-2`, at 09:26 and, for KGb's
 0.00055 (2133–2134). With the band: KGa 0.00033 at 3e-3, then 0.00052 at 3.75e-3; KGb 0.00050, then 0.00105. The
 band's lower edge, 0.002, is 2 to 7 times these values. The rule raises the rate by 1.25 at each update until a KL
 reaches 0.002.
+
+### 2026-12-12 — threat1: neutral stacks' threat levels shown to the policy (registered before its first game); tour1-2 deferred
+
+- *The question.* Each visible neutral stack is shown with the threat level VCMI's popup names against a hero. After
+  12 updates, does a G policy trained this way come closer to Nullkiller than the same policy trained without the
+  levels on the same job draws?
+- *Why.*
+  - Every policy benchmarked since long1 fights neutral stacks it cannot beat (2026-12-05, "Hopeless neutral
+    fights"). It wins almost none of its battles at two or more times its strength, and still starts one to four
+    such battles a game.
+  - That table's ratio is the battle report's "local" ratio. For a neutral battle it is the stack's
+    `getArmyStrength` over the hero's `getTotalStrength` (`nullkiller.strength_case`). VCMI's popup cuts the same
+    ratio, against the selected hero, into twelve levels.
+  - The policy is shown a stack's creature and, since 2026-11-30, its size band. To judge a fight it must still learn
+    each creature's value and its own hero's strength, and combine them. The band was chosen without the threat level
+    (2026-11-30: "not the threat level against a hero that VCMI's popup adds").
+  - Neutral stacks guard the mines. Ga-2132's heroes visited a neutral mine in 6 of its 236 benchmark games (the
+    budget entry above).
+  - A human player sees the level. VCMI shows it in a neutral stack's popup, against the selected hero, with its
+    interface enhancements, which are on by default. It is new information, not a reward change: a larger step in the
+    sense of the instruction of 00:47.
+- *What the policy is shown.*
+  - For each visible neutral stack, the level `CGCreature::getPopupText` names, from 1 ("Effortless") to 12
+    ("Impossible"). The ratio of the stack's `getArmyStrength` to a hero's `getTotalStrength` is cut at 0.1, 0.25,
+    0.6, 0.9, 1.1, 1.3, 1.8, 2.5, 4, 8 and 20. Levels 8 to 12 are the ratios from 1.8 up, the fights the table shows
+    lost.
+  - The hero is the seat's strongest by `getTotalStrength`, not the hero that acts. A seat without a hero sees no
+    level.
+  - The level is part of the object's value. A stack whose level changes, because it or the strongest hero grew, is
+    sent again with the next view.
+- *Implemented* (opt-in everywhere, off by default; nothing changes for existing runs).
+  - *Engine.* With `EXPLORER_RL_THREAT=1` the ExplorerRL plugin writes `"threat"` (1–12) on each visible neutral
+    stack (`Contextual.cpp`, `readVisibleMap`). `prepare_vcmi.py --check` passed. The runtime `claude-nk-threat-v1`
+    was frozen at 09:41. Of its 602 files only `bin/AI/libExplorerRL.dylib` differs from `claude-nk-econ-v1`'s, so
+    Nullkiller's plugin is the same file.
+  - *Contract.* `ObjectView.threat`, 1–12 or absent. A stream without it reads as before.
+  - *Network.* The level is a map feature only, as the band is: a thermometer in bits 16–27 of the object row's kind
+    half (`policy.THREAT_BIT`). No kind reaches those bits, since kinds are below 2**16. The band's thermometer is in
+    the code half, so the two share no input. No parameter is added, and Python and native seats build the same rows.
+  - *Options.* `heroes train --threat-levels` and `nullkiller.py --threat-levels`. An engine whose plugin lacks
+    `EXPLORER_RL_THREAT` is refused before any game. The start record logs `threat_levels`, and `stage.py` benchmarks
+    an arm trained with the levels with them.
+  - *Parent.* `tools/experiments/threat_parent.py` zeroes the twelve columns of `object_encoder.0.weight`. It first
+    checks that Adam's moments on them are zero, that is, that they never had input. It writes a derived state with
+    the new digest. A policy with zero threat weights plays as its parent did.
+- *Checked on the real engine before the stage* (under the instruction of 00:47; 09:47, 16 seconds).
+  - big1-2's Ga at 2135, with its threat weights zeroed in a scratch copy, played the first three days of one training
+    map four times: `rmg-2SM2c-36-normal-s2026129001-supported.vmap`, engine seed 2026130999, Python and native seats,
+    the levels off and on, on the threat runtime with the band shown.
+  - Each pair, off and on, agreed in every decision, action, log-probability and value (168 decisions).
+  - With the levels on, the Python seats saw both visible neutral stacks at level 6, "A bit stronger" (four views).
+    With them off no stack had a level. Both saw band 4, "lots".
+  - The parent tool found Adam's moments zero on the twelve columns of that checkpoint after 1,780 steps. The largest
+    weight it zeroed was 0.122.
+- *Arms* (`experiments/threat1-1.json`).
+  - TGa and TGb are big1-1's Ga and Gb at 2132 with their threat inputs zeroed. Their parents are
+    `derived/threat-Ga-2132` (weights 76a37e02… → a4a576cd…) and `derived/threat-Gb-2132` (fb19b560… → 213891a9…).
+    Adam's moments on the columns were zero after 1,720 steps in both. Both zeroed the same values (largest 0.122):
+    the columns never moved from the initial weights that all G arms share.
+  - Their settings are big1-1's Ga and Gb with `--threat-levels`, on the runtime `claude-nk-threat-v1`. Everything
+    else is big1-2's: the common settings, 12 rounds (2133–2144) of 100 games, and the readout. The seed base is
+    2026130536 with offsets 0 and 200, so each arm plays its control's job draws. The controls are big1-2's Ga and
+    Gb, in another stage.
+  - The pipeline is kl1-1's: 12 game slots and one update at a time.
+- *Implementation checks*, read after round 2.
+  - Round 1 plays with zero threat weights. Its games should therefore repeat the controls' round 1, as kl1-1's did
+    (100 of 100 per arm, a few differing by one or two decisions of the losing seat; the entry above).
+  - After update 2133 the twelve columns must have moved from zero in both arms, which shows that the update read the
+    levels. The weights then differ from the controls'. Round 2 is not expected to repeat the controls' games; the
+    finishing order alone parts paired lines (kl1-1's check above).
+  - Adam's moments on the twelve columns start at zero while its step count is 1,720, so its bias correction no
+    longer damps them. The first steps on those columns are therefore up to several times the rate. Update 2133's KL
+    is read against the controls' (Ga 0.00030, Gb 0.00059).
+  - Every update admits its games, takes optimizer steps and changes the weights, as before.
+- *The benchmark* at 2144 runs on the fixed plan (seed 2026130201, 118 maps, both sides) under big1's guard, with the
+  levels shown, on the threat runtime. The controls were benchmarked on `claude-nk-econ-v1`. The runtimes differ only
+  in the ExplorerRL plugin, which with the levels off played the same in the check above: one policy, three days, no
+  Nullkiller.
+- *The reading.* `gates.py` over big1-2's Ga-2144 and Gb-2144 and threat1-1's TGa-2144 and TGb-2144, with
+  `--contrast threat=TGa-2144:Ga-2144,TGb-2144:Gb-2144`.
+  - The primary measures are big1's: at or above parity on day 14 (+), on day 28 (+), and Nullkiller won before
+    day 14 (−).
+  - A measure *helps* at p < 0.017 when both pairs point the same way. It *harms* at p < 0.05 with both pairs.
+- *The rule, as kl1's.*
+  - A validity problem or a stopped follow-up ends the stage.
+  - Otherwise the arms go on for 12 more rounds at a time (`stage.py extend`). Each segment is read against big1's Ga
+    and Gb at the same update; if big1 has stopped, a continuation of Ga and Gb alone is registered first.
+  - The same primary measure harmed at two consecutive segments stops it.
+  - At 2168 the levels are adopted if a measure helps and none harms.
+  - Each extension is started by hand from the reading.
+- *Described, not decisive.*
+  - The benchmark's neutral battles by strength ratio (the battle report's calibration table). Fewer battles at two
+    or more times the seat's strength would show the levels in use.
+  - In training, against big1-2's Ga and Gb on the same draws: neutral fights and hires per seat, the seats that never
+    recruited, the decided games, and mine visits.
+  - Wins, losses and Nullkiller towns taken in the benchmark.
+- *Limits.*
+  - The level is told against the strongest hero, not the hero that acts. With one hero the two are the same. A
+    weaker second hero is shown levels below its real danger.
+  - The level comes from the true army strength, finer than the band. It is what the popup shows a human player who
+    selects the strongest hero, and nothing more.
+  - One option and one parent update. The controls train in another stage.
+  - The machine is shared, so no time here is a speed measurement.
+- *Tested before the start.*
+  - The full suite (`python -m pytest`): 269 passed in 5 min 28 s. A run before it had one failure:
+    `stage.benchmark_command` required a specification's arms and common settings, which an older test's minimal
+    specification lacks. It now reads them where present (268 passed then).
+  - `tests/test_threat_levels.py`, 9 tests:
+    - the thermometer sits in kind bits 16–27, apart from the band's;
+    - the contract carries a level only where one is shown, and a window naming the object reads as before;
+    - with zero threat weights a scripted game is the same with and without the levels on Python and native seats,
+      while the update's object rows differ in the threat columns alone;
+    - Python and native seats see the same levels and, with weights that read them, play the same game;
+    - an engine without the plugin's support is refused before any game; the training flag reaches the start record;
+    - the parent tool zeroes the columns and refuses columns that have been used;
+    - a stage benchmarks an arm trained with the levels with them.
+  - The spec test checks that TGa and TGb are big1-1's Ga and Gb with `--threat-levels`, on their derived parents at
+    2132 and big1-2's seeds, on the threat runtime and otherwise with big1-2's settings, and that only they show the
+    levels.
+- *Where it runs: tour1-2 deferred* (decided at 09:49).
+  - The registered plan (Readings at 2132) ran the two walk stages one after the other, tourstand1-2 first, so as not
+    to crowd the machine. kl1-1 has since joined big1-2 and tourstand1-2: the load average was 62 at 09:48 on 16
+    cores. tour1-2 was to take tourstand1-2's place when its training ends. threat1-1 takes it instead.
+  - *Why threat1 first.* tour1, the walk alone, is the line with a harm at 2132: day 28, both pairs. Its self-play was
+    the most passive (Tb decided 6 of 600 games in rounds 7–12). The walk is still followed in tourstand1-2, whose
+    reading at 2144 also contrasts the walk under the standing. The threat levels test another mechanism, aimed at
+    the fights the benchmark shows lost.
+  - *Done.* `local.heroes.tour1-2wait` was stopped by its exact label (`launchctl bootout`) at 09:49, before
+    tourstand1-2 ended. tour1-2 never started: its folder has no `job.log`. The waiter was taken out of
+    `chain/active_jobs.txt` (copy `active_jobs.txt.before-tour1-2-deferral`), and its `wait.log` says why.
+  - tour1-2 is deferred, not stopped. Its prepared state is kept: frozen source `42c6cec`, parents Ta and Tb at 2132.
+    It can start when a slot frees. Its reading at 2144 against big1-2's Ga and Gb waits until then. Its next
+    segment is still 2133–2144, so the rule's consecutive segments are unaffected.
+  - *What waits with it.* tourstand1's rule reads the walk under the standing (STa:SGa, STb:SGb), which needs no
+    tour1-2 arm. Its other contrast, the standing under the walk (STa:Ta, STb:Tb), and tour1's own reading wait for
+    tour1-2's Ta and Tb at 2144. tourstand1's extension was to be decided together with tour1's; it is decided from
+    its own rule's contrast.

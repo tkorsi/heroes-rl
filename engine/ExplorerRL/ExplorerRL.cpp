@@ -213,6 +213,7 @@ void ExplorerRL::initGameInterface(std::shared_ptr<Environment> ENV, std::shared
 	repeatedMap = environmentInteger("EXPLORER_RL_REPEATED_MAP", 1, 0, 1) == 1;
 	tileChanges = environmentInteger("EXPLORER_RL_TILE_CHANGES", 0, 0, 1) == 1;
 	stackSizes = environmentInteger("EXPLORER_RL_STACK_SIZE", 0, 0, 1) == 1;
+	threatLevels = environmentInteger("EXPLORER_RL_THREAT", 0, 0, 1) == 1;
 	timeoutSeconds = environmentInteger("EXPLORER_RL_TIMEOUT", 30, 0, 300);
 	snapshotEvery = environmentInteger("EXPLORER_RL_SNAPSHOT_EVERY", 1, 0, 1000000);
 	// EXPLORER_RL_MIRROR_<player>=1: this player is shown the map mirrored left to right (ContextualState::View),

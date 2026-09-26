@@ -67,6 +67,11 @@ class Engine:
     # (EXPLORER_RL_STACK_SIZE=1, ``ObjectView.quantity``). Unlike the battle record, this changes what the policy is
     # shown: only a checkpoint whose band inputs start at zero (policy.BAND_BIT) plays as it did without it.
     stack_sizes: bool = False
+    # Every visible neutral stack carries its threat level against the seat's strongest hero, the "effortless" to
+    # "impossible" of VCMI's popup with its interface enhancements (EXPLORER_RL_THREAT=1, ``ObjectView.threat``). It
+    # changes what the policy is shown: only a checkpoint whose threat inputs start at zero (policy.THREAT_BIT)
+    # plays as it did without it.
+    threat_levels: bool = False
 
     def check(self):
         """Fail early, with the path, when the runtime is not where the configuration says."""
@@ -103,6 +108,9 @@ class Engine:
                                f"{binary}")
         if self.stack_sizes and not shows_stack_sizes(binary):
             raise RuntimeError(f"This engine cannot show stack sizes (its ExplorerRL plugin has no EXPLORER_RL_STACK_SIZE): "
+                               f"{binary}")
+        if self.threat_levels and not shows_threat_levels(binary):
+            raise RuntimeError(f"This engine cannot show threat levels (its ExplorerRL plugin has no EXPLORER_RL_THREAT): "
                                f"{binary}")
 
     def settings(self, seed):
@@ -204,6 +212,8 @@ class Engine:
             environment["EXPLORER_RL_DAY_LINES"] = "1"
         if self.stack_sizes:  # the policy's seats only; the built-in opponent reads the engine's state itself
             environment["EXPLORER_RL_STACK_SIZE"] = "1"
+        if self.threat_levels:  # the policy's seats only, as the bands
+            environment["EXPLORER_RL_THREAT"] = "1"
         inherited = {key: value for key, value in os.environ.items() if not key.startswith(_OWNED_VARIABLES)}
         binary = Path(self.binary).resolve()
         command = [str(binary), "--headless", "--testmap", "Maps/" + local_map.name,
@@ -259,6 +269,14 @@ def shows_stack_sizes(binary):
     would ignore EXPLORER_RL_STACK_SIZE and show none, so the request is refused before any game instead."""
     plugins = Path(binary).resolve().parent / "AI"
     return any(b"EXPLORER_RL_STACK_SIZE" in path.read_bytes() for path in plugins.glob("*ExplorerRL*"))
+
+
+@functools.lru_cache(maxsize=None)
+def shows_threat_levels(binary):
+    """Whether the engine at ``binary`` can show neutral stacks' threat levels (``Engine.threat_levels``). One that
+    cannot would ignore EXPLORER_RL_THREAT and show none, so the request is refused before any game instead."""
+    plugins = Path(binary).resolve().parent / "AI"
+    return any(b"EXPLORER_RL_THREAT" in path.read_bytes() for path in plugins.glob("*ExplorerRL*"))
 
 
 @functools.lru_cache(maxsize=None)

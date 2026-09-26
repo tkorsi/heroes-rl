@@ -799,7 +799,7 @@ def _train(config, games, update_policy, fresh, out, seed=None):
               new_optimizer=config.new_optimizer, mirror_blue=config.mirror_blue, seat_relative=config.seat_relative,
               opponent=config.opponent, teacher=config.teacher, imitation=list(config.imitation),
               imitation_start=config.imitation_start, battle_record=config.battle_record,
-              stack_sizes=config.stack_sizes,
+              stack_sizes=config.stack_sizes, threat_levels=config.threat_levels,
               parity_bonus=config.parity_bonus, parity_scales=list(config.parity_scales),
               parity_days=list(config.parity_days), parity_complete=config.parity_complete, day_lines=config.day_lines,
               parity_complete_decay=config.ppo.day_discount * config.ppo.day_lambda,

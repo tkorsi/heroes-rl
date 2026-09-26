@@ -280,8 +280,8 @@ def _map_recipe(model, observation, arena, cache=None, small=False):
                                                else model._float(rows.tolist()))
         things = cache[_OBJECTS].get((width, described))
         if things is None:
-            objects = sorted(described)  # by position, kind, subtype, owner, band
-            attributes = [object_row(kind, subtype, owner, band) for _, kind, subtype, owner, band in objects]
+            objects = sorted(described)  # by position, kind, subtype, owner, band, threat
+            attributes = [object_row(*entry[1:]) for entry in objects]
             indices = [entry[0][1] * width + entry[0][0] for entry in objects]
             if small:
                 made = _small_map(width, height, [], [], [], attributes, indices)

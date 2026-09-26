@@ -146,6 +146,10 @@ class Config:
     # neutral stack size"). A checkpoint shown bands for the first time starts with those inputs' weights at zero
     # (tools/experiments/stack_size_parent.py).
     stack_sizes: bool = False
+    # Every visible neutral stack shows the policy its threat level against the seat's strongest hero, as VCMI's
+    # popup names it with its interface enhancements (Engine.threat_levels). A checkpoint shown threat levels for the
+    # first time starts with those inputs' weights at zero (tools/experiments/threat_parent.py).
+    threat_levels: bool = False
 
     # How the policy learns.
     games_per_update: int | None = None  # one update after all requested games unless a batch size is set
@@ -170,7 +174,7 @@ class Config:
         return Engine(self.vcmi, self.game_data, self.game_map, replay_ledger=self.keep_game_files,
                       mirrored=(1,) if self.mirror_blue else (), seat_relative=self.seat_relative,
                       battle_record=self.battle_record, day_lines=self.day_lines, stack_sizes=self.stack_sizes,
-                      economy=bool(self.economy_bonus))
+                      threat_levels=self.threat_levels, economy=bool(self.economy_bonus))
 
     def parity_plan(self):
         """What the start-of-day record is used for (heroes.parity.Plan); None without the record."""

@@ -23,7 +23,7 @@ def _config(arguments):
     if getattr(arguments, "max_days", None) is not None:
         changes["limits"] = replace(config.limits, max_days=arguments.max_days)
     for name in ("keep_game_files", "both_seats", "play_during_update", "new_optimizer", "mirror_blue", "seat_relative",
-                 "battle_record", "stack_sizes"):
+                 "battle_record", "stack_sizes", "threat_levels"):
         if getattr(arguments, name, False):
             changes[name] = True
     if getattr(arguments, "day_lines", False):
@@ -382,6 +382,11 @@ def main(argv=None):
                                  help="show the policy each visible neutral stack's size band, as its hover text "
                                       "names it (needs an engine that can; start from a checkpoint whose band "
                                       "inputs are zero, tools/experiments/stack_size_parent.py)")
+            command.add_argument("--threat-levels", action="store_true",
+                                 help="show the policy each visible neutral stack's threat level against the seat's "
+                                      "strongest hero, as VCMI's popup names it (needs an engine that can; start "
+                                      "from a checkpoint whose threat inputs are zero, "
+                                      "tools/experiments/threat_parent.py)")
         command.add_argument("--backend", choices=("mlx", "torch"), help="PPO backend (default mlx)")
         command.add_argument("--state", type=_path, help="folder for checkpoints and the log")
         command.add_argument("--legacy", type=_path, help="folder of the previous pipeline, imported once")

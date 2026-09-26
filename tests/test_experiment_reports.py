@@ -852,7 +852,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     monkeypatch.setattr(heroes.train, "train", lambda config, games, **options: seen.append((config, games, options)))
     artifacts = tmp_path / "artifacts"
     plans, trunks, aparts, updates, growths, economies, gatherings, standings, guards = {}, {}, {}, {}, {}, {}, {}, {}, {}
-    bands = {}
+    bands, threats = {}, {}
     for path in sorted((REPOSITORY / "experiments").glob("*.json")):
         spec = stage.read_spec(path, artifacts, artifacts / "claude-curriculum")
         for arm in spec["arms"]:
@@ -869,6 +869,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
             standings[(spec["name"], arm["name"])] = (config.standing_bonus, config.day_lines)
             guards[(spec["name"], arm["name"])] = config.guard
             bands[(spec["name"], arm["name"])] = (config.kl_band, config.kl_factor)
+            threats[(spec["name"], arm["name"])] = (config.threat_levels, config.engine().threat_levels)
             assert config.battle_record and config.parity_plan().day_weights()
     later, field, base = plans[("growth1", "GLa")], plans[("growth1", "Fb")], plans[("signal1", "Ba")]
     assert (base.measure, base.days, base.day_weights(), base.complete, base.every_day) == (
@@ -891,7 +892,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     # on); A1's arms and growth1t's keep one norm.
     assert {name for (name, arm), apart in aparts.items() if apart and not name.startswith("plancheck")} == {
         "growth1", "growth1b", "step1", "gather1", "reuse1", "big1-1", "tourcheck", "tour1-1",
-        "tourstand1-1", "kl1-1"}
+        "tourstand1-1", "kl1-1", "threat1-1"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "step1"} == {"SGa", "SGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "gather1"} == {"PGa", "PGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "reuse1"} == {"RGa", "RGb"}
@@ -1126,6 +1127,36 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert (kl["common"], kl["vcmi"], kl["readout"], kl["environment"]) == (
         big["common"], big["vcmi"], big["readout"], big["environment"])
     assert kl["evaluate"] == {**big["evaluate"], "updates": [2144]} and kl["contrasts"] == {}
+    # threat1-1's arms are big1-1's Ga and Gb at 2132, their threat inputs zeroed, shown the threat levels on the
+    # runtime that can show them, on the job draws of big1-2's Ga and Gb: everything else is big1's.
+    threat = stage.read_spec(REPOSITORY / "experiments/threat1-1.json", artifacts, artifacts / "claude-curriculum")
+    assert [arm["name"] for arm in threat["arms"]] == ["TGa", "TGb"]
+    for name, control in (("TGa", "Ga"), ("TGb", "Gb")):
+        arm = next(arm for arm in threat["arms"] if arm["name"] == name)
+        assert arm["settings"] == big_arms[control]["settings"] + " --threat-levels"
+        assert arm["parent"] == {"state": f"derived/threat-{control}-2132", "updates": 2132}
+        assert arm.get("seed_offset", 0) == big_arms[control].get("seed_offset", 0)
+        assert updates[("threat1-1", name)] == updates[("big1-1", control)]
+        assert plans[("threat1-1", name)] == plans[("big1-1", control)]
+        assert guards[("threat1-1", name)] == guards[("big1-1", control)]
+    assert {key for key, value in threats.items() if value != (False, False)} == {("threat1-1", "TGa"),
+                                                                                   ("threat1-1", "TGb")}
+    assert all(threats[("threat1-1", name)] == (True, True) for name in ("TGa", "TGb"))
+    assert (threat["seed_base"], threat["rounds"], threat["games"]) == (big["seed_base"] + 12, big["rounds"],
+                                                                        big["games"])
+    econ, shown = "runtime/claude-nk-econ-v1/bin/vcmiclient", "runtime/claude-nk-threat-v1/bin/vcmiclient"
+    assert threat["common"] == big["common"].replace(econ, shown) != big["common"]
+    assert threat["vcmi"] == big["vcmi"].replace(econ, shown) != big["vcmi"]
+    assert (threat["readout"], threat["environment"], threat["pipeline"]) == (big["readout"], big["environment"],
+                                                                              kl["pipeline"])
+    assert threat["evaluate"] == {**big["evaluate"], "updates": [2144]} and threat["contrasts"] == {}
+    staged = {**threat, "stage": str(tmp_path / "threat1-1")}  # as stage.py prepare sets it
+    commands = {arm["name"]: stage.benchmark_command(staged, arm["name"], 2144, None, ["m.vmap"])[3]
+                for arm in threat["arms"]}
+    assert all(command.count("--threat-levels") == 1 for command in commands.values())
+    assert all(command[command.index("--vcmi") + 1] == threat["vcmi"] for command in commands.values())
+    kl_command = stage.benchmark_command({**kl, "stage": str(tmp_path / "kl1-1")}, "KGa", 2144, None, ["m.vmap"])[3]
+    assert "--threat-levels" not in kl_command
 
 
 def test_the_tour_report_pairs_two_arms_by_draw_and_counts_what_the_kept_games_resolved(tmp_path, capsys):

@@ -311,8 +311,8 @@ class FastPolicy:
         described = (observation.size, _policy.object_entries(observation.objects))
         things = self.things
         if things is None or things[0] != described:
-            objects = sorted(described[1])  # by position, kind, subtype, owner, band
-            attributes = np.array([_policy.object_row(kind, subtype, owner, band) for _, kind, subtype, owner, band in objects],
+            objects = sorted(described[1])  # by position, kind, subtype, owner, band, threat
+            attributes = np.array([_policy.object_row(*entry[1:]) for entry in objects],
                                   dtype=np.float32).reshape(-1, 67)
             indices = np.array([entry[0][1] * width + entry[0][0] for entry in objects], dtype=np.int32)
             things = self.things = (described, attributes, indices)

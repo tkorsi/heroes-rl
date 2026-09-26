@@ -461,8 +461,8 @@ def _field_plan(cls):
                           or cls is c.NoticeComponent and name == "skill")
         if name in ("handle", "ref", "control_ref", "selected_offer_ref", "selected_upgrade_ref", "subject", "selection", "partner", "schema", "inspected_subject"):
             continue
-        if cls is c.ObjectView and name == "quantity":
-            continue  # a map feature only (object_row): a window naming the object reads as it always did
+        if cls is c.ObjectView and name in ("quantity", "threat"):
+            continue  # map features only (object_row): a window naming the object reads as it always did
         if cls is c.CapabilityChoice and name == "destination":
             continue  # requires its displayed recipient binding, never handle bytes
         category = (name in ("creature", "terrain", "road", "kind", "subtype", "object_kind", "object_subtype", "faction", "portrait", "hero_class")
@@ -601,20 +601,24 @@ def map_key(observation):
 
 
 def object_entries(objects):
-    """What the map features read of each object: ``(position, kind, subtype, owner, band)``, the band being a
-    neutral stack's size band (``ObjectView.quantity``) or 0 where none is shown. Sorted, these are the order in
-    which the objects of a cell are added up."""
-    return tuple((obj.position, obj.kind, obj.subtype, obj.owner, obj.quantity or 0) for obj in objects)
+    """What the map features read of each object: ``(position, kind, subtype, owner, band, threat)``, the band being a
+    neutral stack's size band (``ObjectView.quantity``) and the threat its threat level (``ObjectView.threat``), each
+    0 where none is shown. Sorted, these are the order in which the objects of a cell are added up."""
+    return tuple((obj.position, obj.kind, obj.subtype, obj.owner, obj.quantity or 0, obj.threat or 0) for obj in objects)
 
 
 _GROUNDS = {}  # id of a tile tuple -> (the tuple, the map's size, terrain, road, rows, their bytes), the latest few
-_OBJECT_ROWS = {}  # (kind, subtype, owner, band) -> the 67 attributes of such an object
+_OBJECT_ROWS = {}  # (kind, subtype, owner, band, threat) -> the 67 attributes of such an object
 # A neutral stack's size band is written into the subtype's bits 16 to 24, which no object's subtype reaches
 # (creature, faction and resource numbers are small), as a thermometer code: band b sets the lowest b of them. These
 # inputs were zero for every object until bands were shown, so their weights get no gradient from any game without
 # bands; a checkpoint given bands for the first time has those weight columns set to zero
 # (tools/experiments/stack_size_parent.py), which leaves its outputs exactly as they were.
 BAND_BIT = 16
+# A neutral stack's threat level (``ObjectView.threat``, 1 to 12) is written the same way into the kind's bits 16 to
+# 27, which no object kind reaches (VCMI's object kinds are below 256): level t sets the lowest t of them. A
+# checkpoint given threat levels for the first time has those columns set to zero (tools/experiments/threat_parent.py).
+THREAT_BIT = 16
 
 
 def ground(tiles, size):
@@ -670,10 +674,11 @@ def ground(tiles, size):
     return known
 
 
-def object_row(kind, subtype, owner, band=0):
+def object_row(kind, subtype, owner, band=0, threat=0):
     """An object's 67 attributes: the bits of its kind and subtype (categories, not ranks), a neutral stack's size
-    band (0 when none is shown) as a thermometer code in the subtype's upper bits (``BAND_BIT``), and whose it is."""
-    key = (kind, subtype, owner, band)
+    band (0 when none is shown) as a thermometer code in the subtype's upper bits (``BAND_BIT``), its threat level
+    (0 when none is shown) as one in the kind's upper bits (``THREAT_BIT``), and whose it is."""
+    key = (kind, subtype, owner, band, threat)
     row = _OBJECT_ROWS.get(key)
     if row is None:
         code = subtype
@@ -681,10 +686,15 @@ def object_row(kind, subtype, owner, band=0):
             if subtype >> BAND_BIT or not 1 <= band <= c.STACK_SIZE_BANDS:
                 raise ValueError("A stack size band needs a subtype below 2**16 and a band from 1 to 9")
             code = subtype | ((1 << band) - 1) << BAND_BIT
+        shown = kind
+        if threat:
+            if kind >> THREAT_BIT or not 1 <= threat <= c.THREAT_LEVELS:
+                raise ValueError("A threat level needs a kind below 2**16 and a level from 1 to 12")
+            shown = kind | ((1 << threat) - 1) << THREAT_BIT
         if len(_OBJECT_ROWS) >= 4096:
             _OBJECT_ROWS.clear()
         row = _OBJECT_ROWS[key] = (
-            [float(value >> bit & 1) for value in (kind, code) for bit in range(32)]
+            [float(value >> bit & 1) for value in (shown, code) for bit in range(32)]
             + [float(owner == side) for side in ("self", "opponent", "neutral")])
     return row
 
@@ -1086,11 +1096,11 @@ class ContextualActorCritic(nn.Module):
         described = (observation.size, object_entries(observation.objects))
         things = None if memo is None else memo.get("things")
         if things is None or things[0] != described:
-            objects = sorted(described[1])  # by position, kind, subtype, owner, band
+            objects = sorted(described[1])  # by position, kind, subtype, owner, band, threat
             object_grid = self.byte.weight.new_zeros(width * height, 16)
             if objects:
                 # Static content IDs are categorical bit patterns, not scalar ranks.
-                attributes = [object_row(kind, subtype, owner, band) for _, kind, subtype, owner, band in objects]
+                attributes = [object_row(*entry[1:]) for entry in objects]
                 indices = self._long([entry[0][1] * width + entry[0][0] for entry in objects])
                 object_grid = object_grid.index_add(0, indices, self.object_encoder(self._float(attributes)))
             things = (described, object_grid)

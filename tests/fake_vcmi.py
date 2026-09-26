@@ -59,7 +59,8 @@ blue's 800 + 150, a garrison of 100 each, so red is behind from day 5 on.
 
 A full map (``map``) with ``"stacks": true`` also shows two neutral stacks
 (object kind 54). Told EXPLORER_RL_STACK_SIZE=1, a full map always shows them,
-with their size bands, which change with the day.
+with their size bands, which change with the day. Told EXPLORER_RL_THREAT=1, it
+shows them with threat levels, which change with the day and differ by seat.
 
 With EXPLORER_RL_BUILTIN_OPPONENT=Nullkiller and one seat in
 EXPLORER_RL_PLAYERS, only that seat connects and decides; the other seat's
@@ -114,6 +115,7 @@ BATTLES = os.environ.get("EXPLORER_RL_BATTLE_RECORD") == "1"
 DAY_LINES = os.environ.get("EXPLORER_RL_DAY_LINES") == "1"  # the record's day line every day, not on three days
 ECONOMY = SCRIPT.get("economy", False)  # day lines with both players' economy, as claude-nk-econ-v1 writes them
 BANDS = os.environ.get("EXPLORER_RL_STACK_SIZE") == "1"
+THREATS = os.environ.get("EXPLORER_RL_THREAT") == "1"
 
 
 def battle_side(relation, strength, hero=None):
@@ -140,9 +142,10 @@ def observation(day, player):
                                                       (index * 11 + (moved * (index % 4)) // 2) % SIDE, 0),
                                  10 + index % 7, index % 4, ("self", "opponent", "neutral")[index % 3])
                     for index in range(14))
-    if BANDS or SCRIPT.get("stacks"):  # two neutral stacks; their size bands change with the day
+    if BANDS or THREATS or SCRIPT.get("stacks"):  # two neutral stacks; their bands and threat levels change with the day
         objects += tuple(c.ObjectView(f"stack-{index}", ((index * 7 + 3) % SIDE, (index * 3 + 5) % SIDE, 0), 54,
-                                      30 + index, "neutral", 1 + (day + 4 * index) % 9 if BANDS else None)
+                                      30 + index, "neutral", 1 + (day + 4 * index) % 9 if BANDS else None,
+                                      1 + (day + 5 * index + player) % 12 if THREATS else None)
                          for index in range(2))
     resources = (1000 * day % 20011, day % 17, day % 13, (day + player) % 11, day % 7, day % 5, day % 3)
     tiles = TILES

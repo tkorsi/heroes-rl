@@ -32,6 +32,10 @@ struct VisibleMap
 		/// A neutral stack's size band as its hover text names it (CCreature::CreatureQuantityId, 1 "few" to 9
 		/// "legion") when EXPLORER_RL_STACK_SIZE=1, else 0 and not written.
 		int quantity = 0;
+		/// A neutral stack's threat level against the player's strongest hero, as VCMI's popup names it with its
+		/// interface enhancements (CGCreature::getPopupText), 1 "effortless" to 12 "impossible", when
+		/// EXPLORER_RL_THREAT=1; else 0 and not written. Also 0 while the player has no hero.
+		int threat = 0;
 		bool operator==(const Object &) const = default;
 	};
 	std::vector<Tile> tiles; ///< row by row, as the observation lists them

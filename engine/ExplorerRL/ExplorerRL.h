@@ -144,6 +144,10 @@ private:
 	/// EXPLORER_RL_STACK_SIZE=1: each visible neutral stack's object carries its size band, the "few" to "legion"
 	/// of its hover text (CGCreature::getHoverText), as "quantity". Off by default; set before the first pack.
 	bool stackSizes = false;
+	/// EXPLORER_RL_THREAT=1: each visible neutral stack's object carries its threat level against the player's
+	/// strongest hero, the "effortless" to "impossible" of VCMI's popup with its interface enhancements
+	/// (CGCreature::getPopupText), as "threat" 1 to 12. Off by default; set before the first pack.
+	bool threatLevels = false;
 	int64_t visibleCaptureMicros = 0; ///< since the last profiled message, protected by stateMutex
 	int64_t visibleCaptures = 0; ///< protected by stateMutex
 	/// Engine-side replay evidence (VCMI_EXPERIMENT_REPLAY=1): the pack position
