@@ -22589,3 +22589,25 @@ reaches 0.002.
     tour1-2 arm. Its other contrast, the standing under the walk (STa:Ta, STb:Tb), and tour1's own reading wait for
     tour1-2's Ta and Tb at 2144. tourstand1's extension was to be decided together with tour1's; it is decided from
     its own rule's contrast.
+
+### 2026-12-12 — threat1-1 launched (under the instruction of 00:47)
+
+- *Prepared* from commit e838f57, the registration above (frozen source e838f57a7513, 93 files), with arms TGa and
+  TGb.
+  - Checked before the start: the job script gives both arms `--threat-levels` and names only the threat runtime.
+    The seed base is 2026130536 with TGb at offset 200, 100 games a round and 12 game slots. The arms' checkpoints at
+    2132 are byte copies of `derived/threat-Ga-2132` and `derived/threat-Gb-2132`.
+  - A dry run of `stage.py resume` said it would start `local.heroes.threat1-1` and `local.heroes.threat1-1ev`.
+- *Started through a waiter,* as tour1-2 was to be. `local.heroes.threat1-1wait` (log `stages/threat1-1/wait.log`)
+  was started at 09:59 and listed in `chain/active_jobs.txt`, so the resume agent restarts it after a restart. When
+  tourstand1-2's `job.log` has its `LAUNCHD-RUN-EXIT` line, it adds threat1-1 to `chain/active.txt` and runs
+  `stage.py resume` on it from `src-threat1-1`.
+- *Started* at 10:05:10. tourstand1-2's training job ended at 10:05:09 (`LAUNCHD-RUN-EXIT 0`, its 12 rounds done).
+  The waiter added threat1-1 to `chain/active.txt`, started `local.heroes.threat1-1` and `local.heroes.threat1-1ev`,
+  and ended with status 0. TGa's round 1 (update 2133) started at once on seed 2026130537.
+  - The engines run the threat runtime with `EXPLORER_RL_THREAT=1` and `EXPLORER_RL_STACK_SIZE=1` (one engine's
+    environment, read at 10:06).
+  - tourstand1-2's follow-up (`local.heroes.tourstand1-2ev`) benchmarks STa and STb at 2144 meanwhile.
+- *Readings* (private storage): the implementation checks after round 2 with `analysis/threat1_checks.py`, and the
+  reading at 2144 with `analysis/read-2144.sh threat1`. The same script now also has `tourstand1w`, tourstand1's
+  rule contrast alone, which needs no tour1-2 arm.
