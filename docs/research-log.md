@@ -22611,3 +22611,57 @@ reaches 0.002.
 - *Readings* (private storage): the implementation checks after round 2 with `analysis/threat1_checks.py`, and the
   reading at 2144 with `analysis/read-2144.sh threat1`. The same script now also has `tourstand1w`, tourstand1's
   rule contrast alone, which needs no tour1-2 arm.
+
+### 2026-12-12 — threat1-1's checks after round 2 (observed)
+
+**What was read.** The implementation checks registered in the entry "threat1: neutral stacks' threat levels shown
+to the policy", at 11:27. The sources are the arm logs and checkpoints of `stages/threat1-1` and `stages/big1-2`
+and, for the decision counts, `stages/kl1-1` (private: `analysis/threat1_checks.py` and two read-only queries).
+
+- *Round 1, the games for update 2133, repeats the controls'.* Matched by engine seed, both policy seeds, learner
+  and start, each arm's 100 games are its control's. All 200 have the control's status, end, outcomes, last day,
+  samples and training rewards.
+  - They were played by the derived parents (a4a576cd… for TGa, 213891a9… for TGb). These differ from the
+    controls' weights (76a37e02…, fb19b560…) only in the zeroed columns.
+  - In 5 of TGa's games and 2 of TGb's, the losing seat's recorded decision count differs from the control's by
+    one or two. This is the race at a decided game's end recorded on 2026-12-03 (`dayscheck`): the loser may
+    answer a last decision that the end leaves unplayed and untrained.
+  - Each odd count is such a decision: in that run the game's answered decisions exceed its samples. In round 1
+    this happened in 5 of Ga's games (by two in one of them), 1 of Gb's, none of KGa's or TGa's, and 1 each of
+    KGb's and TGb's. TGa and KGa agree in all 100 games. Of TGb, KGb and Gb, each is the odd one in one game.
+  - *Correction to kl1-1's check* ("The cause was not traced"): its seven games are the same race. Its five KGa
+    games are TGa's five, where Ga's losing seat answered the extra decisions.
+- *Update 2133* admitted 100 games in each arm, none failed, and took 20 optimizer steps at the fixed 3e-3. The
+  initial check passed (largest log-probability difference 1.5e-5 and 3.5e-5, limit 0.02).
+  - KL: 0.00029 (TGa) and 0.00070 (TGb), against 0.00030 (Ga) and 0.00059 (Gb).
+  - The first step took other games than the control's: 608,105 against 655,090 samples for TGa, and 529,301
+    against 483,151 for TGb. The games finished in another order, in the same position in 5 and 0 of 100.
+- *The twelve columns moved from zero in both arms,* so the update read the levels. After 2133 all 192 weights are
+  nonzero. The largest is 0.394 (TGa) and 0.286 (TGb), and the mean |w| 0.050 and 0.075.
+  - As registered, the first steps on these columns were several times the rate. The largest weight moved 131
+    times the rate in 20 steps.
+  - The other 55 columns of the layer moved 0.0029 on average in TGa (Ga's: 0.0018) and 0.0026 in TGb (Gb's:
+    0.0027). Their mean |w| is 0.26.
+  - After 2134 the columns' mean |w| was 0.068 (TGa) and 0.104 (TGb). The second update moved them about 0.6
+    times as far as the first.
+  - A thermometer column is active for every stack at or above its level. The columns with the largest norms are
+    levels 11 and 12 ("Deadly", "Impossible") in TGa, and levels 9 to 11 in TGb. This is described only: a
+    weight's size does not show how the policy uses it.
+- *Update 2134* admitted 100 games in each arm, none failed, and took 20 steps. The initial check passed (2.2e-5
+  and 1.7e-5).
+  - KL: 0.00025 (TGa) and 0.00111 (TGb), against 0.00029 (Ga) and 0.00055 (Gb). TGb's is twice its control's.
+  - All four are far below the target KL of 0.02.
+- *Round 2, the games for update 2134, was not the controls'*, as registered.
+  - On the same draws, TGa's games had Ga's outcome in 86 of 100 and Ga's last day in 79.
+  - TGb's had Gb's outcome in 85 and Gb's last day in 74.
+  - No game had its control's samples. kl1-1's figures were 84 and 81 (KGa), and 86 and 74 (KGb).
+- Round 3 started at 11:09:59 (TGa) and 11:28:17 (TGb).
+
+**What the evidence supports.**
+
+- The registered implementation checks pass.
+- With zero threat weights the levels changed no play in 200 training games on the real engine, and the first
+  update read them.
+- The new weights grew fast. By KL, the first update moved each policy about as far as its control's (0.99 and 1.2
+  times). The second moved TGb twice as far as Gb.
+- Whether the levels bring the policies closer to Nullkiller is read at 2144, expected about 19:00–20:00.
