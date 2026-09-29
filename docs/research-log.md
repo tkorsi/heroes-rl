@@ -22665,3 +22665,21 @@ and, for the decision counts, `stages/kl1-1` (private: `analysis/threat1_checks.
 - The new weights grew fast. By KL, the first update moved each policy about as far as its control's (0.99 and 1.2
   times). The second moved TGb twice as far as Gb.
 - Whether the levels bring the policies closer to Nullkiller is read at 2144, expected about 19:00–20:00.
+
+*Addition (same entry, 11:50): the larger steps last.* Adam's state after 2133 and 2134 shows that the larger steps
+on the twelve columns are not confined to the first steps. The registration said "The first steps on those columns
+are therefore up to several times the rate".
+
+- The columns' second moments were 2–3% (TGa) and 4–9% (TGb) of the other columns' in the same layer. Their squared
+  gradients are about the others' size in TGa and twice it in TGb, so the gap is the moments' short history.
+- The next step, |m̂|/√v̂ in units of the rate, was 2.1 to 5.2 on the twelve columns, against 0.2 to 0.6 on the
+  others: 7 to 20 times as large.
+- The second moment's time constant is 1,000 steps, 50 updates of 20. By the arithmetic it reaches about a fifth of
+  its settled size at 2144 and half at 2168. The columns keep stepping faster than the rest of the layer through
+  both segments.
+- The threat arms therefore differ from their controls in two ways: the levels, and a larger effective rate on the
+  inputs that carry them. The reading at 2144 cannot separate the two. A warm start of those moments, for example
+  from the other columns of the same row, would remove the second. It is not done in the running stage.
+- *Described, one round.* On the same draws at 2134, TGa's seats fought 9.4 neutral battles each against Ga's 9.8
+  (lost 7.3 against 7.6). TGb's fought 7.2 against Gb's 4.9 (lost 6.4 against 4.1). This is not judged. The
+  reading at 2144 describes all twelve rounds (`analysis/threat1_described.py`, private).
