@@ -22683,3 +22683,148 @@ are therefore up to several times the rate".
 - *Described, one round.* On the same draws at 2134, TGa's seats fought 9.4 neutral battles each against Ga's 9.8
   (lost 7.3 against 7.6). TGb's fought 7.2 against Gb's 4.9 (lost 6.4 against 4.1). This is not judged. The
   reading at 2144 describes all twelve rounds (`analysis/threat1_described.py`, private).
+
+### 2026-12-12 — Readings at 2144: big1-2, tourstand1 (the walk under the standing) and kl1; tourstand1-3 and tour1-2 started, kl1-2 deferred
+
+**What ran.**
+- *tourstand1-2.* Training ended at 10:05:09 (`LAUNCHD-RUN-EXIT 0`); the readout passed every update (24 notes). The
+  follow-up benchmarked STa and STb at 2144 under the walk guard from 10:05 to 10:16: 236 games each, none failed.
+- *kl1-1.* Training ended at 13:02:56; the readout passed every update. The follow-up benchmarked KGa and KGb at 2144
+  from 13:03 to 13:18. KGa had no failed game and KGb one, an engine abort (below).
+- *big1-2.* Training ended at 14:59:32; the readout passed every update. The follow-up benchmarked Ga, SGa, Gb and
+  SGb at 2144 from 14:59 to 15:33: 236 games each, none failed. big1's chain read the stage at 15:33:49 and, by its
+  rule, prepared and started big1-3 (2145–2156) on the same frozen source.
+- *The readings* ran at 15:35 with `analysis/read-2144.sh tourstand1w` and `kl1` (private), each from its stage's
+  frozen source with the registered command. The outputs are `analysis/tourstand1w-reading-2144.{txt,json}` and
+  `analysis/kl1-reading-2144.{txt,json}`. The script's last lines assigned zsh's read-only `status`; they now use
+  another name. The readings' outputs were written before that line and are unchanged.
+- Between 13:02 and 15:38, kl1-1's slot was left free so that big1-2 and threat1-1 reached 2144 sooner (decided at
+  11:35, recorded here).
+
+**The benchmark at 2144** (236 games each, the fixed plan; counts of games):
+
+| Policy | Walk | Standing | Band | Wins | Losses | Cutoffs | Failed | NK town taken | Recruited | Parity d7 | d14 | d28 | NK won before d14 | No hero d7 | d14 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Ga-2144 | – | – | – | 0 | 209 | 27 | 0 | 7 | 137 | 71 | 92 | 47 | 20 | 10 | 16 |
+| SGa-2144 | – | yes | – | 0 | 213 | 23 | 0 | 9 | 125 | 59 | 71 | 48 | 32 | 13 | 34 |
+| STa-2144 | yes | yes | – | 0 | 214 | 22 | 0 | 6 | 103 | 65 | 86 | 46 | 15 | 2 | 7 |
+| KGa-2144 | – | – | yes | 0 | 209 | 27 | 0 | 10 | 105 | 34 | 30 | 12 | 49 | 23 | 43 |
+| Gb-2144 | – | – | – | 0 | 208 | 28 | 0 | 8 | 108 | 65 | 68 | 49 | 27 | 17 | 27 |
+| SGb-2144 | – | yes | – | 0 | 213 | 23 | 0 | 2 | 93 | 59 | 70 | 39 | 32 | 14 | 23 |
+| STb-2144 | yes | yes | – | 0 | 213 | 23 | 0 | 1 | 94 | 65 | 83 | 44 | 24 | 5 | 12 |
+| KGb-2144 | – | – | yes | 0 | 208 | 27 | 1 | 2 | 103 | 70 | 72 | 26 | 34 | 8 | 18 |
+
+No policy won a game. The walk policies were benchmarked under the walk guard (with four stack moves), the others
+under big1's.
+
+**big1-2 (read by its chain).** The standing (SGa:Ga, SGb:Gb) helps on no primary measure and harms on none: day 14
+67/86 (p 0.15, pairs 1/1), day 28 45/54 (p 0.42, pairs 1/1), Nullkiller won before day 14 48/31 (p 0.071, both
+pairs with more such games under the standing). The figures are from the stage's `analysis/gates_2144.txt`; the
+chain's log prints the last measure the other way round, as 31/48 with pairs 0/2. Described: recruited anything
+47/74 (p 0.018, pairs 0/2).
+
+**tourstand1, the rule contrast** (the walk under the standing, `STa-2144:SGa-2144,STb-2144:SGb-2144`; map-sides
+with the walk only / without it only; pairs pointing each way):
+
+| Measure | Walk only / standing only | p | Pairs | Verdict |
+| --- | --- | --- | --- | --- |
+| At or above parity, day 14 (+) | 83/55 | 0.021 | 2/0 | – |
+| At or above parity, day 28 (+) | 51/48 | 0.841 | 1/1 | – |
+| Nullkiller won before day 14 (−) | 24/49 | 0.005 | 0/2 | helps |
+| *Described:* took a Nullkiller town | 7/11 | 0.481 | 0/2 | |
+| *Described:* recruited anything | 50/71 | 0.069 | 1/1 | |
+| *Described:* at or above parity, day 7 | 56/44 | 0.271 | 2/0 | |
+| *Described:* no hero at day 7 | 7/27 | 0.001 | 0/2 | |
+| *Described:* no hero at day 14 | 8/49 | <0.001 | 0/2 | |
+
+- By the rule a measure helps and none harms, at the second segment as at the first (2132: Nullkiller won before
+  day 14, 21/55). The line goes on. Day 14 points the same way in both pairs but misses the bar of 0.017.
+- The other registered contrast, the standing under the walk (STa:Ta, STb:Tb), waits for tour1-2's Ta and Tb.
+
+**kl1, the registered reading** (`band=KGa-2144:Ga-2144,KGb-2144:Gb-2144`):
+
+| Measure | Band only / control only | p | Pairs | Verdict |
+| --- | --- | --- | --- | --- |
+| At or above parity, day 14 (+) | 44/102 | <0.001 | 1/1 | – |
+| At or above parity, day 28 (+) | 21/79 | <0.001 | 0/2 | harms |
+| Nullkiller won before day 14 (−) | 59/23 | <0.001 | 2/0 | harms |
+| *Described:* took a Nullkiller town | 11/14 | 0.690 | 1/1 | |
+| *Described:* recruited anything | 40/77 | 0.001 | 0/2 | |
+| *Described:* at or above parity, day 7 | 40/72 | 0.003 | 1/1 | |
+| *Described:* no hero at day 7 | 26/20 | 0.461 | 1/1 | |
+| *Described:* no hero at day 14 | 46/19 | 0.001 | 1/1 | |
+
+- By the rule this is the first harm, on two primary measures. It does not stop the line, which needs the same
+  measure harmed at two consecutive segments. The band could be adopted only at 2168.
+- Most of the harm is KGa's: parity at day 14 in 30 games against Ga's 92, at day 28 in 12 against 47, and
+  Nullkiller won before day 14 in 49 against 20. KGb is close to Gb at day 14 (72 against 68) but lower at day 28 (26
+  against 49).
+
+**What the band did** (described; rate and approximate KL of each update, 20 optimizer steps unless noted):
+
+| Update | KGa rate | KGa KL | KGb rate | KGb KL | Ga KL (3e-3) | Gb KL (3e-3) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2133 | 3e-3 | 0.0003 | 3e-3 | 0.0005 | 0.0003 | 0.0006 |
+| 2134 | 3.75e-3 | 0.0005 | 3.75e-3 | 0.0010 | 0.0003 | 0.0005 |
+| 2135 | 4.69e-3 | 0.0005 | 4.69e-3 | 0.0009 | 0.0005 | 0.0010 |
+| 2136 | 5.86e-3 | 0.0526 (10 steps) | 5.86e-3 | 0.0953 (10 steps) | 0.0004 | 0.0006 |
+| 2137 | 4.69e-3 | 0.0229 | 4.69e-3 | 0.0453 (10 steps) | 0.0003 | 0.0006 |
+| 2138 | 3.75e-3 | 0.0012 | 3.75e-3 | 0.0010 | 0.0006 | 0.0007 |
+| 2139 | 4.69e-3 | 0.0015 | 4.69e-3 | 0.0009 | 0.0004 | 0.0005 |
+| 2140 | 5.86e-3 | 0.0012 | 5.86e-3 | 0.0013 | 0.0004 | 0.0007 |
+| 2141 | 7.32e-3 | 0.0022 | 7.32e-3 | 0.0015 | 0.0003 | 0.0009 |
+| 2142 | 7.32e-3 | 0.0017 | 9.16e-3 | 0.0094 | 0.0003 | 0.0005 |
+| 2143 | 9.16e-3 | 0.0013 | 7.32e-3 | 0.0018 | 0.0003 | 0.0005 |
+| 2144 | 1.14e-2 | 0.0081 | 9.16e-3 | 0.0018 | 0.0004 | 0.0005 |
+
+- One update of KGa's and none of KGb's fell inside the band; three of each fell above it.
+- At 5.86e-3, twice the base, the fourth update's KL jumped 100 times in both arms, to 0.053 and 0.095. The KL limit
+  ended both updates after one epoch, and the next update, at a lower rate, was still high (0.023 and 0.045). The
+  same rate gave 0.0012 and 0.0013 four updates later, and rates up to 1.14e-2 gave 0.0013 to 0.0094.
+- So the KL does not rise smoothly with the rate, as the band assumed. At an unforeseeable update it jumps by two
+  orders of magnitude at a rate that moves the policy little at other updates. The benchmark reads 2144 only, so
+  which updates did the harm is not separated.
+- *In training* (rounds 2134–2144 on the same draws, 1,100 games and 2,200 seats per arm; round 1 was the same
+  games by design):
+
+| Arm | Decided games | Seats that never recruited | Neutral battles per seat (lost) | Hires per seat |
+| --- | --- | --- | --- | --- |
+| Ga | 170 | 218 | 8.61 (6.62) | 14.31 |
+| KGa | 238 | 287 | 7.36 (5.69) | 11.41 |
+| Gb | 303 | 406 | 5.89 (5.06) | 10.46 |
+| KGb | 159 | 464 | 3.43 (2.87) | 7.31 |
+
+- *In the benchmark*, neutral battles (the battle report's calibration table): Ga 655, KGa 541, Gb 438 and KGb 133.
+  Of these, at two or more times the seat's strength: 388 (1 won), 308 (0), 269 (3) and 77 (2).
+
+**KGb's failed game.** On day 27 of `rmg-2SM2c-36-normal-s2026129738-supported.vmap` the engine aborted (status −6).
+VCMI's log ends in an uncaught exception from a creature lookup (`CHandlerBase<CreatureID, …>::getObjectImpl`,
+called from `CGCreature::fight` when a hero visited a neutral stack). That is engine code; the policy's plugin is
+not on the stack. It is the first such abort recorded here. The report is valid, and the game counts as failed.
+
+**Decision.**
+- *tourstand1 goes on by its rule.* `stage.py extend` made tourstand1-3 (2145–2156) on the stage's frozen source
+  `b2c9aed`, with STa and STb from their states at 2144. The seed base is 2026130548, so the seeds go on, as big1-3's
+  do, and STb's offset is 200. A dry run of `stage.py resume` named the two jobs. It was started at 15:37:43
+  (`local.heroes.tourstand1-3`, `local.heroes.tourstand1-3ev`; STa's round 1 on seed 2026130549) and is in
+  `chain/active.txt`. Its benchmark at 2156 runs under the walk guard.
+- *tour1-2 takes kl1-1's slot.* Deferred since 09:49 (the entry "threat1: …"), it was started by hand at 15:38:25
+  with the state prepared in the morning: frozen source `42c6cec`, Ta and Tb at 2132, big1-2's draws (Ta's round 1
+  on seed 2026130537). It is read against big1-2's Ga and Gb at 2144 with the registered commands (`read-2144.sh
+  tour1` and `tourstand1`). A line in its `wait.log` records the start.
+- *kl1's next segment (kl1-2) is deferred.* By the rule the line goes on, and nothing here stops it. It waits for a
+  free slot.
+  - Four stages now share the machine: big1-3 (four arms, the controls of every line), tourstand1-3, tour1-2 and
+    threat1-1, whose own extension follows its reading by its rule.
+  - tour1-2's reading completes the two-by-two of the walk and the standing at 2144 and is tour1's second segment.
+    kl1-2 would mainly show whether a harm with a described cause persists.
+
+**What the evidence supports.**
+- No policy won a game at 2144: 0 of 236 for each of the eight benchmarked.
+- The walk under the standing again lowers Nullkiller's early wins and the games without a hero, now with day-14
+  parity higher in both pairs (p 0.021). It is the only line read twice with a help at both readings.
+- The standing alone (big1) moves no primary measure after two segments. Its early losses lean the wrong way
+  (48/31, p 0.071).
+- A step size that follows the measured KL in this band harms. The KL jumped two orders of magnitude at twice the
+  base rate in both arms, and after 12 updates the band arms are worse on two primary measures, mostly KGa.
+- threat1-1 is read when its benchmarks exist, expected about 16:30.
