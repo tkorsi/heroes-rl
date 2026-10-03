@@ -22828,3 +22828,78 @@ not on the stack. It is the first such abort recorded here. The report is valid,
 - A step size that follows the measured KL in this band harms. The KL jumped two orders of magnitude at twice the
   base rate in both arms, and after 12 updates the band arms are worse on two primary measures, mostly KGa.
 - threat1-1 is read when its benchmarks exist, expected about 16:30.
+
+### 2026-12-12 — threat1 read at 2144: no measure helps or harms, and the levels went with more hopeless neutral fights; threat1-2 started
+
+**What ran.**
+- threat1-1's training ended at 15:46:35 (`LAUNCHD-RUN-EXIT 0`), and the readout passed every update.
+- The follow-up benchmarked TGa and TGb at 2144, with the levels, on the threat runtime, from 15:47 to 16:32: 236
+  games each, none failed. They took 1,374 and 1,337 s, against 403 to 603 s for big1-2's arms, beside three
+  training stages. The load average reached 190 over 15 minutes, and memory stayed 85% free.
+- The reading ran at 16:32 with `analysis/read-2144.sh threat1` (private) from the frozen source, with the
+  registered command. The output is `analysis/threat1-reading-2144.{txt,json}`.
+
+**The benchmark at 2144** (236 games each; the controls' rows are those of the entry above):
+
+| Policy | Levels | Wins | Losses | Cutoffs | Failed | NK town taken | Recruited | Parity d7 | d14 | d28 | NK won before d14 | No hero d7 | d14 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Ga-2144 | – | 0 | 209 | 27 | 0 | 7 | 137 | 71 | 92 | 47 | 20 | 10 | 16 |
+| TGa-2144 | yes | 0 | 208 | 28 | 0 | 5 | 138 | 72 | 87 | 55 | 20 | 11 | 20 |
+| Gb-2144 | – | 0 | 208 | 28 | 0 | 8 | 108 | 65 | 68 | 49 | 27 | 17 | 27 |
+| TGb-2144 | yes | 0 | 207 | 29 | 0 | 10 | 127 | 70 | 72 | 47 | 29 | 33 | 42 |
+
+**The registered reading** (`threat=TGa-2144:Ga-2144,TGb-2144:Gb-2144`; map-sides with the levels only / without
+them only; pairs pointing each way):
+
+| Measure | Levels only / control only | p | Pairs | Verdict |
+| --- | --- | --- | --- | --- |
+| At or above parity, day 14 (+) | 66/67 | 1.000 | 1/1 | – |
+| At or above parity, day 28 (+) | 61/55 | 0.643 | 1/1 | – |
+| Nullkiller won before day 14 (−) | 36/34 | 0.905 | 1/0 | – |
+| *Described:* took a Nullkiller town | 12/12 | 1.000 | 1/1 | |
+| *Described:* recruited anything | 72/52 | 0.088 | 2/0 | |
+| *Described:* at or above parity, day 7 | 50/44 | 0.606 | 2/0 | |
+| *Described:* no hero at day 7 | 37/21 | 0.048 | 2/0 | |
+| *Described:* no hero at day 14 | 40/20 | 0.013 | 2/0 | |
+
+By the rule no measure helps and none harms. The line goes on.
+
+**Described: the hopeless neutral fights went up, not down** (`analysis/threat1_described.py 2144`, private).
+
+- *In the benchmark* (the battle report's calibration table), neutral battles at two or more times the seat's
+  strength rose from 388 (1 won) for Ga to 520 (0 won) for TGa. They rose from 269 (3 won) for Gb to 873 (1 won)
+  for TGb, of which 800 were at four or more times. All neutral battles: 655 against 767, and 438 against 1,038.
+- The registration took fewer such battles as a sign that the levels were in use. The reverse happened, most in
+  TGb.
+- *In training* (rounds 2134–2144, the same draws, 2,200 seats per arm):
+
+| Arm | Neutral battles per seat (lost) | Hires per seat | Seats that never recruited | Decided games |
+| --- | --- | --- | --- | --- |
+| Ga | 8.61 (6.62) | 14.31 | 218 | 170 |
+| TGa | 9.16 (7.23) | 15.10 | 189 | 180 |
+| Gb | 5.89 (5.06) | 10.46 | 406 | 303 |
+| TGb | 10.77 (9.98) | 14.86 | 376 | 298 |
+
+- TGb fought 10.20 neutral battles per seat over updates 2134–2138, against Gb's 4.48. Over 2139–2144 it fought
+  11.24, against 7.07. TGa fought 9.41 and 8.96, against Ga's 9.31 and 8.03.
+- Games without a hero at days 7 and 14 also rose with the levels in both pairs, most in TGb (33 and 42 against 17
+  and 27). That fits heroes lost in such fights. It was not traced game by game.
+
+**What the evidence supports.**
+- After 12 updates with the levels, the G policies are no closer to Nullkiller on any primary measure.
+- Their play changed: they fight more neutral stacks they cannot beat, TGb about twice as many in training and three
+  times as many in the benchmark at two or more times its strength. The policies read the levels, but not as a
+  warning.
+- Two causes are not separated: the levels themselves, and the larger effective rate on their inputs (the entry on
+  the checks after round 2). Whether more updates turn the policy away from these fights is what the next segment
+  reads.
+
+**Decision.** threat1 goes on by its rule.
+- `stage.py extend` made threat1-2 (2145–2156) on the frozen source `e838f57`, with TGa and TGb from their states at
+  2144 (`5998c15b…`, `6892a995…`). The seed base is 2026130548, with TGb's offset 200 (big1-3's draws), on the threat
+  runtime with the levels.
+- A dry run of `stage.py resume` named both jobs. The stage was started at 16:33:34 (`local.heroes.threat1-2`,
+  `local.heroes.threat1-2ev`; TGa's round 1 on seed 2026130549) and is in `chain/active.txt`.
+- One engine's environment, read at 16:34, has `EXPLORER_RL_THREAT=1` and `EXPLORER_RL_STACK_SIZE=1`.
+- It is read against big1-3's Ga and Gb at 2156. The machine now runs four training stages (big1-3, tourstand1-3,
+  tour1-2 and threat1-2), and kl1-2 stays deferred.
