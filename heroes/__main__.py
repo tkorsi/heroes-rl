@@ -143,7 +143,8 @@ def _config(arguments):
         from .game import guard
         changes["guard"] = guard.version(**budgets, useful_windows=useful_windows, tour=touring)
     ppo = {name: getattr(arguments, name) for name in ("windows_per_minibatch", "windows_per_game", "learning_rate",
-                                                         "games_per_minibatch", "epochs", "target_kl", "value_trunk", "momentum",
+                                                         "games_per_minibatch", "epochs", "target_kl", "step_kl_stop",
+                                                         "adam_update_limit", "value_trunk", "momentum",
                                                          "gae_lambda", "day_discount", "day_lambda", "win_discount")
            if getattr(arguments, name, None) is not None}
     if getattr(arguments, "clip_apart", False):
@@ -163,8 +164,12 @@ def _config(arguments):
     elif getattr(arguments, "kl_factor", None) is not None:
         raise ValueError("--kl-factor goes with --kl-band")
     windows = any(name.startswith("windows_") for name in ppo)
-    if windows and any(name in ppo for name in ("games_per_minibatch", "target_kl")):
+    if windows and any(name in ppo for name in ("games_per_minibatch", "target_kl", "step_kl_stop",
+                                                "adam_update_limit")):
         raise ValueError("An update takes windows or whole games per step, not both")
+    for name in ("step_kl_stop", "adam_update_limit"):
+        if name in ppo and changes.get("backend", config.backend) != "mlx":
+            raise ValueError(f"--{name.replace('_', '-')} needs the MLX update")
     defaults = config.ppo
     if "games_per_minibatch" in ppo or (changes.get("backend", config.backend) == "mlx" and not windows):
         # The MLX update is by whole games unless window counts are given.
@@ -234,6 +239,14 @@ def main(argv=None):
                                  help="by whole games with more than one pass: make no further pass once the first "
                                       "games of it show a mean KL above this from the policy that played them "
                                       "(default 0.01)")
+            command.add_argument("--step-kl-stop", type=float,
+                                 help="by whole games, MLX: also end the update inside an epoch, before any step "
+                                      "whose own games show a mean KL above this from the policy that played them "
+                                      "(default: off; --target-kl ends an update only between epochs)")
+            command.add_argument("--adam-update-limit", type=float,
+                                 help="by whole games, MLX: scale down each tensor's Adam step whenever the root mean "
+                                      "square of its gradient over the root of its second moment exceeds this "
+                                      "(StableAdamW's update clipping; 1 as published; default: off)")
             command.add_argument("--learning-rate", type=float,
                                  help="Adam step size (default 1e-3 by whole games, 3e-4 by windows)")
             command.add_argument("--kl-band",
@@ -410,8 +423,9 @@ def main(argv=None):
                      "of --parity-days, which are ascending), --parity-weights in its place one weight of zero or "
                      "more for each bonus day, and --defeat-penalty a positive weight, in self-play, "
                      "with --defeat-limit from 0, and --gathering-bonus a positive weight, in self-play, with "
-                     "--gathering-limit from 0, --kl-band takes LOW,HIGH with 0 < LOW < HIGH, and --kl-factor a "
-                     "number above 1, with --kl-band")
+                     "--gathering-limit from 0, --kl-band takes LOW,HIGH with 0 < LOW < HIGH, --kl-factor a "
+                     "number above 1, with --kl-band, and --step-kl-stop and --adam-update-limit positive numbers, "
+                     "with the MLX update by whole games")
     if arguments.command == "train" and arguments.games < 1:
         parser.error("games must be positive")
     if config.workers < 1 or (config.games_per_update is not None and config.games_per_update < 1):

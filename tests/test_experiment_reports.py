@@ -892,7 +892,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     # on); A1's arms and growth1t's keep one norm.
     assert {name for (name, arm), apart in aparts.items() if apart and not name.startswith("plancheck")} == {
         "growth1", "growth1b", "step1", "gather1", "reuse1", "big1-1", "tourcheck", "tour1-1",
-        "tourstand1-1", "kl1-1", "threat1-1"}
+        "tourstand1-1", "kl1-1", "kl2-1", "threat1-1"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "step1"} == {"SGa", "SGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "gather1"} == {"PGa", "PGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "reuse1"} == {"RGa", "RGb"}
@@ -1122,11 +1122,29 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
         assert plans[("kl1-1", name)] == plans[("big1-1", control)]
         assert guards[("kl1-1", name)] == guards[("big1-1", control)]
     assert {key: value for key, value in bands.items() if value[0]} == {
-        ("kl1-1", "KGa"): ((0.002, 0.006), 1.25), ("kl1-1", "KGb"): ((0.002, 0.006), 1.25)}
+        ("kl1-1", "KGa"): ((0.002, 0.006), 1.25), ("kl1-1", "KGb"): ((0.002, 0.006), 1.25),
+        ("kl2-1", "CGa"): ((0.002, 0.006), 1.25), ("kl2-1", "CGb"): ((0.002, 0.006), 1.25)}
     assert (kl["seed_base"], kl["rounds"], kl["games"]) == (big["seed_base"] + 12, big["rounds"], big["games"])
     assert (kl["common"], kl["vcmi"], kl["readout"], kl["environment"]) == (
         big["common"], big["vcmi"], big["readout"], big["environment"])
     assert kl["evaluate"] == {**big["evaluate"], "updates": [2144]} and kl["contrasts"] == {}
+    # kl2-1's arms are kl1-1's with each tensor's Adam step held against its second moment and the per-step KL stop:
+    # the same parents, draws, bonus plans and guard, and only they have either.
+    capped = stage.read_spec(REPOSITORY / "experiments/kl2-1.json", artifacts, artifacts / "claude-curriculum")
+    assert [arm["name"] for arm in capped["arms"]] == ["CGa", "CGb"]
+    for name, banded in (("CGa", "KGa"), ("CGb", "KGb")):
+        arm = next(arm for arm in capped["arms"] if arm["name"] == name)
+        before = next(arm for arm in kl["arms"] if arm["name"] == banded)
+        assert arm["settings"] == before["settings"] + " --adam-update-limit 1 --step-kl-stop 0.03"
+        assert (arm["parent"], arm.get("seed_offset", 0)) == (before["parent"], before.get("seed_offset", 0))
+        assert updates[("kl2-1", name)] == dataclasses.replace(updates[("kl1-1", banded)], adam_update_limit=1.0,
+                                                               step_kl_stop=0.03)
+        assert plans[("kl2-1", name)] == plans[("kl1-1", banded)]
+        assert guards[("kl2-1", name)] == guards[("kl1-1", banded)]
+    assert {key for key, ppo in updates.items() if ppo.adam_update_limit is not None or ppo.step_kl_stop is not None} \
+        == {("kl2-1", "CGa"), ("kl2-1", "CGb")}
+    assert {key: value for key, value in capped.items() if key not in ("name", "note", "arms")} == {
+        key: value for key, value in kl.items() if key not in ("name", "note", "arms")}
     # threat1-1's arms are big1-1's Ga and Gb at 2132, their threat inputs zeroed, shown the threat levels on the
     # runtime that can show them, on the job draws of big1-2's Ga and Gb: everything else is big1's.
     threat = stage.read_spec(REPOSITORY / "experiments/threat1-1.json", artifacts, artifacts / "claude-curriculum")

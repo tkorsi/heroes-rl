@@ -245,3 +245,30 @@ def test_grouped_minibatches_use_every_window_once_and_few_games(play_fake):
     report = update(play_fake.model, _optimizer(play_fake.model), trajectories, generator=torch.Generator().manual_seed(0),
                     config=PPOConfig(decisions_per_window=2, windows_per_minibatch=4, windows_per_game=2))
     assert (report.samples, report.optimizer_steps) == (14, 3)  # 5 and 3 windows: 3 and 2 groups
+
+
+def test_the_step_kl_stop_and_the_adam_update_limit_take_positive_numbers_by_whole_games():
+    from types import SimpleNamespace
+    from heroes.learner.mlx.games import moved_too_far
+    from heroes.train import followed_kl
+    config = PPOConfig(games_per_minibatch=10, step_kl_stop=0.03, adam_update_limit=1.0)
+    assert (config.step_kl_stop, config.adam_update_limit) == (0.03, 1.0)
+    assert (PPOConfig().step_kl_stop, PPOConfig().adam_update_limit) == (None, None)
+    for bad in ({"step_kl_stop": 0.03}, {"adam_update_limit": 1.0},  # neither goes with the update by windows
+                {"games_per_minibatch": 10, "step_kl_stop": 0}, {"games_per_minibatch": 10, "adam_update_limit": -1.0}):
+        with pytest.raises(ValueError):
+            PPOConfig(**bad)
+    # The first step is always taken; a later one is not once its own games show a KL above the stop.
+    assert not moved_too_far(config, 0, 1.0)
+    assert not moved_too_far(config, 3, 0.03) and moved_too_far(config, 3, 0.0301)
+    assert not moved_too_far(PPOConfig(games_per_minibatch=10), 3, 1.0)
+    # The step size follows the stopping step's KL, which the mean over the steps taken leaves out.
+    rows = [[100, 0.0, 0.0, 0.001, 0.0, 0.1], [100, 0.0, 0.0, 0.002, 0.0, 0.1], [100, 0.0, 0.0, 0.05, 0.0, 0.1]]
+    stopped = SimpleNamespace(approximate_kl=0.0015, steps=rows, stopped="step_kl_stop")
+    assert followed_kl(stopped) == 0.05
+    assert followed_kl(SimpleNamespace(approximate_kl=0.0015, steps=rows, stopped="target_kl")) == 0.0015
+    assert followed_kl(SimpleNamespace(approximate_kl=0.0015, steps=rows, stopped=None)) == 0.0015
+    # The torch reference has neither.
+    for setting in ({"step_kl_stop": 0.03}, {"adam_update_limit": 1.0}):
+        with pytest.raises(ValueError):
+            update(None, None, [], config=PPOConfig(games_per_minibatch=10, **setting), generator=None)

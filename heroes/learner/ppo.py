@@ -55,6 +55,20 @@ class PPOConfig:
     # With ``games_per_minibatch``: the update ends before a step whose games show a mean KL from the
     # policy that played them above this, measured with the weights the step would start from.
     target_kl: float | None = None
+    # With ``games_per_minibatch``: the update also ends inside an epoch, before a step whose own games show a mean
+    # KL above this from the policy that played them. ``target_kl`` ends an update only between epochs, on the
+    # latest steps' mean, so a step size that runs away within an epoch takes all of it first: kl1's updates went
+    # from a KL of 0.0008 to 0.16 in five steps of one epoch (journal, 2026-12-12, "kl2"). None never ends an
+    # update this way. MLX only.
+    step_kl_stop: float | None = None
+    # With ``games_per_minibatch``: a limit on each tensor's Adam step against its second moment. A step's rate for a
+    # tensor is divided by the root mean square, over the tensor, of its gradient over the root of its bias-corrected
+    # second moment, divided by this limit, whenever that exceeds 1 (StableAdamW's update clipping, Wortsman et al.
+    # 2023, with this limit; theirs is 1). A gradient that grows far above the history Adam keeps of it then moves
+    # each weight about as far as a gradient of the usual size, not up to 1/sqrt(1 - beta2) times as far: the policy's
+    # gradient, about 0.003 in norm, grew 10 to 100 times within one update in kl1, tour1 and threat1 and drove the
+    # KL from 0.001 to 0.1 or more (journal, 2026-12-12, "kl2"). None leaves Adam as it is. MLX only.
+    adam_update_limit: float | None = None
     # The share of the value loss's gradient that reaches the network below the value head. The policy reads
     # the same recurrent state as the value, so a value gradient there moves the policy as well: with 1 the
     # trunk is trained on the value as on the policy, with 0 the value loss trains the value head alone and
@@ -91,6 +105,9 @@ class PPOConfig:
                 and (self.games_per_minibatch is None
                      or type(self.games_per_minibatch) is int and self.games_per_minibatch >= 0)
                 and (self.target_kl is None or self.target_kl > 0)
+                and (self.step_kl_stop is None or self.step_kl_stop > 0 and self.games_per_minibatch is not None)
+                and (self.adam_update_limit is None
+                     or self.adam_update_limit > 0 and self.games_per_minibatch is not None)
                 and 0 <= self.value_trunk <= 1 and 0 <= self.momentum < 1
                 and type(self.clip_apart) is bool):
             raise ValueError("Invalid PPO configuration")
@@ -411,6 +428,13 @@ class PPOReport:
     # Update by whole games only: for every optimizer step, measured on its games before the step,
     # [samples, policy loss, value loss, KL, clip fraction, gradient norm].
     steps: list | None = None
+    # Update by whole games only: what ended it before its planned steps, "target_kl" between epochs or
+    # "step_kl_stop" inside one (``PPOConfig.step_kl_stop``); None when it took every planned step. The last row of
+    # ``steps`` is then the measurement of the step that was not taken.
+    stopped: str | None = None
+    # With ``PPOConfig.adam_update_limit``: for every optimizer step taken, [the smallest factor by which the limit
+    # scaled a tensor's rate, the number of tensors it scaled].
+    adam_caps: list | None = None
     # With teacher examples (heroes.teacher): the imitation term's weight and, for every optimizer step,
     # [labels, mean negative log-likelihood of the labels, PPO gradient norm on the tensors the term reaches, the
     # term's gradient norm there, and its norm after the tensor-by-tensor scaling that was added].
@@ -458,6 +482,8 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None):
     """Reference update in plain torch autograd. Correct but slow: it replays
     games frame by frame. Production training uses MLX."""
     from ..model.policy import encode_history
+    if config.step_kl_stop is not None or config.adam_update_limit is not None:
+        raise ValueError("step_kl_stop and adam_update_limit need the MLX update")
     started = time.perf_counter()
     set_momentum(optimizer, config)
     batch = prepare(trajectories, config)

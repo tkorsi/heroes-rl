@@ -254,6 +254,13 @@ def moved_enough(config, taken, kl, first_of_epoch=True):
     return config.target_kl is not None and taken > 0 and first_of_epoch and kl > config.target_kl
 
 
+def moved_too_far(config, taken, kl):
+    """Whether the update ends before its next step, inside an epoch or not: that step's own games show a mean KL
+    above ``PPOConfig.step_kl_stop`` from the policy that played them. ``taken`` as for ``moved_enough``: the first
+    step is always taken."""
+    return config.step_kl_stop is not None and taken > 0 and kl > config.step_kl_stop
+
+
 def update(model, optimizer, trajectories, *, config, generator, progress=None, teacher=(), imitation=0.0):
     """Run the whole update, then copy FP32 weights, Adam state and the shuffle RNG back.
 
@@ -333,6 +340,7 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None, 
     weighted = [0.0] * 4
     count_seen = completed = 0
     history, stopped = [], False
+    adam_caps = []  # per step taken, with PPOConfig.adam_update_limit (PPOReport.adam_caps)
     clip_groups = [] if config.clip_apart else None  # per step, the two groups' gradient norms
     planner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ppo-plans",
                                  initializer=priority.update_thread)
@@ -494,9 +502,15 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None, 
                     clip_groups.append([float(value.item()) for value in apart])
                 if moved_enough(config, completed, recent_kl(history, batch.samples), selected is minibatches[0]):
                     # The policy has moved as far as it may: this epoch and the rest are not taken.
-                    stopped = True
+                    stopped = "target_kl"
+                    break
+                if moved_too_far(config, completed, history[-1][3]):
+                    # This step's own games show the policy past the limit: no further step, even inside an epoch.
+                    stopped = "step_kl_stop"
                     break
                 backend.apply(gradients, ordered, norm, apart)
+                if backend.last_caps is not None:
+                    adam_caps.append(backend.last_caps)
                 seconds["step"] += time.perf_counter() - stamp
                 for index in range(4):
                     weighted[index] += measured[index]
@@ -510,8 +524,9 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None, 
         updated = time.perf_counter()
         _require(stopped or (completed == planned_steps and count_seen == batch.samples * config.epochs),
                  "MLX update skipped samples or optimizer steps")
-        # Whole epochs only: every sample of the batch was trained on as often as every other, at least once.
-        _require(count_seen >= batch.samples and count_seen % batch.samples == 0,
+        # Whole epochs only: every sample of the batch was trained on as often as every other, at least once. Only a
+        # step's own KL (``PPOConfig.step_kl_stop``) may end an update inside an epoch.
+        _require(stopped == "step_kl_stop" or (count_seen >= batch.samples and count_seen % batch.samples == 0),
                  "MLX update ended inside an epoch")
         _given_back(backend, optimizer, parameters)
         generator.set_state(schedule.get_state())
@@ -531,7 +546,8 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None, 
         "window_passes": seconds["windows"], "optimizer_steps": seconds["step"], "cpu_restore": restored - updated,
         "state_validation": validation_seconds, "cleanup": finished - restored,
         "full_update": finished - started,
-    }, initial_check=initial_check, steps=history, clip_groups=clip_groups,
+    }, initial_check=initial_check, steps=history, clip_groups=clip_groups, stopped=stopped or None,
+        adam_caps=adam_caps if config.adam_update_limit is not None else None,
         imitation=None if not taught else {"lambda": imitation, "examples": len(teacher),
                                            "labels": sum(len(example.decisions) for example in teacher),
                                            "steps": imitation_steps})

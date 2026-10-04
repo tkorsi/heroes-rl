@@ -95,6 +95,15 @@ def step_size(config, progress):
     return min(max(rate, base / 10), base * 10)
 
 
+def followed_kl(report):
+    """The KL that ``step_size`` follows from an update: its approximate KL, the mean over the steps it took. When a
+    step's own KL ended it (``PPOConfig.step_kl_stop``), the larger of that mean and the stopping KL, which the mean
+    leaves out: the policy had moved that far, and the next update should step less far."""
+    if getattr(report, "stopped", None) == "step_kl_stop" and report.steps:
+        return max(report.approximate_kl, report.steps[-1][3])
+    return report.approximate_kl
+
+
 def update_function(config):
     """The PPO update of the configured backend, checked before any game is played."""
     if config.backend == "torch":
@@ -880,6 +889,10 @@ def _train(config, games, update_policy, fresh, out, seed=None):
                 audit["imitation"] = report.imitation
             if getattr(report, "clip_groups", None) is not None:
                 audit["clip_groups"] = report.clip_groups
+            if getattr(report, "stopped", None) is not None:  # what ended the update before its planned steps
+                audit["stopped"] = report.stopped
+            if getattr(report, "adam_caps", None) is not None:
+                audit["adam_caps"] = report.adam_caps
             del trajectories
             updated = time.monotonic()
             audit.update(weights_after=weights_sha256(state.model), adam_steps_after=_adam_steps(state.optimizer),
@@ -895,7 +908,7 @@ def _train(config, games, update_policy, fresh, out, seed=None):
                               "decisions": state.progress["decisions"] + report.samples,
                               "optimizer_steps": state.progress["optimizer_steps"] + report.optimizer_steps}
             if config.kl_band:  # what the next update's rate follows from (step_size), in this update's checkpoint
-                state.progress.update(learning_rate=rate, approximate_kl=report.approximate_kl)
+                state.progress.update(learning_rate=rate, approximate_kl=followed_kl(report))
             saved = checkpoint.save(config.state, state)
             saved_update = update
             del batch

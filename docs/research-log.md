@@ -22903,3 +22903,160 @@ By the rule no measure helps and none harms. The line goes on.
 - One engine's environment, read at 16:34, has `EXPLORER_RL_THREAT=1` and `EXPLORER_RL_STACK_SIZE=1`.
 - It is read against big1-3's Ga and Gb at 2156. The machine now runs four training stages (big1-3, tourstand1-3,
   tour1-2 and threat1-2), and kl1-2 stays deferred.
+
+### 2026-12-12 — kl2: the step size that follows the KL, without the runaway (registered before its first game); kl1-2 is not run
+
+**What kl1's cliff was** (observed, read-only). kl1-1's update records and its checkpoints at 2134, 2135 and 2136 were
+read. The scripts are private: `analysis/adam_spike.py` and the per-step listings below.
+
+- *Inside the update.* Update 2136 stepped at 5.86e-3. In both arms the KL measured before each step rose within the
+  first epoch:
+  - KGa: 0.0008, 0.0029, 0.0086, 0.0366, 0.1635 (steps 4–8).
+  - KGb: 0.0041, 0.0313, … 0.5729 (steps 3–10).
+  - The target of 0.02 ends an update only between epochs, on the latest steps' mean, so the whole epoch was taken.
+- *The policy's gradient is small.* `--clip-apart` records, per step, the gradient norm of every parameter but the
+  value head's ("the policy's gradient" here) and the value head's.
+  - In update 2135 its median over the steps was 0.0016 (KGa) and 0.0034 (KGb). It exceeded 0.005 once (KGb, 0.022),
+    against the clip's 0.5. The clip acted on it in none of the steps listed in this entry.
+  - In 2136 it grew step by step: in KGa 0.007, 0.015, 0.040, 0.089 and 0.186 (steps 4–8); in KGb 0.032 at step 3
+    and 0.451 at step 9.
+- *Adam's second moment was out of date.* Each tensor's second moment, from the checkpoints before and after 2136,
+  gives the mean squared gradient of the update's steps. Its mean over a tensor, over the second moment's mean before
+  the update, is the ratio here (`analysis/adam_spike.py`).
+  - In 2136 it was 260 to 6,700 for the GRU, the text GRU, the byte embedding and the ordered-list and tree encoders.
+    In 2135 no tensor's exceeded 2.
+  - With momentum 0, as the update by whole games runs, a step moves each weight by the rate times its gradient
+    over the root of its second moment. A gradient far above that history therefore moves it up to
+    1/sqrt(1 − 0.999) = 31.6 times as far as a usual one.
+  - Each tensor's change over the update, as a root mean square over the rate times the update's steps, was 1.0 to
+    3.2 for these tensors in 2136. In 2135 no tensor's exceeded 0.18.
+- *The cycle.* A step moves the policy. On the next step's games the policy's gradient is larger, and the
+  out-of-date second moment turns it into a larger step.
+
+**Not only under the band** (observed, read-only). Every update record of the campaign's stages was read.
+
+- Of 832 updates at the rate of 3e-3 in 99 arms that record their steps (step1's excluded), 20 had a step whose KL
+  exceeded 0.03.
+- The largest:
+  - tour1-1's Tb at 2121: 0.545, the policy's gradient 0.008 → 0.477.
+  - threat1-1's TGb at 2143: 0.100 at step 12 of 20. The policy's gradient went 0.003, 0.019, 0.044 at steps 9–11
+    and 0.147 at step 12; the KL then fell back to 0.004 by step 20.
+  - tour1-1's Tb at 2126: 0.088. long2-1's Ba at 2115: 0.059.
+- The checkpoints around two of them show the same cause. In tour1-1's Tb at 2121 the GRU's ratios were 6e5 to
+  3e6, the map's global layer's 2.8e4 and the policy query's 7e3 to 8e3; they moved 1.9 to 2.7. In threat1-1's TGb
+  at 2143 the text GRU's were 290 to 610 and the tree encoder's 43 to 46; they moved 0.5 to 1.0.
+- In TGb the policy's gradient grew for two steps before the KL did. In Tb the step before the jump had an ordinary
+  policy gradient in total (0.008). Adam's step follows each tensor's ratio, which the total does not show.
+- The controls' updates stay small. big1-1's and big1-2's Ga and Gb never exceeded 0.0088 in any step; their
+  median largest step KL per update was 0.0007 to 0.0015.
+- TGb's step came in the last update before threat1-1's benchmark. Its training rounds had shown more neutral
+  battles than Gb's from round 2 on (entry above), so the step is not the whole of that reading.
+
+**The question.** With the runaway removed, does kl1's step size that follows the measured KL bring a G policy closer
+to Nullkiller than the fixed rate does, on the same job draws?
+
+**Implemented** (opt-in; MLX update by whole games only).
+
+- `--adam-update-limit L` (`PPOConfig.adam_update_limit`). For each tensor and step, take the root mean square over
+  the tensor of the gradient over the root of its bias-corrected second moment, the step's own gradient included.
+  When that exceeds L, the tensor's rate is divided by it over L.
+  - This is StableAdamW's update clipping (Wortsman et al., 2023), whose limit is 1.
+  - In steady state the root mean square is about 1, and steps hardly change. A gradient a thousand times its history
+    in square moves each weight about as far as a usual one, not 31.6 times as far.
+  - Each update record carries `adam_caps`: per step, the smallest factor and the number of tensors it scaled.
+- `--step-kl-stop S` (`PPOConfig.step_kl_stop`). Before every step but the first, the step's own games show a mean KL
+  from the policy that played them; above S, the update ends there, inside an epoch too.
+  - The update record says `stopped: "step_kl_stop"`, or `"target_kl"` for the stop between epochs. That key is new
+    in every update record that stops early.
+  - The step not taken is the last row of the record's steps, as the stop between epochs leaves it.
+- With the band, a stopped update's next rate follows the stopping step's KL when that is larger than the update's
+  mean (`heroes.train.followed_kl`). The mean leaves the stopping step out, and the policy had moved that far.
+- Without the options nothing changes. The step is computed by the same expression in the same order. The torch
+  reference refuses both options.
+
+**Arms** (`experiments/kl2-1.json`).
+
+- CGa and CGb have kl1-1's KGa and KGb settings with `--adam-update-limit 1 --step-kl-stop 0.03`. Their parents are
+  big1-1's Ga and Gb at 2132.
+- They use seed base 2026130536 with offsets 0 and 200, as big1-2 and kl1-1 do. Each arm therefore plays its
+  control's job draws, and round 1 plays the controls' games.
+- 12 rounds (2133–2144), 12 game slots and one update at a time. The benchmark at 2144 runs on the fixed plan under
+  big1's guard.
+
+**The values.**
+
+- L = 1, as published.
+- S = 0.03 is five times the band's top. At the fixed rate no update of the controls would have stopped.
+  kl1-1's 2136 would have stopped before step 7 (KGa, 0.0366) and step 4 (KGb, 0.0313).
+- The stop alone would not have prevented TGb's step at 2143, which crossed from 0.004 to 0.100 in one step. The
+  limit acts on its cause, the steps before it.
+
+**The reading** (as kl1's).
+
+- `gates.py` over big1-2's Ga-2144 and Gb-2144 and kl2-1's CGa-2144 and CGb-2144, with
+  `--contrast cap=CGa-2144:Ga-2144,CGb-2144:Gb-2144`.
+- The primary measures are big1's: at or above parity on day 14 (+), on day 28 (+), and Nullkiller won before
+  day 14 (−).
+- A measure *helps* at p < 0.017 when both pairs point the same way. It *harms* at p < 0.05 with both pairs.
+
+**The rule, as kl1's.**
+
+- A validity problem or a stopped follow-up ends the stage.
+- Otherwise the arms go on for 12 more rounds at a time (`stage.py extend`). Each segment is read against big1's
+  Ga and Gb at the same update; if big1 has stopped, a continuation of Ga and Gb alone is registered first.
+- The same primary measure harmed at two consecutive segments stops it.
+- At 2168 the band with the limit and the stop is adopted if a measure helps and none harms.
+- Each extension is started by hand from the reading.
+
+**Implementation checks after round 2.**
+
+- Round 1's games should be the controls' (same parents, same draws), as kl1-1's and threat1-1's were.
+- Update 2133 steps at 3e-3 and its record carries `adam_caps`. Its factors and scaled tensors are recorded.
+- Update 2134 should step at 3.75e-3 if 2133's KL was below 0.002, as in kl1-1.
+
+**Described, not decisive.**
+
+- Each update's rate, KL, largest step KL, stops and the limit's factors, and how many updates fall inside the band.
+- Against kl1-1's KGa and KGb at 2144 (the band with the runaway): the three primary measures as a contrast.
+- In training, against big1-2's Ga and Gb on the same draws: the seats that never recruited, decided games, and
+  neutral fights and hires per seat.
+
+**kl1-2 is not run.**
+
+- kl1-1's harms came with the cliff at 2136 and the updates after it.
+- kl2 asks kl1's question without the cliff, from the same parents and on the same draws. Continuing kl1 would
+  mostly measure the cliff's aftermath.
+- kl1-2 was deferred for capacity (entry "Readings at 2144 ..."). kl2-1 takes its place in the queue. This departs
+  from kl1's rule ("go on") and is recorded here.
+
+**When it starts.** The machine runs four stages: big1-3, tourstand1-3, tour1-2 and threat1-2. kl2-1 starts in the
+first slot that frees. That is tour1-2's if tour1 stops at 2144 by its rule, otherwise the next.
+
+**Limits.**
+
+- One limit and one stop.
+- The limit also changes ordinary steps a little: a tensor whose gradient is above its running average takes a
+  smaller step. The arms therefore differ from kl1's in more than the runaway.
+- The controls train in another stage.
+- The machine is shared, so no time here is a speed measurement.
+
+**Tested before the start.**
+
+- The full suite (`python -m pytest`): 273 passed in 6 min 8 s. After `experiments/kl2-1.json` was added, its test
+  file again: 22 passed. The code, the spec and this entry are one commit, which the stage's source records.
+- Unit tests:
+  - Both settings refuse values of 0 or less and the update by windows. The torch reference refuses both.
+  - The stop never ends an update before its first step, and stops a later one above S but not at S.
+  - The band follows a stopped update's stopping KL, and the mean otherwise.
+- The MLX update, on scripted games (`tests/fake_vcmi.py`):
+  - The games leave the policy one choice per decision, so no step's KL reaches the stop: 4 of 4 steps were taken.
+  - With the stop made to act at the second step, the update ended inside its first epoch after one step. Adam
+    counted one step, and the record's steps end with the step not taken.
+  - A new Adam's first step gives the same weights with the limit of 1 and without it. That step's second moment is
+    the gradient's own square, so nothing is scaled.
+  - With every second moment set to 1e-20 at step 10,000, a step without the limit moved the weights that have a
+    gradient more than 20 times the rate (31.6 expected). With the limit no tensor moved more than the rate.
+- Training on scripted games (MLX): both settings reach the start record. The update record carries `adam_caps`, one
+  row per step. Both are refused at 0 or below, with the torch backend, and with window counts.
+- The spec test: CGa and CGb are KGa and KGb with the two settings, on the same parents, draws, bonus plans and
+  guard. Only they have either setting.

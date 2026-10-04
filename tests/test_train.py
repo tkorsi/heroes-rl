@@ -206,6 +206,27 @@ def test_clipping_the_value_head_apart_reaches_the_update_and_the_log(config):
         assert rest >= 0 and head > 0 and (rest ** 2 + head ** 2) ** 0.5 == pytest.approx(step[-1], rel=1e-4)
 
 
+def test_the_step_kl_stop_and_the_adam_update_limit_reach_the_update_and_the_log(config):
+    mx = pytest.importorskip("mlx.core")
+    if not mx.metal.is_available():
+        pytest.skip("the MLX update needs an Apple GPU")
+    arguments = ["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--games-per-minibatch", "1",
+                 "--legacy", str(config.legacy), "--vcmi", str(config.vcmi), "--game-data", str(config.game_data),
+                 "--backend", "mlx"]
+    main([*arguments, "--step-kl-stop", "0.03", "--adam-update-limit", "1", "--state", str(config.state)])
+    records = _log(config)
+    assert (records[0]["ppo"]["step_kl_stop"], records[0]["ppo"]["adam_update_limit"]) == (0.03, 1.0)
+    update = next(record for record in records if record["event"] == "update")
+    # These scripted games leave the policy one choice a decision, so no step's KL reaches the stop.
+    assert "stopped" not in update and len(update["adam_caps"]) == update["optimizer_steps"] == 2
+    for bad in (["--step-kl-stop", "0"], ["--adam-update-limit", "-1"], ["--step-kl-stop", "0.03", "--backend", "torch"],
+                ["--adam-update-limit", "1", "--backend", "torch"],
+                ["--adam-update-limit", "1", "--windows-per-minibatch", "2"]):
+        with pytest.raises(SystemExit) as refused:
+            main(["train", "2", *bad, "--state", str(config.state.with_name("unused"))])
+        assert refused.value.code == 2
+
+
 def test_the_tour_rule_trains_on_python_seats_and_reaches_the_log(config):
     mx = pytest.importorskip("mlx.core")
     if not mx.metal.is_available():

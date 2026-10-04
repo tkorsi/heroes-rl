@@ -212,6 +212,7 @@ class MLXBackend(MLXModel):
         mx.reset_peak_memory()
         self._load_plan = plan_loader
         self.state_validation_seconds = 0.0
+        self.last_caps = None
         self.manifest = manifest
         self.order = list(manifest["parameter_order"])
         self.config = manifest["ppo"]
@@ -361,6 +362,8 @@ class MLXBackend(MLXModel):
         scales = [mx.minimum(1.0, limit / (value + 1e-6)) for value in ((norm, norm) if apart is None else apart)]
         beta1, beta2 = self.adam_config["betas"]
         lr, epsilon = self.adam_config["lr"], self.adam_config["eps"]
+        cap = self.config.get("adam_update_limit")
+        caps = []
         updated = dict(self.p)
         for name in active:
             gradient, state = gradients[name] * scales[name in VALUE_HEAD], self.adam[name]
@@ -368,7 +371,15 @@ class MLXBackend(MLXModel):
             m = beta1 * state["exp_avg"] + (1 - beta1) * gradient
             v = beta2 * state["exp_avg_sq"] + (1 - beta2) * gradient**2
             denominator = mx.sqrt(v) / math.sqrt(1 - beta2**number) + epsilon
-            updated[name] = self.p[name] - (lr / (1 - beta1**number)) * m / denominator
+            rate = lr / (1 - beta1**number)
+            if cap is not None:
+                # PPOConfig.adam_update_limit: the root mean square of the gradient over the root of the bias-corrected
+                # second moment, the step's own gradient included, is at most 1/sqrt(1 - beta2).
+                ratio = mx.sqrt(mx.mean(gradient**2 * (1 - beta2**number) / mx.maximum(v, epsilon**2)))
+                factor = mx.minimum(1.0, cap / ratio)
+                caps.append(factor)
+                rate = rate * factor
+            updated[name] = self.p[name] - rate * m / denominator
             self.adam[name] = {"step": number, "exp_avg": m, "exp_avg_sq": v}
         # Parameters outside active_parameters preserve their weights, moments
         # and counters, matching torch.optim.Adam's grad=None behavior.
@@ -378,10 +389,13 @@ class MLXBackend(MLXModel):
         written = [value for name in active
                    for value in (updated[name], self.adam[name]["exp_avg"], self.adam[name]["exp_avg_sq"])]
         state_is_finite = mx.all(mx.stack([mx.all(mx.isfinite(value)) for value in written]))
-        mx.eval(self.p, self._moments(), state_is_finite)
+        capped = mx.stack(caps) if caps else None
+        mx.eval(self.p, self._moments(), state_is_finite, *(() if capped is None else (capped,)))
         validation_started = time.perf_counter()
         state_is_finite = bool(state_is_finite.item())
         self.state_validation_seconds += time.perf_counter() - validation_started
+        # This step's smallest factor and the number of tensors the limit scaled (PPOReport.adam_caps).
+        self.last_caps = None if capped is None else [float(mx.min(capped).item()), int(mx.sum(capped < 1).item())]
         if not state_is_finite:
             raise FloatingPointError("Nonfinite MLX model or Adam state after update")
         if mx.get_peak_memory() > self.memory_limit:

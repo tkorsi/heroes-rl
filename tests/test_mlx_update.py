@@ -157,3 +157,64 @@ def test_a_plans_gpu_bytes_count_every_array_and_no_cpu_sequence(play_fake):
         return sum(every_array(item) for item in value) if isinstance(value, (list, tuple)) else 0
 
     assert plan_bytes(host) == every_array(host) > 0
+
+
+def test_a_steps_own_kl_can_end_the_update_inside_an_epoch(play_fake, monkeypatch):
+    from heroes.learner.mlx import games
+    from heroes.learner.mlx.update import update as mlx_update
+    compiled = [_pair(play_fake, learner=0, days=9, winner=0)[1], _pair(play_fake, learner=1, days=7, winner=1)[1]]
+    config = PPOConfig(decisions_per_window=2, games_per_minibatch=1, epochs=2, step_kl_stop=0.03)
+    # These scripted games leave the policy one choice a decision, so no step's KL reaches the stop.
+    _, report = _run(mlx_update, play_fake.model, compiled, config)
+    assert (report.optimizer_steps, report.stopped, len(report.steps)) == (4, None, 4)
+    # A step whose own games show the policy past the stop is not taken, inside the first epoch too; its measurement
+    # is the last row of the steps.
+    asked = []
+
+    def past(config, taken, kl):
+        asked.append(taken)
+        return taken == 1
+
+    monkeypatch.setattr(games, "moved_too_far", past)
+    twin, optimizer = _copy(play_fake.model)
+    report = mlx_update(twin, optimizer, compiled, config=config, generator=torch.Generator().manual_seed(0))
+    assert (report.optimizer_steps, report.stopped, len(report.steps), asked) == (1, "step_kl_stop", 2, [0, 1])
+    assert {int(state["step"]) for state in optimizer.state.values()} == {1}
+    assert report.samples > report.steps[0][0]  # the batch, of which one game was trained on
+
+
+def _with_moments(model, second_moment, step):
+    """A copy of ``model`` with an Adam at step ``step`` whose second moments are all ``second_moment``: a history of
+    gradients far smaller than the next ones."""
+    twin, optimizer = _copy(model)
+    for parameter in twin.parameters():
+        optimizer.state[parameter] = {"step": torch.tensor(float(step)), "exp_avg": torch.zeros_like(parameter),
+                                      "exp_avg_sq": torch.full_like(parameter, second_moment)}
+    return twin, optimizer
+
+
+def test_the_adam_update_limit_holds_each_tensors_step_to_its_usual_size(play_fake):
+    from heroes.learner.mlx.update import update as mlx_update
+    compiled = [_pair(play_fake, learner=0, days=9, winner=0)[1], _pair(play_fake, learner=1, days=7, winner=1)[1]]
+    # Without momentum, as the update by whole games runs: a step follows its own gradient alone.
+    plain = PPOConfig(decisions_per_window=2, games_per_minibatch=0, momentum=0.0)
+    capped = replace(plain, adam_update_limit=1.0)
+    # A new Adam's first step divides each gradient by its own size, so a limit of 1 scales nothing.
+    (fresh, fresh_report), (limited, limited_report) = (_run(mlx_update, play_fake.model, compiled, config)
+                                                        for config in (plain, capped))
+    assert fresh_report.adam_caps is None and limited_report.adam_caps[0][0] > 0.999
+    for name, value in fresh.state_dict().items():
+        assert torch.allclose(limited.state_dict()[name], value, rtol=1e-5, atol=1e-7), name
+    # After a history of far smaller gradients, an unlimited step moves each weight that has a gradient about
+    # 1/sqrt(1 - 0.999), 31.6, times the rate; the limit holds each tensor to about the rate.
+    before = {name: value.clone() for name, value in play_fake.model.state_dict().items()}
+    moved, reports = {}, {}
+    for name, config in (("plain", plain), ("capped", capped)):
+        twin, optimizer = _with_moments(play_fake.model, 1e-20, 10_000)
+        reports[name] = mlx_update(twin, optimizer, compiled, config=config, generator=torch.Generator().manual_seed(0))
+        moved[name] = {key: (twin.state_dict()[key].double() - before[key].double()).square().mean().sqrt().item()
+                       / optimizer.param_groups[0]["lr"] for key in before}
+    assert max(moved["plain"].values()) > 20
+    assert 0.5 < max(moved["capped"].values()) <= 1.0 + 1e-3
+    (factor, count), = reports["capped"].adam_caps
+    assert factor < 0.1 and count >= 1 and reports["plain"].adam_caps is None
