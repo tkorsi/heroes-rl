@@ -23060,3 +23060,119 @@ first slot that frees. That is tour1-2's if tour1 stops at 2144 by its rule, oth
   row per step. Both are refused at 0 or below, with the torch backend, and with window counts.
 - The spec test: CGa and CGb are KGa and KGb with the two settings, on the same parents, draws, bonus plans and
   guard. Only they have either setting.
+
+### 2026-12-12 — tour1 read at 2144, with the full two-by-two of the walk and the standing; tour1-3 and kl2-1 started
+
+**What ran.**
+- *tour1-2.* It was started at 15:38:25, and its training ended at 20:34:08 (`LAUNCHD-RUN-EXIT 0`). The readout passed
+  every update. Its 24 notes are the window-memory exception, one per update of each arm.
+- The follow-up benchmarked Ta and Tb at 2144 under the walk guard from 20:34 to 20:54: 236 games each, none failed.
+- *The readings* ran at 20:56 with `analysis/read-2144.sh tour1` and `tourstand1` (private), each from its stage's
+  frozen source with the registered command. The outputs are `analysis/tour1-reading-2144.{txt,json}` and
+  `analysis/tourstand1-reading-2144.{txt,json}`.
+
+**The benchmark at 2144, the two-by-two** (236 games each, the fixed plan; counts of games; all but Ta and Tb are
+from the entry "Readings at 2144: …"):
+
+| Policy | Walk | Standing | Wins | Losses | Cutoffs | Failed | NK town taken | Recruited | Parity d7 | d14 | d28 | NK won before d14 | No hero d7 | d14 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Ga-2144 | – | – | 0 | 209 | 27 | 0 | 7 | 137 | 71 | 92 | 47 | 20 | 10 | 16 |
+| SGa-2144 | – | yes | 0 | 213 | 23 | 0 | 9 | 125 | 59 | 71 | 48 | 32 | 13 | 34 |
+| Ta-2144 | yes | – | 0 | 206 | 30 | 0 | 1 | 110 | 87 | 99 | 60 | 22 | 6 | 1 |
+| STa-2144 | yes | yes | 0 | 214 | 22 | 0 | 6 | 103 | 65 | 86 | 46 | 15 | 2 | 7 |
+| Gb-2144 | – | – | 0 | 208 | 28 | 0 | 8 | 108 | 65 | 68 | 49 | 27 | 17 | 27 |
+| SGb-2144 | – | yes | 0 | 213 | 23 | 0 | 2 | 93 | 59 | 70 | 39 | 32 | 14 | 23 |
+| Tb-2144 | yes | – | 0 | 212 | 24 | 0 | 1 | 63 | 37 | 45 | 24 | 11 | 1 | 12 |
+| STb-2144 | yes | yes | 0 | 213 | 23 | 0 | 1 | 94 | 65 | 83 | 44 | 24 | 5 | 12 |
+
+No policy won a game.
+
+**tour1, the registered reading** (`tour=Ta-2144:Ga-2144,Tb-2144:Gb-2144`; map-sides with the walk only / without it
+only; pairs pointing each way):
+
+| Measure | Walk only / control only | p | Pairs | Verdict |
+| --- | --- | --- | --- | --- |
+| At or above parity, day 14 (+) | 55/71 | 0.181 | 1/1 | – |
+| At or above parity, day 28 (+) | 46/58 | 0.281 | 1/1 | – |
+| Nullkiller won before day 14 (−) | 23/37 | 0.092 | 1/1 | – |
+| *Described:* took a Nullkiller town | 2/15 | 0.002 | 0/2 | |
+| *Described:* recruited anything | 33/105 | <0.001 | 0/2 | |
+| *Described:* at or above parity, day 7 | 47/59 | 0.285 | 1/1 | |
+| *Described:* no hero at day 7 | 5/25 | <0.001 | 0/2 | |
+| *Described:* no hero at day 14 | 6/34 | <0.001 | 0/2 | |
+
+- By the rule no primary measure helps or harms. Day 28, harmed at 2132, is not harmed at 2144. The line stops
+  only on the same measure harmed at two consecutive segments, so it goes on. It can be adopted only at 2168.
+- The pairs point opposite ways on every primary measure.
+  - Ta is above Ga at day 14 (99 against 92) and day 28 (60 against 47).
+  - Tb is below Gb at both (45 against 68, 24 against 49). It recruited in 63 games against Gb's 108, as at 2132
+    (64 against 117).
+- In both pairs, as at 2132, the walk went with fewer games without a hero, fewer with a recruit and fewer with a
+  Nullkiller town taken.
+
+**tourstand1, the full two-by-two** (the registered contrasts; the second is the rule contrast, read at 15:35 with
+the same figures):
+
+| Measure | Standing under the walk (STa:Ta, STb:Tb) | Walk under the standing (STa:SGa, STb:SGb) |
+| --- | --- | --- |
+| At or above parity, day 14 (+) | 72/47, p 0.027, pairs 1/1 | 83/55, p 0.021, pairs 2/0 |
+| At or above parity, day 28 (+) | 51/45, p 0.610, pairs 1/1 | 51/48, p 0.841, pairs 1/1 |
+| Nullkiller won before day 14 (−) | 28/22, p 0.480, pairs 1/1 | 24/49, p 0.005, pairs 0/2: **helps** |
+| *Described:* took a Nullkiller town | 7/2, p 0.180, pairs 1/0 | 7/11, p 0.481, pairs 0/2 |
+| *Described:* recruited anything | 55/31, p 0.013, pairs 1/1 | 50/71, p 0.069, pairs 1/1 |
+| *Described:* no hero at day 7 | 7/7, p 1.000, pairs 1/1 | 7/27, p 0.001, pairs 0/2 |
+| *Described:* no hero at day 14 | 16/9, p 0.230, pairs 2/0 | 8/49, p <0.001, pairs 0/2 |
+
+- *The standing under the walk* moves no primary measure, as at 2132. Its pairs also point opposite ways.
+  - STb is far above Tb at day 14 (83 against 45) and day 28 (44 against 24).
+  - STa is below Ta at both (86 against 99, 46 against 60).
+- tourstand1's rule reads the walk under the standing only. That contrast's verdict is unchanged, so tourstand1-3
+  (2145–2156) needs no new decision.
+
+**In training** (tour1-2, rounds 2133–2144; the readout's figures; a description of play, not a strength reading):
+- Not one self-play game of either arm was decided: in every round all games reached the day limit. At 2132, 12
+  and 6 of 600 had been decided in rounds 7–12.
+- Seats that never recruited:
+  - Ta: 44% in rounds 1–2, 30–34% in rounds 11–12.
+  - Tb: between 60% and 72% throughout.
+- Neutral fights per seat:
+  - Ta: from 2.0–2.6 to 3.5–4.6.
+  - Tb: 0.5 to 1.0.
+- *KL.*
+  - All updates took 20 steps.
+  - Ta's approximate KL was 0.0006 to 0.0044. Its largest single step had 0.0155, 0.0299 and 0.0110 at 2134–2136,
+    and 0.0047 or less after.
+  - Tb's was 0.0003 to 0.0006, with its largest step at 0.0039.
+  - No step reached 0.03 (kl2's stop). Tb's 0.545 at 2121 was not repeated.
+
+**Decision.**
+- *tour1 goes on by its rule.* `stage.py extend` from the repository made tour1-3 (2145–2156):
+  - tour1-2's frozen source `42c6cec`, 92 files;
+  - Ta and Tb from their states at 2144, the copies identical by SHA-256 (`99cee59d…`, `05f274f2…`);
+  - the seed base 2026130548, as big1-3's, with Tb's offset 200;
+  - the benchmark at 2156 under the walk guard.
+  - Read before the start: the spec's seeds, parents, settings and guard. A dry run of `stage.py resume` named the two
+    jobs.
+  - Started at 20:58:06 (`local.heroes.tour1-3`, `local.heroes.tour1-3ev`); Ta's round 1 is on seed 2026130549, as
+    big1-3's Ga's. The stage is in `chain/active.txt`.
+  - It is read at 2156 against big1-3's Ga and Gb with tour1's registered command, and completes tourstand1's
+    two-by-two there.
+- *kl2-1 starts.* tourstand1-3's training ended at 20:56:29. The slot stays free until tourstand1's reading at 2156,
+  which waits for big1-3's SGa and SGb. This is the "next" slot of kl2's registration.
+  - Read before the start: the frozen source `1103fc5` (93 files); CGa and CGb from big1-1's Ga and Gb at 2132; the
+    seed base 2026130536, as big1-2's; CGb's offset 200; the settings ending in `--kl-band 0.002,0.006 --kl-factor
+    1.25 --adam-update-limit 1 --step-kl-stop 0.03`; the benchmark at 2144 under big1's guard.
+  - A dry run named the two jobs.
+  - Started at 20:58:07 (`local.heroes.kl2-1`, `local.heroes.kl2-1ev`); CGa's round 1 is on seed 2026130537, as
+    big1-2's Ga's. The stage is in `chain/active.txt`.
+  - Its checks after round 2 are those registered.
+- Four training stages again share the machine: big1-3 (four arms; Ga's round 4 ended at 20:49), threat1-2 (TGa's
+  round 3 ended at 20:34), tour1-3 and kl2-1. tourstand1-3's benchmark at 2156 runs beside them.
+
+**What the evidence supports.**
+- No policy won a game at 2144.
+- The walk alone, at its second segment, neither helps nor harms on a primary measure. Its two arms point opposite
+  ways: Ta is above its control on parity, while Tb stays passive. Under the walk alone no self-play game was
+  decided in 12 rounds.
+- Under the walk the standing moves no primary measure. The walk under the standing is the only contrast with a
+  help at two readings.
