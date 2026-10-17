@@ -23256,3 +23256,34 @@ the readout's exception. No game was won.
   `stages/tourstand1-4/wait.log`).
 - *Its reading at 2168:* tourstand1's registered contrast, "the walk under the standing", against big1-4's SGa and
   SGb at 2168. The walk with the standing is adopted there if a measure helps and none harms.
+
+### 2026-12-13 — tour1-3 trained to 2156; tourstand1-4 started, tour1-4 queued
+
+**tour1-3's training** (observed; `stages/tour1-3/analysis/training_readout.txt`).
+- It ended at 01:04:29 with status 0. The readout passed every update; its 24 notes are the window memory's weight
+  without a gradient, the readout's exception.
+- Still no self-play game was decided: all games of both arms in all 12 rounds reached the day limit.
+- Seats that never recruited: Ta 26% to 39% a round, Tb 60% to 67%.
+- Neutral fights per seat: Ta 2.5 to 4.0, Tb 0.8 to 1.2.
+- *KL.* All 24 updates took 20 steps and none stopped.
+  - Ta's approximate KL was 0.00025 to 0.00105, with its largest single step at 0.0049.
+  - Tb's was 0.00028 to 0.00227. Its largest single step was 0.0211 at 2151, against 0.0046 or less in its other
+    updates; kl2's stop is at 0.03.
+- Its follow-up benchmarks Ta and Tb at 2156 now. Their reading waits for big1-3's Ga and Gb.
+
+**Started and queued.**
+- *tourstand1-4* was started at 01:04:41 by its waiter, which saw tour1-3's training job end. Both jobs run
+  (`local.heroes.tourstand1-4`, `local.heroes.tourstand1-4ev`).
+- *tour1-4* was prepared at 01:05 with `stage.py extend stages/tour1-3 tour1-4` from the repository:
+  - tour1-3's frozen source `42c6cec`, 92 files;
+  - Ta and Tb from their states at 2156, the copies identical by SHA-256 (`fed09b96…`, `411eb9c7…`; weights
+    `861e66a2…`, `84f09f1f…`);
+  - the seed base 2026130560, as tourstand1-4's and big1-4's, with Tb's offset 200;
+  - the settings ending in `--tour --stack-moves 4`, and the benchmark at 2168 under the walk guard.
+  - A dry run of `stage.py resume` named the two jobs.
+- tour1-4's waiter, `local.heroes.tour1-4wait`, starts it when tourstand1-4's training job ends, around 06:30.
+  It is the same waiter as tourstand1-4's, on the other stage.
+- Both waiters are in `chain/active_jobs.txt`, so a restart of the machine brings back the one still waiting. A
+  dry run of `resume_campaign.sh` lists tourstand1-4's as ended and tour1-4's as running.
+- Running now: big1-3 (Ga's round 7 ended at 00:56), threat1-2 (round 6 ended at 00:47), kl2-1 (round 3 ended at
+  01:00) and tourstand1-4; tour1-3's benchmark runs beside them.
