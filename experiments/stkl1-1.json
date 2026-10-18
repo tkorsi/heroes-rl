@@ -1,0 +1,58 @@
+{
+ "name": "stkl1-1",
+ "note": "The walk with the standing, updated by kl2's rule: STKa and STKb are tourstand1's STa and STb at 2156 (tourstand1-3's states) with kl2's settings (--kl-band 0.002,0.006 --kl-factor 1.25 --adam-update-limit 1 --step-kl-stop 0.03), on the job draws of tourstand1-4's STa and STb (the same seed base and seed offsets), which are their controls in another stage. Benchmarked at 2168 under the walk guard, as tourstand1's arms are. Journal, 2026-12-13, 'stkl1: kl2's update on the walk with the standing ...'.",
+ "parent": {
+  "state": "stages/tourstand1-3/arms/STa",
+  "updates": 2156
+ },
+ "rounds": 12,
+ "games": 100,
+ "seed_base": 2026130560,
+ "common": "--seat-relative --both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3 --target-kl 0.02 --win-discount 0.97 --starts {curriculum}/maps/parity1/train-mix.json --stack-sizes --vcmi {artifacts}/runtime/claude-nk-econ-v1/bin/vcmiclient --reorders 2 --useful-windows --day-lines --clip-apart",
+ "pipeline": "--start-on handed --slots 12 --update-qos",
+ "environment": {
+  "HEROES_SEGMENT_WINDOWS": "256",
+  "PYTHONPATH": "{artifacts}/perf-opt-mq0j5t/pydeps"
+ },
+ "vcmi": "{artifacts}/runtime/claude-nk-econ-v1/bin/vcmiclient",
+ "evaluate": {
+  "updates": [
+   2168
+  ],
+  "guard": {
+   "stack_moves": 4,
+   "reorders": 2,
+   "useful_windows": true,
+   "tour": true
+  },
+  "day_lines": true,
+  "reference": "{artifacts}/claude-perf/runs/bg/evals/nk-2026130201-B5-2096-x",
+  "reference_policy": "B5-2096-x"
+ },
+ "readout": {
+  "early": "1-2",
+  "late": "7-12",
+  "yardstick": "0.5:4400,5100,15500",
+  "failed_allowed": 1
+ },
+ "contrasts": {},
+ "arms": [
+  {
+   "name": "STKa",
+   "settings": "--parity-days 7,14,21,28,35,42,49,56,63,70,77,84,91,98,105,112,119,126,133,140,147,154,161,168,175,182,189,196,203,210,217,224,231,238,245,252,259,266,273,280,287,294,301,308,315,322,329,336,343,350,357,364 --parity-weights 0.5,0.5,0.05,0.5,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05 --parity-scales 4400,5100,10300,15500,19375,23250,27125,31000,34875,38750,42625,46500,50375,54250,58125,62000,65875,69750,73625,77500,81375,85250,89125,93000,96875,100750,104625,108500,112375,116250,120125,124000,127875,131750,135625,139500,143375,147250,151125,155000,158875,162750,166625,170500,174375,178250,182125,186000,189875,193750,197625,201500 --parity-measure field --parity-complete --standing-bonus 2 --tour --stack-moves 4 --kl-band 0.002,0.006 --kl-factor 1.25 --adam-update-limit 1 --step-kl-stop 0.03",
+   "parent": {
+    "state": "stages/tourstand1-3/arms/STa",
+    "updates": 2156
+   }
+  },
+  {
+   "name": "STKb",
+   "settings": "--parity-days 7,14,21,28,35,42,49,56,63,70,77,84,91,98,105,112,119,126,133,140,147,154,161,168,175,182,189,196,203,210,217,224,231,238,245,252,259,266,273,280,287,294,301,308,315,322,329,336,343,350,357,364 --parity-weights 0.5,0.5,0.05,0.5,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05 --parity-scales 4400,5100,10300,15500,19375,23250,27125,31000,34875,38750,42625,46500,50375,54250,58125,62000,65875,69750,73625,77500,81375,85250,89125,93000,96875,100750,104625,108500,112375,116250,120125,124000,127875,131750,135625,139500,143375,147250,151125,155000,158875,162750,166625,170500,174375,178250,182125,186000,189875,193750,197625,201500 --parity-measure field --parity-complete --standing-bonus 2 --tour --stack-moves 4 --kl-band 0.002,0.006 --kl-factor 1.25 --adam-update-limit 1 --step-kl-stop 0.03",
+   "parent": {
+    "state": "stages/tourstand1-3/arms/STb",
+    "updates": 2156
+   },
+   "seed_offset": 200
+  }
+ ]
+}

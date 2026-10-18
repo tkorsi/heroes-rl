@@ -892,7 +892,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     # on); A1's arms and growth1t's keep one norm.
     assert {name for (name, arm), apart in aparts.items() if apart and not name.startswith("plancheck")} == {
         "growth1", "growth1b", "step1", "gather1", "reuse1", "big1-1", "tourcheck", "tour1-1",
-        "tourstand1-1", "kl1-1", "kl2-1", "threat1-1"}
+        "tourstand1-1", "kl1-1", "kl2-1", "threat1-1", "stkl1-1"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "step1"} == {"SGa", "SGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "gather1"} == {"PGa", "PGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "reuse1"} == {"RGa", "RGb"}
@@ -1065,7 +1065,8 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert big["contrasts"] == {"standing": [["SGa", "Ga"], ["SGb", "Gb"]]}
     assert {key: value for key, value in standings.items() if value[0]} == {
         ("big1-1", "SGa"): (2.0, True), ("big1-1", "SGb"): (2.0, True),
-        ("tourstand1-1", "STa"): (2.0, True), ("tourstand1-1", "STb"): (2.0, True)}
+        ("tourstand1-1", "STa"): (2.0, True), ("tourstand1-1", "STb"): (2.0, True),
+        ("stkl1-1", "STKa"): (2.0, True), ("stkl1-1", "STKb"): (2.0, True)}
     # tourcheck's two arms are big1-1's Ga on twelve draws of their own, with and without the guard's tour rule.
     from heroes.game import guard as interaction_guard
     check = stage.read_spec(REPOSITORY / "experiments/tourcheck.json", artifacts, artifacts / "claude-curriculum")
@@ -1074,7 +1075,8 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert check["arms"][1]["settings"] == big_arms["Ga"]["settings"]
     assert updates[("tourcheck", "TC")] == updates[("tourcheck", "NC")] == updates[("big1-1", "Ga")]
     assert {key for key, name in guards.items() if interaction_guard.tour(name)} == {
-        ("tourcheck", "TC"), ("tour1-1", "Ta"), ("tour1-1", "Tb"), ("tourstand1-1", "STa"), ("tourstand1-1", "STb")}
+        ("tourcheck", "TC"), ("tour1-1", "Ta"), ("tour1-1", "Tb"), ("tourstand1-1", "STa"), ("tourstand1-1", "STb"),
+        ("stkl1-1", "STKa"), ("stkl1-1", "STKb")}
     assert guards[("tourcheck", "NC")] == guards[("big1-1", "Ga")] == interaction_guard.version(reorders=2,
                                                                                                 useful_windows=True)
     # tour1-1's arms are big1-1's Ga and Gb with the tour and four stack moves a day, on their job draws (big1-1's Ga
@@ -1123,7 +1125,8 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
         assert guards[("kl1-1", name)] == guards[("big1-1", control)]
     assert {key: value for key, value in bands.items() if value[0]} == {
         ("kl1-1", "KGa"): ((0.002, 0.006), 1.25), ("kl1-1", "KGb"): ((0.002, 0.006), 1.25),
-        ("kl2-1", "CGa"): ((0.002, 0.006), 1.25), ("kl2-1", "CGb"): ((0.002, 0.006), 1.25)}
+        ("kl2-1", "CGa"): ((0.002, 0.006), 1.25), ("kl2-1", "CGb"): ((0.002, 0.006), 1.25),
+        ("stkl1-1", "STKa"): ((0.002, 0.006), 1.25), ("stkl1-1", "STKb"): ((0.002, 0.006), 1.25)}
     assert (kl["seed_base"], kl["rounds"], kl["games"]) == (big["seed_base"] + 12, big["rounds"], big["games"])
     assert (kl["common"], kl["vcmi"], kl["readout"], kl["environment"]) == (
         big["common"], big["vcmi"], big["readout"], big["environment"])
@@ -1142,9 +1145,32 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
         assert plans[("kl2-1", name)] == plans[("kl1-1", banded)]
         assert guards[("kl2-1", name)] == guards[("kl1-1", banded)]
     assert {key for key, ppo in updates.items() if ppo.adam_update_limit is not None or ppo.step_kl_stop is not None} \
-        == {("kl2-1", "CGa"), ("kl2-1", "CGb")}
+        == {("kl2-1", "CGa"), ("kl2-1", "CGb"), ("stkl1-1", "STKa"), ("stkl1-1", "STKb")}
     assert {key: value for key, value in capped.items() if key not in ("name", "note", "arms")} == {
         key: value for key, value in kl.items() if key not in ("name", "note", "arms")}
+    # stkl1-1's arms are tourstand1's STa and STb at 2156 with kl2's update (the band, the limit and the stop), on
+    # the job draws of tourstand1-4 (tourstand1-1's seed base three segments on), whose STa and STb are their
+    # controls in another stage: everything else is tourstand1's.
+    stkl = stage.read_spec(REPOSITORY / "experiments/stkl1-1.json", artifacts, artifacts / "claude-curriculum")
+    assert [arm["name"] for arm in stkl["arms"]] == ["STKa", "STKb"]
+    for name, control, capped_arm in (("STKa", "STa", "CGa"), ("STKb", "STb", "CGb")):
+        arm = next(arm for arm in stkl["arms"] if arm["name"] == name)
+        walked = next(arm for arm in both["arms"] if arm["name"] == control)
+        assert arm["settings"] == walked["settings"] + (
+            " --kl-band 0.002,0.006 --kl-factor 1.25 --adam-update-limit 1 --step-kl-stop 0.03")
+        assert arm["parent"] == {"state": f"stages/tourstand1-3/arms/{control}", "updates": 2156}
+        assert arm.get("seed_offset", 0) == walked.get("seed_offset", 0)
+        assert updates[("stkl1-1", name)] == dataclasses.replace(updates[("tourstand1-1", control)],
+                                                                 adam_update_limit=1.0, step_kl_stop=0.03)
+        assert updates[("stkl1-1", name)] == updates[("kl2-1", capped_arm)]
+        assert plans[("stkl1-1", name)] == plans[("tourstand1-1", control)]
+        assert guards[("stkl1-1", name)] == guards[("tourstand1-1", control)]
+    assert (stkl["seed_base"], stkl["rounds"], stkl["games"]) == (both["seed_base"] + 36, both["rounds"], both["games"])
+    assert stkl["evaluate"] == {**both["evaluate"], "updates": [2168]}
+    assert {key: value for key, value in stkl.items() if key not in ("name", "note", "arms", "parent", "seed_base",
+                                                                     "evaluate")} == {
+        key: value for key, value in both.items() if key not in ("name", "note", "arms", "parent", "seed_base",
+                                                                 "evaluate")}
     # threat1-1's arms are big1-1's Ga and Gb at 2132, their threat inputs zeroed, shown the threat levels on the
     # runtime that can show them, on the job draws of big1-2's Ga and Gb: everything else is big1's.
     threat = stage.read_spec(REPOSITORY / "experiments/threat1-1.json", artifacts, artifacts / "claude-curriculum")

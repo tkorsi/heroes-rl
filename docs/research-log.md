@@ -23287,3 +23287,76 @@ the readout's exception. No game was won.
   dry run of `resume_campaign.sh` lists tourstand1-4's as ended and tour1-4's as running.
 - Running now: big1-3 (Ga's round 7 ended at 00:56), threat1-2 (round 6 ended at 00:47), kl2-1 (round 3 ended at
   01:00) and tourstand1-4; tour1-3's benchmark runs beside them.
+
+### 2026-12-13 — stkl1: kl2's update on the walk with the standing (registered before its first game)
+
+**The question.** Under the walk with the standing, does kl2's update (a step size that follows the measured KL,
+each tensor's Adam step held against its second moment, and a stop inside the update) bring a policy closer to
+Nullkiller than the fixed rate does, on the same job draws?
+
+**Why.**
+- *An update still moves the policy little on the line closest to adoption.* tourstand1-3's updates at the fixed
+  3e-3 had an approximate KL of 0.0003 to 0.0007 in both arms.
+- *What the reward pays for directly changes slowly.* The standing pays a recruit when it is bought. Over
+  tourstand1-3's 12 updates, STb's share of self-play seats that never recruited fell from 42% to 25%, and STa's
+  stayed between 18% and 28%. Under the standing without the walk (big1-2) it was 10–18% (SGa) and 25–36% (SGb),
+  no lower than without the standing (Ga 10–17%, Gb 20–33%).
+- *kl2 is the campaign's change to how far an update moves the policy.* Its checks after round 2 passed: the rate
+  rose to 3.75e-3 as registered, and no step's KL came near the stop (entry above).
+- The walk with the standing is the only line with a help at two readings. If both it and kl2 are adopted at
+  2168, they would be combined untested. This tests the combination on the same draws now.
+
+**Arms** (`experiments/stkl1-1.json`).
+- STKa and STKb are tourstand1's STa and STb, from tourstand1-3's states at 2156, with kl2's settings:
+  `--kl-band 0.002,0.006 --kl-factor 1.25 --adam-update-limit 1 --step-kl-stop 0.03`.
+- They use the seed base 2026130560 with offsets 0 and 200, as tourstand1-4 does. Each arm therefore plays its
+  control's job draws, and round 1 plays the controls' games.
+- 12 rounds (2157–2168), 12 game slots and one update at a time. The benchmark at 2168 runs on the fixed plan under
+  the walk guard, as tourstand1's.
+- Everything else is tourstand1's: the common settings, the runtime, the standing of 2 and the bonus plans.
+
+**The reading.**
+- `gates.py` over tourstand1-4's STa-2168 and STb-2168 and stkl1-1's STKa-2168 and STKb-2168, with
+  `--contrast kl2=STKa-2168:STa-2168,STKb-2168:STb-2168`.
+- The primary measures are big1's: at or above parity on day 14 (+), on day 28 (+), and Nullkiller won before
+  day 14 (−).
+- A measure *helps* at p < 0.017 when both pairs point the same way. It *harms* at p < 0.05 with both pairs.
+
+**The rule.**
+- *It starts only if kl2-1's reading at 2144 harms no primary measure.* Otherwise it does not run, and the entry
+  with that reading says what takes the slot.
+- It takes the slot tour1-4 frees, around 11:00, once that reading is made (expected around 11:30).
+- A validity problem or a stopped follow-up ends the stage.
+- At 2168:
+  - a primary measure harmed stops it;
+  - a measure that helps, with none harmed, makes kl2's update part of the walk with the standing in what goes on
+    after 2168;
+  - otherwise it goes on for 12 more rounds beside the walk with the standing's own continuation, if that goes on,
+    and is read again at 2180 by this rule.
+
+**Implementation checks after round 2** (as kl2-1's).
+- Round 1's games should be the controls' (same parents, same draws).
+- Update 2157 steps at 3e-3, and its record carries `adam_caps`.
+- Update 2158 steps at 3.75e-3 if 2157's KL was below 0.002.
+
+**Described, not decisive.**
+- Each update's rate, KL, largest step KL, stops and the limit's factors.
+- In training, against tourstand1-4's STa and STb on the same draws: the seats that never recruited, decided games,
+  and neutral fights per seat.
+
+**Limits.**
+- One segment before the decision at 2168.
+- kl2's update also shortens ordinary steps (kl2-1's checks: the limit scaled 5% to 16% of the tensor-steps). The
+  reading cannot separate that from the step size the band sets.
+- The controls train in another stage, partly at another time. The machine is shared, so no time here is a speed
+  measurement.
+
+**Tested before the start.**
+- The spec test now checks that STKa and STKb are tourstand1-1's STa and STb with kl2's four settings, from
+  tourstand1-3's states at 2156, with tourstand1's seed offsets and a seed base 36 rounds on; that their update is
+  kl2-1's; that their bonus plans and guard are tourstand1's; that their benchmark is tourstand1's at 2168; and that
+  only they and kl2-1's arms have the band, the limit or the stop.
+- `python -m pytest`: 273 passed in 310 s. The spec, its test and this entry are one commit, which the stage's
+  source records.
+- *Prepared, not started.* `stage.py prepare experiments/stkl1-1.json --commit HEAD` follows this commit. Its start
+  waits for the rule above.
