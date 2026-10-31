@@ -23360,3 +23360,15 @@ Nullkiller than the fixed rate does, on the same job draws?
   source records.
 - *Prepared, not started.* `stage.py prepare experiments/stkl1-1.json --commit HEAD` follows this commit. Its start
   waits for the rule above.
+
+### 2026-12-13 — stkl1-1 prepared, not started
+
+- `stage.py prepare experiments/stkl1-1.json --commit HEAD` at 01:16 made the stage from `deebde6`, the commit of
+  the registration above. The frozen source has 93 files and verifies.
+- STKa and STKb are tourstand1-3's STa and STb at 2156, the copies identical by SHA-256 (`6fdb6ee0…`, `8c1fcebc…`;
+  weights `80db3cad…`, `72cf0962…`). These are the files tourstand1-4 started from.
+- The seed base is 2026130560 and STKb's offset 200; the benchmark is at 2168 under the walk guard.
+- The parents' checkpoints keep no rate or KL in their progress, since tourstand1's source predates the band. So
+  update 2157 steps at the base 3e-3, as registered.
+- A dry run of `stage.py resume` named the two jobs. The stage is not in `chain/active.txt`: it starts by its rule,
+  after kl2-1's reading at 2144.
