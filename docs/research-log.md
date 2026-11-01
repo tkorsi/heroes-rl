@@ -23372,3 +23372,79 @@ Nullkiller than the fixed rate does, on the same job draws?
   update 2157 steps at the base 3e-3, as registered.
 - A dry run of `stage.py resume` named the two jobs. The stage is not in `chain/active.txt`: it starts by its rule,
   after kl2-1's reading at 2144.
+
+### 2026-12-13 — threat1-2 and tourstand1-4 trained; threat1-3 started; stkl1-1's start moved to tour1-4's end (amended before its first game)
+
+**tourstand1-4's training** (observed; `stages/tourstand1-4/analysis/training_readout.txt`).
+- Its training job ended at 05:00:30 with status 0, about 1.5 hours before the time estimated. The readout passed
+  every update. Of its 25 notes, 24 are the window memory's weight without a gradient, the readout's exception, and
+  one is a failed game in STb's update 2157, replaced by another draw.
+- No self-play game was decided in its 12 rounds.
+- Seats that never recruited: STa 13% to 25% a round, STb 21% to 40%, the highest in its last round.
+- Neutral fights per seat: STa 2.0 to 3.1, STb 1.6 to 2.1, of which 71% to 85% were lost.
+- KL: STa 0.00031 to 0.00074, STb 0.00037 to 0.00121. Every update took 20 steps.
+
+**Benchmarks made since the last entry** (observed; the stages' `analysis/gates_*.txt`). They are described only:
+the registered readings also need big1's arms at the same update, which are not benchmarked yet.
+
+| Of 236 games | Ta-2156 | Tb-2156 | STa-2168 | STb-2168 |
+| --- | --- | --- | --- | --- |
+| Won / lost / cut off / failed | 0/207/29/0 | 0/212/24/0 | 0/203/33/0 | 0/209/27/0 |
+| Took a Nullkiller town | 5 | 0 | 7 | 0 |
+| Recruited anything | 119 | 64 | 125 | 103 |
+| At or above parity, day 7 | 94 | 34 | 78 | 76 |
+| At or above parity, day 14 | 104 | 48 | 98 | 85 |
+| At or above parity, day 28 | 54 | 26 | 54 | 44 |
+| Nullkiller won before day 14 | 33 | 10 | 19 | 16 |
+| No hero at day 7 / day 14 | 10/5 | 0/7 | 2/1 | 1/3 |
+
+- tour1-3's follow-up benchmarked Ta and Tb at 2156 by 01:22, and tourstand1-4's STa and STb at 2168 by 05:21.
+- Tb recruited anything in 64 of its 236 games. In training 60% to 67% of its seats never recruited.
+- At 2156 STa and STb had 90 and 95 games at or above parity on day 14 (the entry on kl2-1's checks); at 2168 they
+  had 98 and 85. No test is made between a stage's own updates.
+
+**threat1-2's training** (observed; `stages/threat1-2/analysis/training_readout.txt`).
+- Its training job ended at 07:02:44 with status 0. The readout passed every update, with no notes.
+- Decided games: none in most rounds, and at most 1.5% of the seats in a round (TGa's rounds 4 and 9, TGb's 5).
+- Seats that never recruited: TGa 8% to 15% a round, TGb 24% to 36%.
+- Neutral fights per seat: TGa 10.6 to 13.8, TGb 12.8 to 20.0. TGa lost 77% to 83% of them, TGb 93% to 95%. A seat
+  lost 9.6 to 12.2 heroes a game in TGa and 12.9 to 20.3 in TGb.
+- *KL.* At the fixed 3e-3 TGa's updates had an approximate KL of 0.00024 to 0.00068, and TGb's 0.00034 to 0.00067
+  up to 2155. TGb's update 2156 had 0.0083. Its step KL rose from 0.0006 at the third step to 0.030 at the fifth,
+  and stayed between 0.0026 and 0.026 to the twentieth, with clip fractions up to 16%. This is the runaway the kl2
+  entry describes, here at the base rate. TGb-2156 is the policy its benchmark plays.
+- Its follow-up benchmarks TGa and TGb at 2156 now. That reading needs big1-3's Ga and Gb.
+
+**threat1-3 started.**
+- `stage.py extend stages/threat1-2 threat1-3` was run from the repository at 07:03:
+  - threat1-2's frozen source `e838f57`, 93 files;
+  - TGa and TGb from their states at 2156, the copies identical by SHA-256 (`38402097…`, `a8e2d56d…`; weights
+    `d55e50cb…`, `0316428a…`);
+  - the seed base 2026130560, as the other stages' from 2157, with TGb's offset 200;
+  - the benchmark at 2168.
+  - Its specification differs from threat1-2's only in these, the names and the paths.
+- It was added to `chain/active.txt`. `stage.py resume` started both jobs at 07:04:06 (`local.heroes.threat1-3`,
+  `local.heroes.threat1-3ev`).
+
+**tour1-4** was started at 05:01:20 by its waiter, when tourstand1-4's training job ended. Round 6 (2162) ended at
+06:53, so its training should end near 08:50, about two hours before the time stkl1's rule assumed.
+
+**stkl1-1's start, amended before its first game.**
+- *As registered*, stkl1-1 takes the slot tour1-4 frees, once kl2-1's reading at 2144 harms no primary measure.
+  That reading needs CGa and CGb benchmarked at 2144, expected around 11:30. The slot would stand empty from about
+  08:50 to 11:30.
+- *Amended*: stkl1-1 starts when tour1-4's training job ends. If kl2-1's reading at 2144 harms a primary measure,
+  both of stkl1-1's jobs are stopped then, by their exact labels, and the stage is never read. Its slot then goes to
+  the next stage this journal registers.
+- *Why this changes nothing that is learned.* The reading compares STKa-2168 and STKb-2168 with tourstand1-4's
+  STa-2168 and STb-2168, and nothing in it depends on when the stage started. A stage stopped by that rule is never
+  read, as one that never ran. The only change is the use of about 2.5 hours of a slot that would stand empty.
+- A waiter, `local.heroes.stkl1-1wait`, starts it the way tour1-4's waiter started tour1-4. When tour1-4's job log
+  has its `LAUNCHD-RUN-EXIT` line, the waiter adds stkl1-1 to `chain/active.txt` and runs `stage.py resume`. The
+  waiter is listed in `chain/active_jobs.txt`.
+
+**Running now:**
+- big1-3: round 11 ended at 06:57. Its training ends around 07:30 and its benchmarks around 08:45; its chain then
+  starts big1-4.
+- kl2-1 (round 9 ended at 07:02), tour1-4 and threat1-3.
+- threat1-2's benchmark runs beside them.
