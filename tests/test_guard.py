@@ -401,3 +401,85 @@ def test_the_walk_skips_a_hall_the_useful_windows_rule_saw_empty():
     # The town is walked again the same day (a hero arrived): its hall, seen empty, is not opened again.
     seat.tracker.tour_town = None
     assert seat.decide_in(overview, offers).tour_step == ("open_panel", "town-0", "recruitment", "panel-1")
+
+
+TARGETS = guard.version(reorders=2, useful_windows=True, tour=True, targets=True)
+
+
+def _targets_map(boat=False):
+    """An 8 by 8 map of which the 5 by 5 corner x, y < 5 is revealed: grass, but for a blocked tile at (2, 4), water
+    at (4, 0) and rock at (4, 1). hero-1 stands at (0, 0), or in a boat at (4, 0); hero-2 at (2, 2). Visible objects:
+    both heroes, the own town at (1, 1), a resource pile at (3, 2) and a neutral stack at (0, 3)."""
+    terrain = {(4, 0): guard.WATER_TERRAIN, (4, 1): guard.ROCK_TERRAIN}
+    tiles = tuple(c.Tile((x, y, 0), terrain.get((x, y), 2), 0, (x, y) == (2, 4), False)
+                  for y in range(5) for x in range(5))
+    first = (4, 0, 0) if boat else (0, 0, 0)
+    objects = (c.ObjectView("object-0", first, 34, 0, "self"), c.ObjectView("object-1", (2, 2, 0), 34, 1, "self"),
+               c.ObjectView("object-2", (1, 1, 0), 98, 0, "self"), c.ObjectView("object-3", (3, 2, 0), 79, 0, "neutral"),
+               c.ObjectView("object-4", (0, 3, 0), 54, 7, "neutral"))
+    observation = c.Observation((8, 8, 1), tiles, objects, (5000, 10, 10, 5, 5, 5, 5),
+                                (c.Hero("hero-1", first, 1500, 1500, False), c.Hero("hero-2", (2, 2, 0), 1500, 1500, False)),
+                                (c.Town("town-0", (1, 1, 0)),), army_information=c.OWN_ARMY_INFORMATION,
+                                own_armies=(c.OwnArmy("hero-1", "hero", ()), c.OwnArmy("hero-2", "hero", ()),
+                                            c.OwnArmy("town-0", "town_garrison", ())))
+    return observation, c.Offers.from_observation(observation, schema=SCHEMA.action_schema)
+
+
+def test_the_targets_rule_is_part_of_the_guards_name_and_only_python_seats_play_it():
+    assert TARGETS == guard.VERSION + "+reorders-2+useful-windows-1+tour-1+targets-1"
+    assert guard.targets(TARGETS) and guard.tour(TARGETS) and guard.rules(TARGETS) == (2, True)
+    assert guard.version(targets=True) == guard.VERSION + "+targets-1"
+    assert guard.targets(guard.version(targets=True)) and not guard.tour(guard.version(targets=True))
+    assert not guard.targets(TOUR) and not guard.targets(guard.VERSION) and not guard.targets(None)
+    assert guard.python_only(TARGETS) and guard.python_only(TOUR) and guard.python_only(guard.version(targets=True))
+    assert not guard.python_only(guard.VERSION) and not guard.python_only(None)
+    assert guard.Tracker(TARGETS).targets and not guard.Tracker(TOUR).targets
+    for bad in (guard.VERSION + "+targets-0", guard.VERSION + "+targets-2", guard.VERSION + "+targets-1+tour-1"):
+        with pytest.raises(ValueError, match="Unsupported interaction guard"):
+            guard.Tracker(bad)
+    from heroes.model import native
+    for name in (TARGETS, guard.version(targets=True)):
+        with pytest.raises(ValueError, match="targets rule"):
+            native.seat(None, None, None, 1, name, False)
+
+
+def test_with_the_targets_rule_a_hero_goes_only_to_visible_objects_and_the_frontier():
+    observation, offers = _targets_map()
+    hero = observation.heroes[0]
+    # The frontier: open land tiles next to a tile of the map not revealed (x or y of 5). The map's own edge at
+    # x or y of 0 is no frontier, nor are the blocked tile, the water and the rock.
+    frontier = {(0, 4), (1, 4), (3, 4), (4, 4), (4, 2), (4, 3)}
+    objects = {(1, 1), (3, 2), (0, 3)}  # the town, the pile and the stack; not the seat's own heroes
+    assert guard._targets(observation, hero) == frontier | objects
+    assert guard._targets(observation, None) == frozenset()
+    support = TownSeat(guard.version(targets=True)).decide_in(observation, offers)
+    assert support.targets
+    allowed = {(x, y) for x in range(5) for y in range(5)
+               if support.permits(_do("move_to", "hero-1", x=x, y=y), observation, offers)}
+    assert allowed == frontier | objects
+    width = observation.size[0]
+    assert sorted(support.movement_coordinates("hero-1", observation, offers)) == sorted(
+        y * width + x for x, y in frontier | objects)
+    # hero-2 may go to hero-1's tile no more than hero-1 to hero-2's; it is not sent to its own tile either.
+    allowed = {(x, y) for x in range(5) for y in range(5)
+               if support.permits(_do("move_to", "hero-2", x=x, y=y), observation, offers)}
+    assert allowed == frontier | objects
+    # Without the rule every revealed tile but the hero's own is a target.
+    support = TownSeat(guard.VERSION).decide_in(observation, offers)
+    assert not support.targets
+    assert {(x, y) for x in range(5) for y in range(5)
+            if support.permits(_do("move_to", "hero-1", x=x, y=y), observation, offers)} == {
+        (x, y) for x in range(5) for y in range(5)} - {(0, 0)}
+
+
+def test_with_the_targets_rule_a_hero_in_a_boat_goes_to_the_frontier_of_the_water():
+    observation, offers = _targets_map(boat=True)
+    boat, walker = observation.heroes
+    objects = {(1, 1), (3, 2), (0, 3)}
+    assert guard._targets(observation, boat) == objects | {(4, 0)}  # the one water tile, the boat's own
+    assert guard._targets(observation, walker) == objects | {(0, 4), (1, 4), (3, 4), (4, 4), (4, 2), (4, 3)}
+    # The frontier is cached per tile tuple, level and terrain; a later map revealed further has its own.
+    tiles = tuple(c.Tile((x, y, 0), 2, 0, False, False) for y in range(8) for x in range(8))
+    revealed = c.Observation((8, 8, 1), tiles, (), observation.resources, (c.Hero("hero-1", (0, 0, 0), 1500, 1500, False),),
+                             (), army_information=c.OWN_ARMY_INFORMATION, own_armies=(c.OwnArmy("hero-1", "hero", ()),))
+    assert guard._targets(revealed, revealed.heroes[0]) == frozenset()  # all revealed, nothing visible: nowhere

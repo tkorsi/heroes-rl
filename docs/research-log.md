@@ -23448,3 +23448,119 @@ the registered readings also need big1's arms at the same update, which are not 
   starts big1-4.
 - kl2-1 (round 9 ended at 07:02), tour1-4 and threat1-3.
 - threat1-2's benchmark runs beside them.
+
+### 2026-12-13 — targets1: coarser moves, a hero sent only to a visible object or the frontier; targetcheck (registered before its first game)
+
+**The question.** Under the walk with the standing, does sending a hero only to a visible object or to the frontier
+of what is revealed bring a policy closer to Nullkiller than the walk with the standing alone, from the same parents
+and on the same job draws? This is X2 (coarser actions) for the heroes, as the walk was for the towns.
+
+**Why this, and why now.**
+- *The heroes barely move, and the economy starts there.* On 2026-12-05 the policy's heroes took no step on each of
+  days 1 to 7 in 155 to 191 of the 236 benchmark games. In most games without a first dwelling the seat never started
+  a day of the first two weeks with 10 wood or 10 ore. On a generated training map three ore piles and a wood pile
+  lay 3 tiles from a town; Nullkiller holds a sawmill and an ore pit by day 7 in 223 of 233 games.
+- *The walk left this untouched.* In tourstand1-4's training a seat's heroes picked up 4.3 to 5.2 piles and chests in
+  a 365-day game in STa, and 2.7 to 3.4 in STb. They visited a mine 0 to 0.26 times, and picked up a pile by day 7
+  in 23% to 46% of the seats. At update 2168 a seat's heroes visited a median of 8 (STa) and 5 (STb) objects other
+  than its own town and heroes in the whole game.
+- *The move is the one fine-grained choice left.* A hero may be sent to any revealed tile of its level, so a pile is
+  one of several hundred choices (`guard.py`; 2026-12-05). Moves were 1.4% of the decisions. Most of the choices
+  lead nowhere: an empty tile, a wall the route goes around, a tile behind the fog's edge.
+- *Coarser choices moved the policy further before.* With the walk a seat answered a third of the decisions, and
+  one update moved the policy seven times as far (tourcheck). The walk with the standing is the only line that helped
+  at two readings (Nullkiller's wins before day 14).
+- *It needs no engine work.* The objects and the revealed tiles are already in every observation. The engine still
+  finds the route; only the mask the policy samples under changes. The reward, the model and the recording stay as
+  they are.
+
+**The rule** (`heroes/game/guard.py`, guard name suffix `+targets-1`, option `--targets`).
+- A hero may be moved only to:
+  - the tile of a visible object of its level: a pile, chest, mine, dwelling, town, neutral stack, enemy hero and so
+    on, but not one of the seat's own heroes on the map; or
+  - a frontier tile: an open, revealed tile with a tile of the map among its eight neighbours that is not revealed.
+    It must be water for a hero in a boat and land otherwise; rock (VCMI's terrain 9) is never one.
+- The guard's other move rules stay: not the hero's own tile, not its previous target, not a target that failed
+  since the last progress.
+- Neutral stacks stay targets. The policy sees their kind and size band (`--stack-sizes`) and still chooses its
+  fights.
+- *Seats.* Only the Python seats implement the rule, as the walk; `native.seat` refuses it. Training, `match.py` and
+  the benchmark play such games on the Python seats.
+
+**Tested.**
+- `tests/test_guard.py`, three new tests:
+  - the name and the rule's place in it, the refused spellings, and the native seats' refusal;
+  - on an 8 by 8 map with a 5 by 5 revealed corner: the targets are the objects and the frontier only, without the
+    map's own edge, a blocked tile, water, rock or the seat's own heroes; the coordinates the policy is offered are
+    those; without the rule every revealed tile but the hero's own is a target;
+  - a hero in a boat has the water's frontier; a map wholly revealed with nothing visible leaves no target.
+- `tests/test_train.py`: an MLX training run with `--tour --targets` on the fake engine plays on the Python seats,
+  logs the guard and updates.
+- The specification test checks targetcheck and targets1-1 (below).
+- `python -m pytest`: 277 passed in 331 s. The rule, its tests, the two specifications and this entry are one
+  commit, which the stages' frozen sources record.
+
+**targetcheck** (a check, not an experiment of the tree; `experiments/targetcheck.json`).
+- *Arms.* Two from tourstand1-4's STa at 2168 with tourstand1's STa settings, on the same 12 job draws (seed base
+  2026131950), one round each, six games at a time:
+  - MC with `--targets` (and `--keep-game-files`);
+  - SC without it.
+- *Questions.* Does the rule run in the real engine? How many decisions does a seat take with it, how many of them
+  move a hero, and what do the moves lead to? What do the heroes visit, pick up and fight? How long does a game take?
+- *Go on to the stage if:*
+  1. MC has no failed game and its update runs;
+  2. MC's median game takes at most three times SC's on the same draws.
+- *Described, not gated:*
+  - decisions per seat, and the share that are moves;
+  - visits to objects other than the seat's own town and heroes, piles and chests picked up, mine visits, neutral
+    battles and those lost, heroes lost, recruits and buildings, MC against SC;
+  - the results of MC's moves, from its kept games;
+  - the KL of each arm's update.
+
+**targets1-1** (`experiments/targets1-1.json`).
+- *Arms.* TTa and TTb are tourstand1's STa and STb, from tourstand1-4's states at 2168, with `--targets`. Everything
+  else is tourstand1's: the common settings, the runtime, the standing of 2, the bonus plans and the update.
+- *Controls.* tourstand1's next segment, tourstand1-5 (`stage.py extend stages/tourstand1-4 tourstand1-5`), whose STa
+  and STb train on from the same states at 2168.
+  - Both stages use the seed base 2026130572, with offsets 0 and 200, so each targets arm plays its control's job
+    draws. Round 1's games differ from the first move on, since the guard differs.
+  - tourstand1-5 runs as targets1's control whatever tourstand1's readings at 2156 and 2168 say. If the line goes on,
+    it is also its next segment.
+- *Each stage:* 12 rounds (2169–2180) of 100 games, 12 game slots and one update at a time.
+- *The benchmark* at 2180 on the fixed plan (seed 2026130201, 118 maps from both sides), each stage under the guard it
+  trains with: tourstand1's walk guard for STa and STb, and the same with `+targets-1` for TTa and TTb. The contrast
+  compares agents, each policy with its guard, which is what the goal asks of one.
+- *The reading,* once both stages' evaluations at 2180 exist:
+  - `gates.py` over tourstand1-5's STa-2180 and STb-2180 and targets1-1's TTa-2180 and TTb-2180, with
+    `--contrast targets=TTa-2180:STa-2180,TTb-2180:STb-2180`.
+  - The primary measures are big1's: at or above parity on day 14 (+), on day 28 (+), and Nullkiller won before
+    day 14 (−).
+  - A measure *helps* at p < 0.017 when both pairs point the same way. It *harms* at p < 0.05 with both pairs.
+- *The rule,* as the walk's (tour1).
+  - A validity problem or a stopped follow-up ends the stage.
+  - Otherwise both go on for 12 more rounds at a time and are read again every 12 updates by this reading.
+  - The same primary measure harmed at two consecutive readings stops the targets arms.
+  - A measure that helps, with none harmed, makes the rule part of the walk with the standing in what goes on.
+- *When.* targets1-1 starts once targetcheck's gates pass, in the slot stkl1-1 frees (around 12:45), or in one that
+  frees earlier. tourstand1-5 starts in the next slot that frees after that.
+- *Checks after round 2* (implementation, before anything is read):
+  - no failed game; the readout passes;
+  - the guard in the update records is the walk guard with `+targets-1`.
+- *Described, not decisive:*
+  - wins, losses and Nullkiller towns taken; "recruited anything" and "no hero at day 7";
+  - in training, against tourstand1-5 on the same draws: decisions and moves per seat, piles and chests, mine visits,
+    a pile by day 7, neutral battles and their losses, heroes lost, seats that never recruited, decided games and the
+    KL of every update.
+
+**Limits known before the start.**
+- The policy was never trained with the rule. Its first rounds show what it does with targets it has never chosen
+  among.
+- The frontier on a large unrevealed map is still many tiles. The rule is coarser where objects are near; it is not a
+  plan for exploring.
+- Neutral stacks stay targets: a hero sent to one fights it. With more moves, more hopeless fights are possible.
+- The controls train in another stage, at another time. The machine is shared, so no time here is a speed
+  measurement.
+- One segment before the first reading.
+
+**Also recorded.** `analysis/read-2156.sh` (private) gained the kl2 case for kl2-2 at 2156, against big1-3's Ga
+and Gb, as registered for kl2.

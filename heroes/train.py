@@ -277,7 +277,7 @@ def worker(config, pipe, trainer):
     # Native seats play exactly as the Python ones do; they record only the arrays of the update by whole games.
     from .game import guard as interaction_guard
     native_seats = (config.backend == "mlx" and config.ppo.games_per_minibatch is not None and config.opponent is None
-                    and NativeEnv.usable(engine) and not interaction_guard.tour(config.guard))  # tour: Python only
+                    and NativeEnv.usable(engine) and not interaction_guard.python_only(config.guard))  # tour, targets: Python only
     env = (NativeEnv if native_seats else Env)(engine, config.limits)
     model = loaded = weights = None
 

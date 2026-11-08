@@ -44,7 +44,7 @@ def _play(task):
                      seat_relative=spec.get("seat_relative", False))
     guard = spec.get("guard") or interaction_guard.VERSION
     engine = config.engine()
-    native = NativeEnv.usable(engine) and not interaction_guard.tour(guard)  # the tour: Python seats only
+    native = NativeEnv.usable(engine) and not interaction_guard.python_only(guard)  # tour, targets: Python seats only
     env = (NativeEnv if native else Env)(engine, config.limits)
     directory = Path(spec["work"]) / f"game-{job['number']:07d}"
     shutil.rmtree(directory, ignore_errors=True)

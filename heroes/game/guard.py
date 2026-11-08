@@ -50,6 +50,16 @@ when the turn ends. Hero, stack and exchange windows and optional capability
 panels are never opened (an open one may only be closed), stacks are not
 reordered inside one army, and answers to dialogs are left to the policy. Every
 step of a walk is an action the engine offers; nothing is answered for the seat.
+
+A fourth rule, ``targets``, coarsens where a hero may be sent (journal,
+2026-12-13, "targets1 ..."). Without it a hero may be moved to any revealed tile
+of its level, several hundred choices of which a resource pile is one. With it a
+hero may be moved only to the tile of a visible object (a pile, chest, mine,
+dwelling, town, neutral stack, enemy hero and so on; not the seat's own heroes
+on the map) or to a frontier tile: an open, revealed tile next to a tile of the
+map not yet revealed, on the hero's kind of terrain (water from a boat, land
+otherwise). The engine still finds the route and the policy still chooses which
+target and when; the other rules on moves stay as they are.
 """
 from collections import Counter
 from dataclasses import dataclass
@@ -60,10 +70,11 @@ VERSION = "visible-interaction-budget-hero-relative-stack-cycle-v1"
 NAVIGATION_LIMIT = 2
 MANAGEMENT_LIMIT = 32
 _BUDGETS = ("stack-moves", "windows", "decisions")
-_RULES = ("reorders", "useful-windows", "tour")  # after the budgets in a name; the last two are on (1) or absent
+_RULES = ("reorders", "useful-windows", "tour", "targets")  # after the budgets in a name; the last three are on (1) or absent
 
 
-def version(*, stack_moves=None, windows=None, decisions=None, reorders=None, useful_windows=False, tour=False):
+def version(*, stack_moves=None, windows=None, decisions=None, reorders=None, useful_windows=False, tour=False,
+            targets=False):
     """The guard's name with these daily budgets and rules: ``VERSION`` itself for the standard guard."""
     name = VERSION
     for label, value in zip(_BUDGETS, (stack_moves, windows, decisions)):
@@ -79,6 +90,8 @@ def version(*, stack_moves=None, windows=None, decisions=None, reorders=None, us
         name += "+useful-windows-1"
     if tour:
         name += "+tour-1"
+    if targets:
+        name += "+targets-1"
     return name
 
 
@@ -90,13 +103,13 @@ def _parsed(name):
         values[label] = int(value) if value.isdigit() else None
     found = (values["stack-moves"] or MANAGEMENT_LIMIT, values["windows"], values["decisions"])
     rules = (values["reorders"], values["useful-windows"] == 1)
-    touring = values["tour"] == 1
+    touring, targeting = values["tour"] == 1, values["targets"] == 1
     # Only the one spelling ``version`` gives is a name: the same guard never has two.
     if (base != VERSION or 0 in found or 0 in rules[:1] or version(
             stack_moves=found[0], windows=found[1], decisions=found[2], reorders=rules[0],
-            useful_windows=rules[1], tour=touring) != name):
+            useful_windows=rules[1], tour=touring, targets=targeting) != name):
         raise ValueError(f"Unsupported interaction guard {name!r}; this code implements {VERSION}")
-    return found, rules, touring
+    return found, rules, touring, targeting
 
 
 def budgets(name):
@@ -112,6 +125,16 @@ def rules(name):
 def tour(name):
     """Whether a guard name has the tour rule (the module's description). Only the Python seats implement it."""
     return name is not None and _parsed(name)[2]
+
+
+def targets(name):
+    """Whether a guard name has the targets rule (the module's description). Only the Python seats implement it."""
+    return name is not None and _parsed(name)[3]
+
+
+def python_only(name):
+    """Whether a guard name has a rule the native seats do not implement: the tour or the targets rule."""
+    return name is not None and any(_parsed(name)[2:])
 
 
 NAVIGATION_KINDS = frozenset({
@@ -362,6 +385,7 @@ class GuardSupport:
     useful_windows: bool = False  # a building is opened only while it can be built
     tour: bool = False  # the tour rule (the module's description)
     tour_step: tuple[str, ...] | None = None  # the walk's next step, the one permitted action (``_tour_key``)
+    targets: bool = False  # the targets rule (the module's description)
 
     def permits(self, action, observation, offers):
         kind = action.kind if type(action) is c.Action else None
@@ -470,7 +494,10 @@ class GuardSupport:
     def _revealed_coordinates(self, subject, observation):
         # Membership in the current observation is the whole rule. Blocked and
         # visitable flags and route feasibility are not consulted.
-        level = next((hero.position[2] for hero in observation.heroes if hero.handle == subject), None)
+        hero = next((hero for hero in observation.heroes if hero.handle == subject), None)
+        level = None if hero is None else hero.position[2]
+        if self.targets:
+            return _targets(observation, hero)
         return _revealed(observation.tiles, level)
 
     def _permits_movement(self, subject, x, y, revealed):
@@ -516,6 +543,57 @@ def _revealed(tiles, level):
     return known[1]
 
 
+# VCMI's ETerrainId: a hero walks neither on water (but from a boat) nor on rock.
+WATER_TERRAIN, ROCK_TERRAIN = 8, 9
+
+_FRONTIER = {}  # (id of a tile tuple, level, water, width, height) -> (the tuple, its frontier there)
+
+
+def _frontier(tiles, level, water, width, height):
+    """The frontier of ``level``: each open, revealed tile, of water if ``water`` and of land otherwise, that has a
+    tile of the map among its eight neighbours that ``tiles`` does not show."""
+    key = (id(tiles), level, water, width, height)
+    known = _FRONTIER.get(key)
+    if known is None or known[0] is not tiles:
+        revealed = _revealed(tiles, level)
+        found = frozenset(
+            (x, y) for (x, y, z), terrain, blocked in ((tile.position, tile.terrain, tile.blocked) for tile in tiles)
+            if z == level and not blocked and terrain != ROCK_TERRAIN and (terrain == WATER_TERRAIN) == water
+            and any((x + dx, y + dy) not in revealed for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+                    if (dx or dy) and 0 <= x + dx < width and 0 <= y + dy < height))
+        known = (tiles, found)
+        if len(_FRONTIER) >= 8:
+            _FRONTIER.clear()  # the entry holds its tuple, so an id names nothing else while it is kept
+        _FRONTIER[key] = known
+    return known[1]
+
+
+_TARGETS = {}  # (ids of the tile and object tuples, the hero's tile, the own heroes' tiles) -> (the tuples, the targets)
+
+
+def _targets(observation, hero):
+    """Where the targets rule lets ``hero`` (an observed ``Hero``, or None) be moved, as a frozenset of ``(x, y)``:
+    the tile of every visible object of its level but those of the seat's own heroes on the map, and the frontier of
+    its kind of terrain there (``_frontier``). For no hero: nothing."""
+    if hero is None:
+        return frozenset()
+    tiles, objects = observation.tiles, observation.objects
+    own = frozenset(item.position for item in observation.heroes if not item.in_garrison)
+    key = (id(tiles), id(objects), hero.position, own)
+    known = _TARGETS.get(key)
+    if known is None or known[0] is not tiles or known[1] is not objects:
+        level = hero.position[2]
+        water = any(tile.position == hero.position and tile.terrain == WATER_TERRAIN for tile in tiles)
+        width, height, _ = observation.size
+        found = frozenset((item.position[0], item.position[1]) for item in objects
+                          if item.position[2] == level and item.position not in own)
+        known = (tiles, objects, found | _frontier(tiles, level, water, width, height))
+        if len(_TARGETS) >= 16:
+            _TARGETS.clear()  # the entry holds its tuples, so an id names nothing else while it is kept
+        _TARGETS[key] = known
+    return known[2]
+
+
 _SORTED_TILES = [None, None]  # the tile tuple sorted last, and its tiles by position
 
 
@@ -558,6 +636,7 @@ class Tracker:
             (MANAGEMENT_LIMIT, None, None) if version is None else budgets(version))
         self.reorder_limit, self.useful_windows = (None, False) if version is None else rules(version)
         self.tour = tour(version)
+        self.targets = targets(version)
         self.toured = {}  # town -> the heroes visiting it when its walk ended, for the towns walked today
         self.tours = Counter()  # walks started today, by town
         self.present = {}  # town -> the heroes visiting it at the seat's last decision on the map or the walk's end
@@ -688,7 +767,7 @@ class Tracker:
                 self.decision_limit is not None and self.decisions >= self.decision_limit,
                 () if self.reorder_limit is None else
                 tuple(sorted(subject for subject, count in self.reorders.items() if count >= self.reorder_limit)),
-                self.useful_windows, self.tour, step)
+                self.useful_windows, self.tour, step, self.targets)
         if frame.kind == "submitted":
             self.action = frame.action
         elif frame.kind == "consumed":
