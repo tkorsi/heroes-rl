@@ -23564,3 +23564,73 @@ and on the same job draws? This is X2 (coarser actions) for the heroes, as the w
 
 **Also recorded.** `analysis/read-2156.sh` (private) gained the kl2 case for kl2-2 at 2156, against big1-3's Ga
 and Gb, as registered for kl2.
+
+### 2026-12-13 — targetcheck observed: the rule runs, heroes reach about 2.5 times as many objects; targets1-1 and tourstand1-5 prepared and queued
+
+**targetcheck, observed** (07:27:51–07:34:11; `stages/targetcheck`; `analysis/targetcheck_tour_report.json` from
+`tour_report.py MC SC --update 2169 --kept MC/kept-games`, and the private `analysis/targetcheck_report.py`).
+- `stage.py prepare experiments/targetcheck.json --commit HEAD` made the stage from `e03d089`, the registration's
+  commit (93 files). Both arms start from STa's weights `778fd42e…`.
+- Both arms played their 12 games, none failed, and both updates ran: 4 optimizer steps each, and the first-step
+  checks passed. The readout passed every update. Its two notes are the window memory's weight without a gradient,
+  the readout's exception.
+- *The gates.*
+  1. No failed game, and the update ran.
+  2. Paired by draw, a game with the rule took a median 1.40 times as long as without it (80 s against 65 s), under
+     three times.
+- Per seat over the 24 seats of each arm (MC with the rule, SC without; means unless marked):
+
+  | | MC | SC |
+  | --- | --- | --- |
+  | Decisions (median) | 6,277 | 6,113 |
+  | Steps of the walk (median) | 1,829 | 1,573 |
+  | Visits to objects other than its own town and heroes | 21.9 (median 17) | 8.9 (median 7.5) |
+  | Resource piles visited | 4.0 | 2.3 |
+  | Piles and chests picked up | 4.4 (median 3.5) | 2.3 (median 2) |
+  | Picked up by day 7 | 0.33 | 0.17 |
+  | Mine visits | 0.21 | 0 |
+  | Neutral battles / lost | 4.3 / 3.6 | 1.9 / 1.5 |
+  | Heroes lost | 12.9 (median 7) | 5.7 (median 2) |
+  | Hero hires | 15.7 | 9.3 |
+  | Creatures recruited (median) | 1,199 | 1,114 |
+  | Seats that never recruited | 3 of 24 | 5 of 24 |
+  | Buildings | 9.4 (median 5.5) | 7.3 (median 6) |
+
+- Over all seats, MC's heroes visited the opponent's heroes 178 times (SC 97) and its towns 26 times (SC 4),
+  neutral towns 21 times (SC 1) and spell scrolls (VCMI's object 93) 88 times (SC 10).
+- Decided games: 1 of 12 in MC (day 344) and 2 in SC (days 110 and 364). Towns captured: 5 and 4.
+- *MC's moves* (its kept games, both seats). Of the results:
+  - no route known: 907;
+  - an interaction with an object: 342;
+  - the movement limit: 281;
+  - the hero unavailable: 214;
+  - the target reached: 95;
+  - rejected: 4.
+  - About half of the moves found no route; which targets those were is not counted here. A target that fails is
+    excluded until something changes, and decisions per seat stayed about as many as without the rule (a median
+    1.05 times, paired by draw). SC kept no games, so its moves are not counted.
+- The update's KL was 0.00029 in MC and 0.00042 in SC. These are single updates of 12 games each.
+- *Reading.* The rule runs in the real engine and both gates pass. The parent was never trained with the rule. With
+  it, the heroes went to about 2.5 times as many objects and picked up about twice as much. They also fought neutral
+  stacks about 2.2 times as often and lost 2.3 times as many heroes. Twelve draws decide nothing about strength.
+
+**targets1-1, prepared.**
+- `stage.py prepare experiments/targets1-1.json --commit e03d089` was run at 07:35, from the registration's commit
+  (93 files; the frozen source verifies).
+- TTa and TTb are tourstand1-4's STa and STb at 2168, the copies identical by SHA-256 (`2df44a42…`, `6fd8564f…`;
+  weights `778fd42e…`, `0a8d53f4…`).
+- The seed base is 2026130572, with TTb's offset 200. The benchmark at 2180 runs under the walk guard with
+  `+targets-1`. A dry run of `stage.py resume` named the two jobs.
+
+**tourstand1-5, its control, prepared.**
+- `stage.py extend stages/tourstand1-4 tourstand1-5` was run from the repository at 07:24. It uses tourstand1-4's
+  frozen source `b2c9aed` (92 files) and the same two parent files, with the same seed base and offsets.
+- Its benchmark at 2180 runs under the walk guard.
+
+**Queued in one slot, in this order.**
+- tour1-4's training (ends near 08:50), then stkl1-1 (its waiter, entry above).
+- *targets1-1,* by the waiter `local.heroes.targets1-1wait`, when stkl1-1's training job ends (near 12:45). If
+  stkl1-1 is stopped by its rule, targets1-1 is started by hand then.
+- *tourstand1-5,* by `local.heroes.tourstand1-5wait`, when targets1-1's training job ends. This is the first slot
+  expected to free after targets1-1 starts, as registered.
+- Both waiters are in `chain/active_jobs.txt`. Neither stage is in `chain/active.txt` until its waiter adds it.
