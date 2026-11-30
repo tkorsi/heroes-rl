@@ -627,6 +627,30 @@ def _adam_steps(optimizer):
     return sorted({int(entry["step"]) for entry in optimizer.state_dict()["state"].values() if "step" in entry})
 
 
+class _UpdateTurn:
+    """One update at a time on this machine's GPU, among the training runs that name the same lock file.
+
+    Runs started side by side (``tools/experiments/pipeline.py``) play their games while another run updates. Two
+    updates at once would share the GPU and its memory, so a run whose games are played waits here for the update
+    before it. ``HEROES_UPDATE_LOCK`` names the file; without it nothing is locked. ``waited`` is the seconds spent.
+    """
+
+    def __init__(self):
+        self.path, self.stream, self.waited = os.environ.get("HEROES_UPDATE_LOCK"), None, 0.0
+
+    def __enter__(self):
+        if self.path:
+            started = time.monotonic()
+            self.stream = open(self.path, "w")
+            fcntl.flock(self.stream, fcntl.LOCK_EX)
+            self.waited = time.monotonic() - started
+        return self
+
+    def __exit__(self, *_):
+        if self.stream is not None:
+            self.stream.close()  # releases the lock
+
+
 def _train(config, games, update_policy, fresh, out, seed=None):
     import random
     seeds = None if seed is None else random.Random(seed)
@@ -668,6 +692,8 @@ def _train(config, games, update_policy, fresh, out, seed=None):
             batch, tally, average_days = collect(
                 pool, config, path, target, numbers, update, display, log, following, seeds, starts)
             collected = time.monotonic()
+            # For whoever starts the next run while this one updates (tools/experiments/pipeline.py).
+            log.write("collected", update=update, games=len(batch), seconds=round(collected - started, 1))
             display.finish_games()
             display.line("  |  ".join(display.score(tally)))
             following = None
@@ -701,8 +727,10 @@ def _train(config, games, update_policy, fresh, out, seed=None):
             if config.teacher:
                 audit["teacher"] = _teacher_audit(batch, examples, imitation)
             extra = {"teacher": examples, "imitation": imitation} if examples else {}
-            report = update_policy(state.model, state.optimizer, trajectories,
-                                   config=config.ppo, generator=state.generator, progress=progress, **extra)
+            with _UpdateTurn() as turn:
+                waited = turn.waited
+                report = update_policy(state.model, state.optimizer, trajectories,
+                                       config=config.ppo, generator=state.generator, progress=progress, **extra)
             del examples
             if getattr(report, "imitation", None) is not None:
                 audit["imitation"] = report.imitation
@@ -722,6 +750,7 @@ def _train(config, games, update_policy, fresh, out, seed=None):
                       value_loss=report.value_loss, approximate_kl=report.approximate_kl,
                       clip_fraction=report.clip_fraction, collect_seconds=round(collected - started, 1),
                       update_seconds=round(updated - collected, 1), update_timings=report.timings_seconds,
+                      **({"update_wait_seconds": round(waited, 1)} if waited else {}),
                       checkpoint=saved.name, progress=state.progress, average_days=round(average_days, 2), **audit)
             display.line(f"update {update} saved  |  {saved.name}  |  games {_clock(collected - started, tenths=True)}"
                          f"  |  PPO {_clock(updated - collected, tenths=True)}"
