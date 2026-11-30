@@ -70,6 +70,35 @@ def test_grouped_minibatches_follow_the_reference(play_fake):
     assert _metrics(report) == pytest.approx(_metrics(expected), rel=2e-2, abs=2e-4)
 
 
+def test_whole_game_steps_do_not_depend_on_the_windows_per_pass(play_fake, monkeypatch):
+    import importlib
+    from heroes.learner.mlx import games
+    from heroes.learner.mlx.update import update as mlx_update
+    pairs = [_pair(play_fake, learner=0, days=9, winner=0), _pair(play_fake, learner=1, days=7, winner=1)]
+    config = PPOConfig(decisions_per_window=2, games_per_minibatch=1, epochs=2)
+    compiled = [item for _, item in pairs]
+    runs = []
+    for windows in (256, 1):  # one pass over each game's windows, then a pass per window
+        monkeypatch.setattr(games, "SEGMENT_WINDOWS", windows)
+        runs.append(_run(mlx_update, play_fake.model, compiled, config))
+    (whole, whole_report), (split, split_report) = runs
+    assert whole_report.optimizer_steps == split_report.optimizer_steps == 4
+    assert _metrics(split_report) == pytest.approx(_metrics(whole_report), rel=1e-4, abs=1e-6)
+    for name, value in whole.state_dict().items():
+        assert torch.allclose(split.state_dict()[name], value, rtol=1e-4, atol=1e-6), name
+    # A run sets it through the environment; it is read when the module loads.
+    try:
+        monkeypatch.setenv("HEROES_SEGMENT_WINDOWS", "16")
+        assert importlib.reload(games).SEGMENT_WINDOWS == 16
+        monkeypatch.setenv("HEROES_SEGMENT_WINDOWS", "0")
+        with pytest.raises(ValueError):
+            importlib.reload(games)
+    finally:
+        monkeypatch.delenv("HEROES_SEGMENT_WINDOWS")
+        importlib.reload(games)
+    assert games.SEGMENT_WINDOWS == 256
+
+
 def test_a_plans_gpu_bytes_count_every_array_and_no_cpu_sequence(play_fake):
     import numpy as np
     from heroes.learner.mlx.model import plan_bytes

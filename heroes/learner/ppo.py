@@ -59,9 +59,23 @@ class PPOConfig:
     # of the update before it, whose moment the checkpoint keeps: about nine steps' worth in all. With 0 a step
     # follows its own minibatch's gradient and nothing is carried from step to step or from update to update.
     momentum: float = 0.9
+    # Discount per game day. A reward that comes ``n`` game days after a decision counts ``day_discount ** n``
+    # there; decisions of the same day are not discounted against each other. With 1 (the default) a win on
+    # day 20 and a win on day 300 are worth the same to every decision; below 1 the earlier win is worth more,
+    # and a loss further off costs less. The value then estimates that discounted outcome.
+    day_discount: float = 1.0
+    # ``gae_lambda`` per game day instead of per decision: a later change of the value counts by this factor
+    # per game day between, and not at all within a day. 1 (the default) keeps every later day's change.
+    day_lambda: float = 1.0
+    # A win on game day ``T`` is worth ``win_discount ** (T - 1)`` instead of 1 to every decision of the winner;
+    # a loss and a 365-day draw stay -1 whenever they come. ``day_discount`` also makes a later loss cost less,
+    # which in self-play pays the losing side for holding out; here only the winner gains from time. ``T`` is
+    # the day of the winner's last decision. 1 (the default) changes nothing.
+    win_discount: float = 1.0
 
     def __post_init__(self):
         if not (0 <= self.gae_lambda <= 1 and 0 < self.clip_ratio < 1 and self.value_coefficient >= 0
+                and 0 < self.day_discount <= 1 and 0 <= self.day_lambda <= 1 and 0 < self.win_discount <= 1
                 and self.max_grad_norm > 0 and self.learning_rate > 0
                 and (self.value_clip is None or self.value_clip > 0)
                 and type(self.windows_per_game) is int
@@ -97,11 +111,19 @@ class Trajectory:
     recipe: object = None  # compiled ``heroes.learner.plan.History`` (MLX backend)
     window_repeat_indices: tuple[int, ...] = ()  # indices into decisions, in play order
     compact: object = None  # the recipe as arrays, ``heroes.learner.compact.Compact`` (MLX update by whole games)
+    days: tuple[int, ...] = ()  # the game day of each decision, aligned with ``decisions``; () when not recorded
+    # Extra rewards, ``(index into decisions, reward)``: the early army-parity bonus (``heroes.parity``). Empty, the
+    # default, changes nothing.
+    bonuses: tuple = ()
+    # Penalties in the same form: neutral battles lost (``heroes.defeats``). Empty, the default, changes nothing.
+    penalties: tuple = ()
 
     def __post_init__(self):
         count = len(self.decisions)
         if not count or len(self.log_probs) != count or len(self.values) != count:
             raise ValueError("A trajectory needs aligned, nonempty decisions")
+        if self.days and (len(self.days) != count or any(a > b for a, b in zip(self.days, self.days[1:]))):
+            raise ValueError("A trajectory's days must be aligned with its decisions and never go back")
         if list(self.decisions) != sorted(set(self.decisions)):
             raise ValueError("Trajectory decisions must be strictly ascending")
         if self.reward not in (-1, 0, 1) or (self.reward and self.bootstrap):
@@ -110,6 +132,8 @@ class Trajectory:
         if indices and (indices[0] < 0 or indices[-1] >= count or
                         any(a >= b for a, b in zip(indices, indices[1:]))):
             raise ValueError("Window repeat indices must be distinct, ascending and within the trajectory")
+        check_bonuses(self.bonuses, count)
+        check_bonuses(self.penalties, count)
 
     @property
     def window_penalty(self):
@@ -120,7 +144,17 @@ class Trajectory:
         rewards[-1] = self.reward
         for index in self.window_repeat_indices[:MAX_PENALIZED_WINDOW_REPEATS]:
             rewards[index] += WINDOW_REPEAT_PENALTY
+        for extra in (self.bonuses, self.penalties):  # set after construction by heroes.actor.play
+            check_bonuses(extra, len(self.decisions))
+            for index, bonus in extra:
+                rewards[index] += bonus
         return rewards
+
+
+def check_bonuses(bonuses, count):
+    """Every extra reward at a decision of the trajectory, and finite."""
+    if any(not (isinstance(index, int) and 0 <= index < count and math.isfinite(bonus)) for index, bonus in bonuses):
+        raise ValueError("A bonus must be finite and at a decision of the trajectory")
 
 
 @dataclass(frozen=True)
@@ -129,18 +163,48 @@ class AdvantageTargets:
     returns: tuple[float, ...]
 
 
-def gae(rewards, values, successor_values, *, gae_lambda=1.0):
-    """Undiscounted generalized advantage estimation for one trajectory."""
+def gae(rewards, values, successor_values, *, gae_lambda=1.0, discounts=None, lambdas=None):
+    """Generalized advantage estimation for one trajectory.
+
+    ``discounts[i]`` is the discount between decision ``i`` and the next one (1 for every decision when not
+    given: undiscounted), and ``lambdas[i]`` a further factor on ``gae_lambda`` there.
+    """
     if not rewards or len(rewards) != len(values) or len(values) != len(successor_values):
         raise ValueError("GAE requires aligned nonempty vectors")
     if any(not math.isfinite(value) for vector in (rewards, values, successor_values) for value in vector):
         raise ValueError("GAE inputs must be finite")
+    if (discounts is not None and len(discounts) != len(rewards)) or (lambdas is not None and len(lambdas) != len(rewards)):
+        raise ValueError("GAE requires a discount and a lambda for every decision")
     result = [0.0] * len(rewards)
     following = 0.0
     for index in reversed(range(len(rewards))):
-        following = rewards[index] + successor_values[index] - values[index] + gae_lambda * following
+        discount = 1.0 if discounts is None else discounts[index]
+        trace = gae_lambda if lambdas is None else gae_lambda * lambdas[index]
+        following = (rewards[index] + discount * successor_values[index] - values[index]
+                     + discount * trace * following)
         result[index] = following
     return AdvantageTargets(tuple(result), tuple(a + v for a, v in zip(result, values)))
+
+
+def day_factors(days, factor):
+    """``factor`` to the power of the game days between each decision and the next; 1 after the last one."""
+    if factor == 1:
+        return None
+    return tuple(factor ** (later - day) for day, later in zip(days, days[1:])) + (1.0,)
+
+
+def targets(item, config):
+    """Advantages and value targets of one trajectory under ``config``."""
+    by_day = config.day_discount != 1 or config.day_lambda != 1
+    if (by_day or config.win_discount != 1) and len(item.days) != len(item.decisions):
+        raise ValueError("Discounting by game day needs the day of every decision; this trajectory has none")
+    rewards = item.step_rewards()
+    if config.win_discount != 1 and item.reward > 0:
+        rewards[-1] += item.reward * (config.win_discount ** (item.days[-1] - 1) - 1)
+    return gae(rewards, item.values, item.values[1:] + (float(item.bootstrap),),
+               gae_lambda=config.gae_lambda,
+               discounts=day_factors(item.days, config.day_discount) if by_day else None,
+               lambdas=day_factors(item.days, config.day_lambda) if by_day else None)
 
 
 @dataclass(frozen=True)
@@ -209,10 +273,8 @@ class Batch:
 
 
 def prepare(trajectories, config):
-    targets = [gae(item.step_rewards(), item.values,
-                   item.values[1:] + (float(item.bootstrap),), gae_lambda=config.gae_lambda)
-               for item in trajectories]
-    advantages = [value for target in targets for value in target.advantages]
+    found = [targets(item, config) for item in trajectories]
+    advantages = [value for target in found for value in target.advantages]
     if config.normalize_advantages:
         mean = sum(advantages) / len(advantages)
         scale = math.sqrt(sum((value - mean) ** 2 for value in advantages) / len(advantages)) + 1e-8
@@ -228,7 +290,7 @@ def prepare(trajectories, config):
             begin = 0 if start == 0 else item.decisions[start - 1] + 1
             windows.append(LossWindow(index, indices, begin, item.decisions[indices[-1]]))
             starts[-1].append(begin)
-    return Batch(targets, advantages, offsets, windows, offset, starts)
+    return Batch(found, advantages, offsets, windows, offset, starts)
 
 
 def clipped_losses(log_probs, values, old_log_probs, old_values, advantages, returns, config):
@@ -262,6 +324,10 @@ class PPOReport:
     # Update by whole games only: for every optimizer step, measured on its games before the step,
     # [samples, policy loss, value loss, KL, clip fraction, gradient norm].
     steps: list | None = None
+    # With teacher examples (heroes.teacher): the imitation term's weight and, for every optimizer step,
+    # [labels, mean negative log-likelihood of the labels, PPO gradient norm on the tensors the term reaches, the
+    # term's gradient norm there, and its norm after the tensor-by-tensor scaling that was added].
+    imitation: dict | None = None
 
 
 def _states_before(model, frames, starts):

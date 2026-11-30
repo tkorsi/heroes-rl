@@ -305,13 +305,13 @@ class FastPolicy:
             flags[hero.position[1] * width + hero.position[0], 3] += 1.0
         for town in observation.towns:
             flags[town.position[1] * width + town.position[0], 4] += 1.0
-        described = (observation.size, tuple((obj.position, obj.kind, obj.subtype, obj.owner) for obj in observation.objects))
+        described = (observation.size, _policy.object_entries(observation.objects))
         things = self.things
         if things is None or things[0] != described:
-            objects = sorted(described[1])  # by position, kind, subtype, owner
-            attributes = np.array([_policy.object_row(kind, subtype, owner) for _, kind, subtype, owner in objects],
+            objects = sorted(described[1])  # by position, kind, subtype, owner, band
+            attributes = np.array([_policy.object_row(kind, subtype, owner, band) for _, kind, subtype, owner, band in objects],
                                   dtype=np.float32).reshape(-1, 67)
-            indices = np.array([position[1] * width + position[0] for position, _, _, _ in objects], dtype=np.int32)
+            indices = np.array([entry[0][1] * width + entry[0][0] for entry in objects], dtype=np.int32)
             things = self.things = (described, attributes, indices)
         cells = np.empty((count, 16), dtype=np.float32)
         summary = self._slot(self.lib.fn_map(

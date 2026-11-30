@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import replace
+import math
 from pathlib import Path
 
-from .config import Config, PUBLISHED_CHECKPOINT, WHOLE_GAMES_MLX_PPO
+from .config import Config, OPPONENT_IDLE_SECONDS, PUBLISHED_CHECKPOINT, WHOLE_GAMES_MLX_PPO
 
 
 def _path(text):
@@ -21,16 +22,44 @@ def _config(arguments):
         changes["initial_checkpoint"] = PUBLISHED_CHECKPOINT
     if getattr(arguments, "max_days", None) is not None:
         changes["limits"] = replace(config.limits, max_days=arguments.max_days)
-    for name in ("keep_game_files", "both_seats", "play_during_update", "new_optimizer"):
+    for name in ("keep_game_files", "both_seats", "play_during_update", "new_optimizer", "mirror_blue", "seat_relative",
+                 "battle_record", "stack_sizes"):
         if getattr(arguments, name, False):
             changes[name] = True
+    if getattr(arguments, "parity_bonus", None) is not None:
+        scales = tuple(float(item) for item in (getattr(arguments, "parity_scales", None) or "").split(",") if item.strip())
+        if not arguments.parity_bonus > 0 or len(scales) != 3 or any(scale <= 0 for scale in scales):
+            raise ValueError("--parity-bonus takes a positive weight and --parity-scales three positive armies")
+        changes.update(battle_record=True, parity_bonus=arguments.parity_bonus, parity_scales=scales)
+    elif getattr(arguments, "parity_scales", None) is not None:
+        raise ValueError("--parity-scales goes with --parity-bonus")
+    if getattr(arguments, "defeat_penalty", None) is not None:
+        if not (math.isfinite(arguments.defeat_penalty) and arguments.defeat_penalty > 0):
+            raise ValueError("--defeat-penalty takes a positive weight")
+        if getattr(arguments, "opponent", None) is not None:
+            raise ValueError("--defeat-penalty is for self-play")
+        changes["defeat_penalty"] = arguments.defeat_penalty
+    if getattr(arguments, "opponent", None) is not None:
+        changes["opponent"] = arguments.opponent
+        # The built-in opponent can hang the engine: such a game fails after this silence and is played again.
+        changes["limits"] = replace(changes.get("limits", config.limits), idle_seconds=OPPONENT_IDLE_SECONDS)
+    if getattr(arguments, "teacher", False):
+        if getattr(arguments, "opponent", None) is None:
+            raise ValueError("--teacher records the built-in opponent of --opponent")
+        changes["teacher"] = True
+    if getattr(arguments, "imitation", None) is not None:
+        weights = tuple(float(item) for item in arguments.imitation.split(",") if item.strip())
+        if any(weight < 0 for weight in weights) or getattr(arguments, "imitation_start", None) is None:
+            raise ValueError("--imitation takes nonnegative weights and needs --imitation-start")
+        changes["imitation"] = weights
+        changes["imitation_start"] = arguments.imitation_start
     budgets = {name: getattr(arguments, name, None) for name in ("stack_moves", "windows", "decisions")}
     if any(value is not None for value in budgets.values()):
         from .game import guard
         changes["guard"] = guard.version(**budgets)
     ppo = {name: getattr(arguments, name) for name in ("windows_per_minibatch", "windows_per_game", "learning_rate",
                                                          "games_per_minibatch", "epochs", "target_kl", "value_trunk", "momentum",
-                                                         "gae_lambda")
+                                                         "gae_lambda", "day_discount", "day_lambda", "win_discount")
            if getattr(arguments, name, None) is not None}
     windows = any(name.startswith("windows_") for name in ppo)
     if windows and any(name in ppo for name in ("games_per_minibatch", "target_kl")):
@@ -113,12 +142,33 @@ def main(argv=None):
                                       "later reward less the value the network gave at the decision; below 1 a "
                                       "later reward, or a later change of the network's value, counts by that "
                                       "factor per decision between")
+            command.add_argument("--day-discount", type=float,
+                                 help="discount per game day, above 0 to 1 (default 1): a reward n game days after a "
+                                      "decision counts by this factor to the n-th power, so that an earlier win is "
+                                      "worth more than a later one; decisions of one day are not discounted")
+            command.add_argument("--day-lambda", type=float,
+                                 help="like --gae-lambda but per game day, 0 to 1 (default 1): a later change of the "
+                                      "network's value counts by this factor per game day between")
+            command.add_argument("--win-discount", type=float,
+                                 help="a win on game day T is worth this factor to the power T - 1 instead of 1, "
+                                      "above 0 to 1 (default 1); a loss or a day-limit draw stays -1 whenever it "
+                                      "comes, so only the winner gains from time and the loser gains nothing by "
+                                      "holding out (unlike --day-discount)")
             command.add_argument("--windows-per-minibatch", type=int,
                                  help="instead of whole games: loss windows of 16 decisions per optimizer step, "
                                       "each replayed from the start of its game (the earlier update; default 2)")
             command.add_argument("--windows-per-game", type=int,
                                  help="with --windows-per-minibatch: windows drawn from the same game per "
                                       "minibatch (default 1; must divide --windows-per-minibatch)")
+            command.add_argument("--mirror-blue", action="store_true",
+                                 help="show blue the map mirrored left to right, so both seats see it from red's "
+                                      "side and what one learns serves the other (needs an engine that can "
+                                      "mirror; meant for a map whose two sides mirror each other)")
+            command.add_argument("--seat-relative", action="store_true",
+                                 help="in each game, show the seats whose main town stands right of the map's "
+                                      "middle the map mirrored left to right, so every seat sees its own start on "
+                                      "the left (for maps whose sides do not mirror each other; needs an engine "
+                                      "that can mirror and a .vmap)")
             command.add_argument("--starts", type=_path,
                                  help="practice games: a file listing start positions (heroes/starts.py); every "
                                       "game begins from one of them instead of from the training map as it is")
@@ -127,9 +177,40 @@ def main(argv=None):
                                       "stopped game is a draw that trains both seats with -1; a game stopped "
                                       "earlier is cut off, and the value the network gave at the next decision "
                                       "stands in for the rest of it)")
+            command.add_argument("--opponent", choices=("nullkiller",),
+                                 help="play the engine's built-in Nullkiller at Pawn instead of self-play: the "
+                                      "policy plays one seat, alternating by game, and only that seat is trained on; "
+                                      f"a game whose engine is silent for {OPPONENT_IDLE_SECONDS:.0f} s fails and its "
+                                      "job is played once more")
+            command.add_argument("--teacher", action="store_true",
+                                 help="with --opponent: record the opponent's army requests and add an imitation "
+                                      "term on those the action interface can make (heroes/teacher.py)")
+            command.add_argument("--imitation",
+                                 help="with --teacher: the imitation term's weight relative to the PPO gradient's "
+                                      "norm in the first, second, ... update after --imitation-start, comma "
+                                      "separated; 0 beyond the list")
+            command.add_argument("--imitation-start", type=int,
+                                 help="the update the run's lineage started from (for --imitation)")
             command.add_argument("--seed", type=int,
                                  help="for measurements: draw the games' seeds from this number, so that two runs "
                                       "play the same games")
+            command.add_argument("--battle-record", action="store_true",
+                                 help="the engine records every game's battles and both players' whole armies at the "
+                                      "start of days 7, 14 and 28, which the log keeps (needs an engine that can "
+                                      "record battles; never shown to the policy)")
+            command.add_argument("--parity-bonus", type=float,
+                                 help="with the battle record: each trained seat gets this times min(1, its own whole "
+                                      "army / the day's reference) at the start of days 7, 14 and 28 (heroes.parity)")
+            command.add_argument("--parity-scales",
+                                 help="with --parity-bonus: the reference whole armies of days 7, 14 and 28, comma "
+                                      "separated")
+            command.add_argument("--defeat-penalty", type=float,
+                                 help="self-play: each of the first four battles a trained seat's hero starts "
+                                      "against a neutral stack and loses costs this much (heroes.defeats)")
+            command.add_argument("--stack-sizes", action="store_true",
+                                 help="show the policy each visible neutral stack's size band, as its hover text "
+                                      "names it (needs an engine that can; start from a checkpoint whose band "
+                                      "inputs are zero, tools/experiments/stack_size_parent.py)")
         command.add_argument("--backend", choices=("mlx", "torch"), help="PPO backend (default mlx)")
         command.add_argument("--state", type=_path, help="folder for checkpoints and the log")
         command.add_argument("--legacy", type=_path, help="folder of the previous pipeline, imported once")
@@ -137,15 +218,20 @@ def main(argv=None):
         command.add_argument("--game-data", type=_path, help="folder holding the original game's Data")
         command.add_argument("--game-map", type=_path, help="map both seats play")
     arguments = parser.parse_args(argv)
+    if getattr(arguments, "mirror_blue", False) and getattr(arguments, "seat_relative", False):
+        parser.error("choose --mirror-blue or --seat-relative, not both")
     try:
         config = _config(arguments)
     except ValueError:
         parser.error("--windows-per-minibatch, --windows-per-game and --epochs must be at least 1, "
                      "--games-per-minibatch at least 0, --windows-per-game must divide --windows-per-minibatch, "
-                     "--learning-rate and --target-kl must be positive, --value-trunk and --gae-lambda from 0 to 1, "
+                     "--learning-rate and --target-kl must be positive, --value-trunk, --gae-lambda and --day-lambda "
+                     "from 0 to 1, --day-discount and --win-discount above 0 to 1, "
                      "--momentum from 0 to below 1, the window "
-                     "counts do not go with --games-per-minibatch or --target-kl, and the daily budgets "
-                     "--stack-moves, --windows and --decisions must be at least 1")
+                     "counts do not go with --games-per-minibatch or --target-kl, the daily budgets "
+                     "--stack-moves, --windows and --decisions must be at least 1, --parity-bonus takes a "
+                     "positive weight with three positive --parity-scales, and --defeat-penalty a positive weight, "
+                     "in self-play")
     if arguments.command == "train" and arguments.games < 1:
         parser.error("games must be positive")
     if config.workers < 1 or (config.games_per_update is not None and config.games_per_update < 1):

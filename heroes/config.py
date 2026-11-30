@@ -33,6 +33,11 @@ PUBLISHED_CHECKPOINT = REPOSITORY / "checkpoints" / "update-002025.pt"
 # for the value's sake. Journal, 2026-11-22.
 WHOLE_GAMES_MLX_PPO = PPOConfig(games_per_minibatch=10, epochs=1, learning_rate=1e-3, target_kl=0.01,
                                 value_trunk=0.0, momentum=0.0)
+# Against the built-in opponent, a game whose engine sends nothing for this long fails, and its job is played again
+# (train.Batch). Nullkiller can deadlock its client: when a turn of its own begins while its previous turn is still
+# ending, the engine stops for good and never ends the game (journal, 2026-11-29). The longest whole game of the
+# first round against it, 366 days, took 166 s.
+OPPONENT_IDLE_SECONDS = 120.0
 
 
 def _artifacts():
@@ -65,6 +70,12 @@ class Config:
     # Practice games: a file listing start positions (heroes/starts.py). Every game then begins from one of
     # them, the training map with the heroes elsewhere, instead of from the training map as it is.
     starts: Path | None = None
+    # Show blue the map mirrored left to right, so both seats see it from red's side (Engine.mirrored). Needs an
+    # engine that can mirror, and a map whose two sides mirror each other for the seats to see the same world.
+    mirror_blue: bool = False
+    # Instead: in each game, show the seats whose main town stands right of the map's middle the map mirrored left to
+    # right, so every seat sees its own start on the left (Engine.seat_relative). For maps without mirrored sides.
+    seat_relative: bool = False
 
     # What a game is trained on.
     both_seats: bool = False  # train on the opponent seat's experience too: two trajectories per game
@@ -72,6 +83,32 @@ class Config:
     # Start this run's updates with a new Adam optimizer instead of the checkpoint's. A checkpoint keeps the
     # moments of the update that made it; they fit that update's steps (its minibatch, its rate) and no other's.
     new_optimizer: bool = False
+    # Against the engine's built-in opponent instead of self-play (journal, 2026-11-29): the policy plays one seat,
+    # alternating by game, and the engine's Nullkiller at Pawn the other; only the policy's seat is trained on.
+    opponent: str | None = None
+    # With an opponent: the engine records its army requests (heroes.teacher), and the update adds an imitation
+    # term on those our interface can make. ``imitation`` gives its weight, relative to the PPO gradient's norm,
+    # for the first, second, ... update after ``imitation_start`` (the update the run's lineage started from);
+    # beyond the list, and without a teacher, the weight is 0.
+    teacher: bool = False
+    imitation: tuple = ()
+    imitation_start: int | None = None
+    # The engine's battle record in every game (Engine.battle_record): its start-of-day lines give each seat's and
+    # its opponent's whole armies on days 7, 14 and 28, which the log keeps as ``parity`` (heroes.parity). The
+    # policy is never shown it. With ``parity_bonus`` above 0, each trained seat also gets ``parity_bonus × min(1,
+    # its own whole army / the day's scale)`` on each of those days, ``parity_scales`` giving one reference army per
+    # day (journal, 2026-11-30). 0, the default, leaves the rewards as they are.
+    battle_record: bool = False
+    parity_bonus: float = 0.0
+    parity_scales: tuple = ()
+    # With ``defeat_penalty`` above 0, each of the first four battles a trained seat's hero starts against a neutral
+    # stack and loses costs that much, from the seat's own event tally (heroes.defeats; journal, 2026-11-30).
+    # Self-play only; 0, the default, leaves the rewards as they are.
+    defeat_penalty: float = 0.0
+    # Every visible neutral stack shows the policy its size band (Engine.stack_sizes; temporary restriction "No
+    # neutral stack size"). A checkpoint shown bands for the first time starts with those inputs' weights at zero
+    # (tools/experiments/stack_size_parent.py).
+    stack_sizes: bool = False
 
     # How the policy learns.
     games_per_update: int | None = None  # one update after all requested games unless a batch size is set
@@ -79,5 +116,14 @@ class Config:
     ppo: PPOConfig = PPOConfig()
     initial_checkpoint: Path | None = None  # use when the chosen state has no saved checkpoint
 
+    def imitation_weight(self, update):
+        """The imitation term's weight in ``update``: 0 without a teacher or beyond the schedule."""
+        if not self.teacher or self.imitation_start is None:
+            return 0.0
+        index = update - self.imitation_start - 1
+        return float(self.imitation[index]) if 0 <= index < len(self.imitation) else 0.0
+
     def engine(self):
-        return Engine(self.vcmi, self.game_data, self.game_map, replay_ledger=self.keep_game_files)
+        return Engine(self.vcmi, self.game_data, self.game_map, replay_ledger=self.keep_game_files,
+                      mirrored=(1,) if self.mirror_blue else (), seat_relative=self.seat_relative,
+                      battle_record=self.battle_record, stack_sizes=self.stack_sizes)

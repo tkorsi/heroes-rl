@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import marshal
 
+from .. import mechanics
 from ..game import contract
 
 # Payload fields of each record kind, besides ``kind`` and ``day``.
@@ -142,6 +143,16 @@ class Producer:
         self.history = contract.PlayerHistory(episode, player, schema=self.profile.history_schema)
         self.ready = False
         self.gold_mine_captures = 0
+        # What the seat met and did on the map, for evaluation reports (heroes/mechanics.py): (day, event or action,
+        # town panel) for its visible events and its construct, recruit and hire actions, an action with the town panel
+        # of the decision it answered; and the first day an opponent's town was in its view. native.cpp's event_log
+        # gives the same from a native producer.
+        self.event_log = []
+        self.army_log = {}  # decision frame -> its army action's entry (heroes.mechanics.army_entry), with its result
+        self.enemy_town_seen = None
+        self.town_captures = []  # days a town the seat had seen as an opponent's was first shown as its own
+        self._towns = {}  # a town's handle -> whether it was last shown as an opponent's
+        self._scanned = None  # the objects scanned last: the views of an unchanged map share them
         self.terminal = None  # this seat's "win" or "loss" once the engine sent it
         self.decision_ids = {}  # engine decision id -> frame sequence number
         self.current_id = None
@@ -216,6 +227,16 @@ class Producer:
             frame = contract._decode_frame_record(raw, observation, offers)
             self.history.append(frame)
             appended.append(frame)
+            if frame.observation is not None and frame.observation.objects is not self._scanned:
+                self._scanned = frame.observation.objects
+                for item in self._scanned:
+                    if item.kind == mechanics.TOWN:
+                        opponent = item.owner == "opponent"
+                        if opponent and self.enemy_town_seen is None:
+                            self.enemy_town_seen = frame.day
+                        if self._towns.get(item.handle) and item.owner == "self":
+                            self.town_captures.append(frame.day)
+                        self._towns[item.handle] = opponent
             if record_kind == "view":
                 self.view = frame.observation
             elif record_kind == "decision":
@@ -223,9 +244,14 @@ class Producer:
                 self.current_id = native_id
             elif record_kind in ("result", "superseded"):
                 self.current_id = None
+                entry = self.army_log.get(frame.decision_seq) if record_kind == "result" else None
+                if entry is not None:
+                    entry["accepted"], entry["status"] = bool(frame.result.accepted), frame.result.status
             elif record_kind == "terminal":
                 self.terminal = frame.outcome
-            elif record_kind == "event" and frame.event.kind == "notice":
+            if record_kind == "event":
+                self.event_log.append((frame.day, frame.event, None))
+            if record_kind == "event" and frame.event.kind == "notice":
                 notice = frame.event.notice
                 # CGMine::flagMine sends this notice to the player taking ownership.
                 if (notice.display_mode == "auto" and len(notice.text) == 1
@@ -253,7 +279,16 @@ class Producer:
     def submitted(self, action):
         """Record an answer after it was written to the socket."""
         self._check_answer(action)  # what response() checks; its message was built and sent already
-        return self.history.emit("submitted", action=action, decision_seq=self.history.decision.seq)
+        decision = self.history.decision
+        frame = self.history.emit("submitted", action=action, decision_seq=decision.seq)
+        if action.kind in mechanics.LOGGED_ACTIONS:
+            window = decision.observation.window if decision.observation is not None else None
+            self.event_log.append((frame.day, action, getattr(window, "town_panel", None)))
+        if action.kind in mechanics.ARMY_ACTIONS:
+            entry = mechanics.army_entry(frame.day, action, decision.observation)
+            if entry is not None:
+                self.army_log[decision.seq] = entry
+        return frame
 
 
 class NativeFailure(ValueError):

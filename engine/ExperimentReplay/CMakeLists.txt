@@ -7,7 +7,7 @@ if(ENABLE_CLIENT)
 	target_sources(vcmireplay PRIVATE ContextualReplay.cpp ContextualReplay.h ReplayClientHost.cpp
 		../AI/ExplorerRL/ExplorerRL.cpp ../AI/ExplorerRL/SocketPolicyTransport.cpp ../AI/ExplorerRL/Contextual.cpp ../AI/ExplorerRL/Capabilities.cpp
 		../AI/ExplorerRL/ContextualEvidence.cpp ../AI/ExplorerRL/TownEconomy.cpp
-		../AI/ExplorerRL/TownRecruitment.cpp ../AI/ExplorerRL/Tavern.cpp ../AI/ExplorerRL/ArmyOperations.cpp ../AI/ExplorerRL/Exchange.cpp ../AI/ExplorerRL/Dialog.cpp ../AI/ExplorerRL/DialogContext.cpp ../AI/ExplorerRL/TownTransfer.cpp ../AI/ExplorerRL/Notice.cpp
+		../AI/ExplorerRL/TownRecruitment.cpp ../AI/ExplorerRL/Tavern.cpp ../AI/ExplorerRL/ArmyOperations.cpp ../AI/ExplorerRL/Exchange.cpp ../AI/ExplorerRL/Dialog.cpp ../AI/ExplorerRL/DialogContext.cpp ../AI/ExplorerRL/TownTransfer.cpp ../AI/ExplorerRL/Teacher.cpp ../AI/ExplorerRL/Notice.cpp
 		../AI/ExplorerRL/KnowledgePlanner.cpp)
 	target_link_libraries(vcmireplay PRIVATE vcmiclientcommon)
 	target_compile_definitions(vcmireplay PRIVATE HEROES_CONTEXTUAL_REPLAY=1)
@@ -15,6 +15,13 @@ endif()
 target_include_directories(vcmireplay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 vcmi_set_output_dir(vcmireplay "")
 enable_pch(vcmireplay)
+
+# Writes a map made by VCMI's random map generator from a seed and options; starts no game.
+add_executable(vcmimapgen StdInc.cpp StdInc.h MapGenMain.cpp)
+target_link_libraries(vcmimapgen PRIVATE vcmi)
+target_include_directories(vcmimapgen PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+vcmi_set_output_dir(vcmimapgen "")
+enable_pch(vcmimapgen)
 
 if(ENABLE_CLIENT)
 	# Asset-free regression using actual client/network shutdown and TBB tasks.

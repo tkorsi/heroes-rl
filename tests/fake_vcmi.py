@@ -25,6 +25,38 @@ The script is the JSON in ``FAKE_VCMI``:
   repeat_map  true for an engine that ignores EXPLORER_RL_REPEATED_MAP=0 and
            EXPLORER_RL_TILE_CHANGES=1 and sends tiles and objects in every
            view (default false)
+  events   true for map events while turns end: on day 1 red's hero beats a
+           neutral guard, on day 2 it walks into blue's town unopposed and blue
+           loses a battle it was attacked in; blue's town shows on the map from
+           day 2 (default false)
+  captured true with events for blue's town to be red's from day 3 on, as each
+           seat is shown it (default false)
+  defeats  true with events: blue's hero also attacks a neutral stack on day 1
+           and loses, and red's on day 3 (default false)
+  native_winner  the seat the engine's native end-of-game lines name as the
+           winner of a game against the built-in opponent (default: winner)
+  teacher  the lines the engine's army teacher recorder writes for the
+           built-in opponent (engine patch 0035) when told EXPLORER_RL_TEACHER=1,
+           as JSON objects (default: none)
+  client_log  lines written to VCMI_Client_log.txt in the log location, such
+           as the built-in opponent's turn lines (default: none)
+
+Told EXPLORER_RL_BATTLE_RECORD=1, each seat writes the engine's battle record
+(ExplorerRL's BattleRecord.cpp) for its scripted battles to
+battles-p<player>.jsonl in VCMI_EXPERIMENT_DIR: a "start" and an "end" line per
+battle, in the record's shape, with fixed armies, and at the start of days 7, 14
+and 28, before either seat decides, a "day" line with both players' whole
+armies: red's heroes 1000 + 100 per day, blue's 800 + 150, a garrison of 100
+each, so red is behind from day 5 on.
+
+A full map (``map``) with ``"stacks": true`` also shows two neutral stacks
+(object kind 54). Told EXPLORER_RL_STACK_SIZE=1, a full map always shows them,
+with their size bands, which change with the day.
+
+With EXPLORER_RL_BUILTIN_OPPONENT=Nullkiller and one seat in
+EXPLORER_RL_PLAYERS, only that seat connects and decides; the other seat's
+turns pass without a word, and the game ends with the seat's terminal and the
+log lines of the engine's built-in evaluation (engine patch 0023).
 
 Like the engine it sends a view whenever what the seat sees has changed, and
 then the decision; told EXPLORER_RL_DECISION_OBSERVATION=0, the decision
@@ -50,6 +82,8 @@ SCRIPT = {"days": 3, "winner": 0, "end": "natural", **json.loads(os.environ.get(
 CONFIG = (Path(os.environ["VCMI_USER_DATA_DIR"]) / "config" if "VCMI_USER_DATA_DIR" in os.environ
           else Path(os.environ["XDG_CONFIG_HOME"]) / "vcmi")
 EPISODE = os.environ["EXPLORER_RL_EPISODE"]
+PLAYERS = tuple(int(player) for player in os.environ["EXPLORER_RL_PLAYERS"].split(","))
+BUILTIN = os.environ.get("EXPLORER_RL_BUILTIN_OPPONENT")
 PROFILE = c.profile_for(os.environ["EXPLORER_RL_INTERFACE"])
 ARMIES = os.environ.get("EXPLORER_RL_ARMY_INFORMATION")
 OBSERVATION = c.Observation((2, 2, 1), (c.Tile((0, 0, 0), 1, 0, False, False),), (), (0,) * 7, (), (),
@@ -64,15 +98,41 @@ TILES = SIDE and tuple(c.Tile((x, y, 0), 1 + (x * 7 + y * 3) % 5, int((x + 2 * y
                        for y in range(SIDE) for x in range(SIDE))
 
 
+EVENTS = SCRIPT.get("events", False)
+CAPTURED = SCRIPT.get("captured", False)
+DEFEATS = SCRIPT.get("defeats", False)
+BATTLES = os.environ.get("EXPLORER_RL_BATTLE_RECORD") == "1"
+BANDS = os.environ.get("EXPLORER_RL_STACK_SIZE") == "1"
+
+
+def battle_side(relation, strength, hero=None):
+    """One side of a start line of the battle record, with one stack of the given strength."""
+    return {"id": 50 + strength % 7, "object": 34 if hero else 54, "subtype": 0, "owner": 0 if relation == "self" else 255,
+            "relation": relation, "kind": "hero" if hero else "neutral",
+            "stacks": [{"slot": 0, "creature": 1, "count": strength // 10, "ai_value": 10, "morale": 0, "luck": 0}],
+            "army_strength": strength, "hero": hero}
+
+
 def observation(day, player):
     """What the seat sees on ``day``: the fixed view, or a full map with wandering objects."""
     if not SIDE:
+        if EVENTS and day >= 2:  # blue's town, as each seat is told whose it is
+            red_holds = CAPTURED and day >= 3
+            town = c.ObjectView("town-blue", (0, 0, 0), 98, 0,
+                                ("self" if player == 0 else "opponent") if red_holds else
+                                ("opponent" if player == 0 else "self"))
+            return c.Observation((2, 2, 1), OBSERVATION.tiles, (town,), (0,) * 7, (), (),
+                                 army_information=ARMIES, own_armies=() if ARMIES else None)
         return OBSERVATION
     moved = 0 if STILL else day
     objects = tuple(c.ObjectView(f"object-{index}", ((index * 5 + moved * (index % 3) + player) % SIDE,
                                                       (index * 11 + (moved * (index % 4)) // 2) % SIDE, 0),
                                  10 + index % 7, index % 4, ("self", "opponent", "neutral")[index % 3])
                     for index in range(14))
+    if BANDS or SCRIPT.get("stacks"):  # two neutral stacks; their size bands change with the day
+        objects += tuple(c.ObjectView(f"stack-{index}", ((index * 7 + 3) % SIDE, (index * 3 + 5) % SIDE, 0), 54,
+                                      30 + index, "neutral", 1 + (day + 4 * index) % 9 if BANDS else None)
+                         for index in range(2))
     resources = (1000 * day % 20011, day % 17, day % 13, (day + player) % 11, day % 7, day % 5, day % 3)
     tiles = TILES
     if FLICKER:  # the tiles at two places that move with the day are blocked
@@ -96,6 +156,45 @@ class Seat:
         self.send("ready", **ready)
         self.batch = []
         self.seen = None  # (observation, day) of the last view sent
+        self.battles = 0  # battle starts recorded
+        self.record = (Path(os.environ["VCMI_EXPERIMENT_DIR"]) / f"battles-p{player}.jsonl").open("w") if BATTLES else None
+
+    def day_line(self, day):
+        """The battle record's line at the start of a measured day, when the engine was told to record battles."""
+        if self.record is None or day not in (7, 14, 28):
+            return
+        totals = [{"player": player, "heroes": 1, "towns": 1, "hero_army_strength": base,
+                   "hero_total_strength": base + step * day, "garrison_strength": 100}
+                  for player, base, step in ((0, 1000, 100), (1, 800, 150))]
+        line = {"kind": "day", "player": self.player, "day": day, "first_player": 0, "totals": totals}
+        self.record.write(json.dumps(line, separators=(",", ":")) + "\n")
+        self.record.flush()
+
+    def battle_line(self, day, event):
+        """The battle record's line for a scripted battle event, when the engine was told to record battles."""
+        if self.record is None or event.kind not in ("battle_start", "battle_complete"):
+            return
+        if event.kind == "battle_start":
+            self.battles, self.side = self.battles + 1, event.side
+        # The seat's hero by its handle: the attacker's army and hero come first, then the defender's.
+        handles = [None, "hero-own", None, None] if self.side == "attacker" else [None, None, None, "hero-own"]
+        if event.kind == "battle_start":
+            own = battle_side("self", 800, {"id": 7, "level": 3, "attack": 2, "defense": 2, "army_strength": 800,
+                                            "total_strength": 880})
+            other = battle_side("neutral", 300) if self.side == "attacker" else battle_side(
+                "opponent", 2400, {"id": 9, "level": 6, "attack": 4, "defense": 3, "army_strength": 2400, "total_strength": 2900})
+            line = {"kind": "start", "player": self.player, "battle_id": self.battles, "day": day, "side": self.side,
+                    "tile": [0, 0, 0], "terrain": 1, "battlefield": 0, "siege": None,
+                    "sides": [own, other] if self.side == "attacker" else [other, own],
+                    "totals": [{"player": player, "heroes": 1, "towns": 1, "hero_army_strength": 800,
+                                "hero_total_strength": 880, "garrison_strength": 100} for player in (0, 1)],
+                    "ordinal": self.battles, "delivered": True, "tile_shown": [0, 0, 0], "handles": handles}
+        else:
+            winner = self.side if event.won else ("defender" if self.side == "attacker" else "attacker")
+            line = {"kind": "end", "battle_id": self.battles, "ordinal": self.battles, "day": day, "result": "normal",
+                    "winner": winner, "won": event.won, "casualties": [[], []], "experience": [0, 0], "handles": handles}
+        self.record.write(json.dumps(line, separators=(",", ":")) + "\n")
+        self.record.flush()
 
     def send(self, kind, **fields):
         message = {"protocol_version": PROFILE.protocol, "type": kind, "episode": EPISODE, "player": self.player, **fields}
@@ -147,15 +246,48 @@ class Seat:
         return decision.seq
 
 
+def scripted_events(day, player):
+    """The map events of the ``events`` script for this seat while its turn of ``day`` ends."""
+    found = []
+    if player == 0 and day == 1:
+        found = [c.VisibleEvent("visit", subject="guard", object_kind=54, object_subtype=0, owner="neutral"),
+                 c.VisibleEvent("battle_start", side="attacker"), c.VisibleEvent("battle_complete", won=True)]
+    if player == 0 and day == 2:
+        found = [c.VisibleEvent("visit", subject="town-blue", object_kind=98, object_subtype=0, owner="opponent")]
+    if player == 1 and day == 2:
+        found = [c.VisibleEvent("battle_start", side="defender"), c.VisibleEvent("battle_complete", won=False)]
+    if DEFEATS and (player, day) in ((1, 1), (0, 3)):  # a neutral stack the seat's hero attacks and loses to
+        found += [c.VisibleEvent("visit", subject="stack", object_kind=54, object_subtype=7, owner="neutral"),
+                  c.VisibleEvent("battle_start", side="attacker"), c.VisibleEvent("battle_complete", won=False)]
+    return found
+
+
 def main():
     if not (CONFIG / "settings.json").is_file() or not Path(sys.argv[sys.argv.index("--logLocation") + 1]).is_dir():
         sys.exit("Headless game start failed: no profile at " + str(CONFIG))
     if SCRIPT["end"] == "abort" or "abort_from" in SCRIPT and int(EPISODE) >= SCRIPT["abort_from"]:
         print("Headless game start failed: scripted", flush=True)
         sys.exit(134)
-    seats = [Seat(0), Seat(1)]
+    if (BUILTIN is not None and (BUILTIN != "Nullkiller" or PLAYERS not in ((0,), (1,)))
+            or BUILTIN is None and PLAYERS != (0, 1)):
+        print("Experiment failure: Built-in evaluation requires one explicit v7/v8 ExplorerRL seat and Nullkiller",
+              flush=True)
+        sys.exit(134)
+    if os.environ.get("EXPLORER_RL_TEACHER") == "1":
+        if BUILTIN is None:
+            print("Experiment failure: EXPLORER_RL_TEACHER=1 records only the built-in opponent", flush=True)
+            sys.exit(134)
+        record = Path(os.environ["VCMI_EXPERIMENT_DIR"]) / f"teacher-p{1 - PLAYERS[0]}.jsonl"
+        record.write_text("".join(json.dumps(line, separators=(",", ":")) + "\n"
+                                  for line in SCRIPT.get("teacher", ())))
+    if "client_log" in SCRIPT:
+        log_location = Path(sys.argv[sys.argv.index("--logLocation") + 1])
+        (log_location / "VCMI_Client_log.txt").write_text("".join(line + "\n" for line in SCRIPT["client_log"]))
+    seats = [Seat(player) for player in PLAYERS]
     day = 1
     while True:
+        for seat in seats:  # the start of the day: before the first seat's turn
+            seat.day_line(day)
         for seat in seats:
             seq = seat.decide(day)
             last = SCRIPT["end"] == "closure" and day == SCRIPT["days"] and seat.player == 1
@@ -164,6 +296,10 @@ def main():
             else:
                 seat.emit("issued", decision_seq=seq, command_index=0)
                 seat.emit("acknowledged", decision_seq=seq, command_index=0, accepted=True)
+                if EVENTS:
+                    for event in scripted_events(day, seat.player):
+                        seat.emit("event", day=day, event=event)
+                        seat.battle_line(day, event)
                 seat.emit("result", decision_seq=seq, result=c.Result("turn_ended", True))
             seat.flush()
         if SCRIPT["end"] == "crash" and day == 2:
@@ -179,7 +315,14 @@ def main():
         seat.emit("terminal", outcome="win" if won else "loss")
         seat.flush()
         print(f"Experiment player {seat.player} {'won' if won else 'lost'}. Terminal received.", flush=True)
-    print("Experiment self-play complete. Ending game.", flush=True)
+    if BUILTIN is not None:
+        for player in (0, 1):
+            won = player == SCRIPT.get("native_winner", SCRIPT["winner"])
+            print(f"Experiment native player {player} {'won' if won else 'lost'}. Terminal callbacks complete.",
+                  flush=True)
+        print("Experiment built-in evaluation complete. Ending game.", flush=True)
+    else:
+        print("Experiment self-play complete. Ending game.", flush=True)
     for seat in seats:
         seat.socket.shutdown(socket.SHUT_WR)
 

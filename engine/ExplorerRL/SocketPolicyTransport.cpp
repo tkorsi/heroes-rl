@@ -136,6 +136,11 @@ bool appendJson(std::string & out, const JsonNode & node)
 
 const char explorer_rl_json::RAW_JSON_MARK[] = "\x01raw-json\x01";
 
+bool explorer_rl_json::appendLine(std::string & out, const JsonNode & node)
+{
+	return appendJson(out, node);
+}
+
 bool explorer_rl_json::appendMerged(std::string & out, const JsonNode & first, const JsonNode & second)
 {
 	if(first.getType() != JsonNode::JsonType::DATA_STRUCT || (second.getType() != JsonNode::JsonType::DATA_STRUCT && !second.isNull()))

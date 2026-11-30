@@ -36,7 +36,7 @@ import traceback
 import torch
 
 from . import checkpoint
-from .actor import Game, Job, compact_recipe, compile_recipe, play
+from .actor import Game, Job, compact_recipe, compile_recipe, play, play_builtin
 from .engine.env import COLORS, Env, NativeEnv
 from .learner.ppo import WINDOW_REPEAT_PENALTY
 from .model.policy import weights_sha256
@@ -91,16 +91,39 @@ def update_function(config):
 
 # -- actor processes -----------------------------------------------------------
 
+FAILED_GAMES = "failed-games"  # under the state folder: the engine folders of failed games, kept for diagnosis
+
+
+def _keep_failed(directory, folder):
+    """Move a failed game's engine folder into ``folder``: its logs, and a hung engine's stacks, tell why it failed."""
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        kept = folder / directory.name
+        shutil.rmtree(kept, ignore_errors=True)
+        directory.rename(kept)
+    except OSError:
+        pass  # nothing to keep (an actor error before the engine started), or it is removed as before
+
+
 def _play_job(env, model, job, config, report):
     directory = config.state / ("kept-games" if config.keep_game_files else "games") / f"game-{job.number:07d}"
     shutil.rmtree(directory, ignore_errors=True)
     started = time.monotonic()
+    game = None
     try:
         try:
             # The update by whole games reads arrays; an actor then records for it alone and keeps no frames.
             record = config.backend == "mlx" and ("arrays" if config.ppo.games_per_minibatch is not None else True)
-            game = play(env, model, job, directory, guard=config.guard, on_progress=report,
-                        both_seats=config.both_seats, record=record)
+            if config.opponent is not None:
+                game = play_builtin(env, model, job, directory, guard=config.guard, on_progress=report,
+                                    record=record, teacher=config.teacher)
+                if config.teacher:
+                    _teacher_examples(game, model, job, directory, config)
+            else:
+                game = play(env, model, job, directory, guard=config.guard, on_progress=report,
+                            both_seats=config.both_seats, record=record,
+                            parity=(config.parity_bonus, config.parity_scales) if config.battle_record else None,
+                            defeat_penalty=config.defeat_penalty)
             if config.backend == "mlx":
                 compiling = time.monotonic()
                 for trajectory in game.trajectories:
@@ -125,7 +148,22 @@ def _play_job(env, model, job, config, report):
         return game
     finally:  # also when the actor is told to stop in the middle of the game
         if not config.keep_game_files:
+            if game is not None and game.status == "failed":
+                _keep_failed(directory, config.state / FAILED_GAMES)
             shutil.rmtree(directory, ignore_errors=True)
+
+
+def _teacher_examples(game, model, job, directory, config):
+    """The built-in opponent's army requests of a finished game, as examples when this update learns from them."""
+    from . import teacher
+    try:
+        rows = teacher.read(teacher.record_path(directory, 1 - job.learner))
+        examples, report = teacher.examples(rows, model, interface=config.engine().interface, guard=config.guard,
+                                            episode=f"{job.number}", compile_examples=job.teacher)
+        game.teacher = tuple(examples) if job.teacher else ()
+        game.teacher_report = report.as_dict()
+    except Exception:
+        game.teacher_report = {"error": traceback.format_exc(limit=4)}
 
 
 def _end_with_trainer(trainer):
@@ -151,7 +189,8 @@ def worker(config, pipe, trainer):
     threading.Thread(target=_end_with_trainer, args=(trainer,), daemon=True).start()
     engine = config.engine()
     # Native seats play exactly as the Python ones do; they record only the arrays of the update by whole games.
-    native_seats = (config.backend == "mlx" and config.ppo.games_per_minibatch is not None and NativeEnv.usable(engine))
+    native_seats = (config.backend == "mlx" and config.ppo.games_per_minibatch is not None and config.opponent is None
+                    and NativeEnv.usable(engine))
     env = (NativeEnv if native_seats else Env)(engine, config.limits)
     model = loaded = weights = None
 
@@ -377,7 +416,7 @@ class Display:
         learner = COLORS[game.job.learner].title()
         gold = "?"
         if game.gold_mine_captures is not None:
-            red, blue = game.gold_mine_captures
+            red, blue = (value or 0 for value in game.gold_mine_captures)  # one seat against the built-in opponent
             total = red + blue
             gold = "-" if total == 0 else "Red" if red else "Blue"
             if total > 1:
@@ -426,6 +465,10 @@ class Batch:
         self.seeds = seeds  # a ``random.Random`` that gives the games' seeds, for runs that must play the same games
         self.starts = starts  # practice games: the start positions a game's own is drawn from (``heroes.starts``)
         self.began = {}  # game number -> the name of its start position
+        # Against the built-in opponent a failed game's job is played once more under a new number, with its seeds,
+        # map and seat, so that runs drawing the same seeds keep playing the same jobs (journal, 2026-11-29).
+        self.retry, self.retried = deque(), set()
+        self.drawn = 0  # the new jobs drawn so far, retries not counted
         self.games, self.tally, self.started = [], {"red": 0, "blue": 0, "truncated": 0, "failed": 0}, time.monotonic()
 
         self.days_played = 0
@@ -447,15 +490,26 @@ class Batch:
         while pool.idle and len(games) + len(pool.busy) < self.target:
             number = next(self.numbers)
             self.log.write("job", number=number)  # before the game exists, so its number is never handed out twice
+            if self.retry:
+                job, start = self.retry.popleft()
+                if start is not None:
+                    self.began[number] = start
+                pool.submit(path, replace(job, number=number))
+                continue
             if self.seeds is None:
                 job = Job(number, secrets.randbelow(2**31 - 1) + 1, number % 2,
                           (secrets.randbits(62), secrets.randbits(62)))
             else:
-                job = Job(number, self.seeds.randrange(1, 2**31 - 1), number % 2,
+                # The seat alternates with the job's place among the drawn seeds, not with its number: a job played
+                # again takes a number of its own, and runs drawing the same seeds must give each seat the same games.
+                job = Job(number, self.seeds.randrange(1, 2**31 - 1), self.drawn % 2,
                           (self.seeds.getrandbits(62), self.seeds.getrandbits(62)))
+            self.drawn += 1
             if self.starts is not None:  # drawn after the seeds: a run without start positions draws what it drew
                 self.began[number], file, days = self.starts.choose(self.seeds)
                 job = replace(job, game_map=file, max_days=days)
+            if self.config.opponent is not None and self.config.imitation_weight(self.update) > 0:
+                job = replace(job, teacher=True)
             pool.submit(path, job)
         message = pool.next(timeout)
         if message is None:
@@ -475,16 +529,31 @@ class Batch:
                        training_rewards={seat: t.reward for seat, t in seat_trajectories.items()},
                        window_repeats={seat: len(t.window_repeat_indices) for seat, t in seat_trajectories.items()},
                        window_penalties={seat: t.window_penalty for seat, t in seat_trajectories.items()},
+                       **({} if game.parity is None else {
+                           "parity": game.parity,
+                           "parity_bonuses": {seat: round(sum(bonus for _, bonus in t.bonuses), 6)
+                                              for seat, t in seat_trajectories.items()}}),
                        gold_mine_captures=(dict(zip(COLORS, game.gold_mine_captures))
                                            if game.gold_mine_captures is not None else None),
+                       **({} if game.mechanics is None else {"mechanics": dict(zip(COLORS, game.mechanics))}),
+                       **({} if not self.config.defeat_penalty else {"defeats": game.defeats}),
                        choices=list(game.choices), samples=samples, seconds=round(game.seconds, 1),
                        compile_seconds=round(game.compile_seconds, 1), update=self.update,
                        weights=game.weights, detail=game.detail,
-                       **({} if self.starts is None else {"start": self.began.pop(game.job.number, None)}),
-                       **({} if game.job.max_days is None else {"max_days": game.job.max_days}))
+                       **({} if self.starts is None else {"start": self.began.get(game.job.number)}),
+                       **({} if game.job.max_days is None else {"max_days": game.job.max_days}),
+                       **({} if self.config.opponent is None else {"opponent": self.config.opponent,
+                                                                   "engine": game.engine}),
+                       **({} if game.teacher_report is None else {"teacher": game.teacher_report,
+                                                                  "teacher_examples": len(game.teacher)}))
+        start = self.began.pop(game.job.number, None)
         self.display.game(game, samples)
         if not game.trajectories:
             tally["failed"] += 1
+            key = (game.job.engine_seed, tuple(game.job.policy_seeds))
+            if self.config.opponent is not None and key not in self.retried:
+                self.retried.add(key)
+                self.retry.append((game.job, start))
             if tally["failed"] > self.target or (not games and tally["failed"] >= max(3, self.config.workers)):
                 raise RuntimeError(f"{tally['failed']} games failed, the last one with {game.reason}:\n{game.detail}\n"
                                    f"Every failed game is in {self.config.state / 'log.jsonl'}.")
@@ -494,6 +563,22 @@ class Batch:
             # A day cutoff is delivered on the first request of the following day.
             self.days_played += min(game.day, game.job.max_days or self.config.limits.max_days)
         return True
+
+
+def _teacher_audit(batch, examples, imitation):
+    """The round's teacher record in counts: what the opponent asked, what could be made, what is trained on."""
+    from collections import Counter
+    totals = {name: Counter() for name in ("requests", "unrepresentable", "categories", "dropped")}
+    written = labels = 0
+    for game in batch:
+        report = game.teacher_report or {}
+        for name, counter in totals.items():
+            counter.update(report.get(name) or {})
+        written += report.get("examples", 0)
+        labels += report.get("labels", 0)
+    return {"lambda": imitation, **{name: dict(counter) for name, counter in totals.items()},
+            "examples_valid": written, "labels_valid": labels, "examples_used": len(examples),
+            "labels_used": sum(example.labels for example in examples)}
 
 
 def collect(pool, config, path, target, numbers, update, display, log, batch=None, seeds=None, starts=None):
@@ -564,7 +649,12 @@ def _train(config, games, update_policy, fresh, out, seed=None):
               game_map=str(config.game_map), window_repeat_penalty=WINDOW_REPEAT_PENALTY,
               ppo=config.ppo.to_dict(), limits=asdict(config.limits), guard=config.guard,
               both_seats=config.both_seats, weights=weights_sha256(state.model), seed=seed,
-              new_optimizer=config.new_optimizer,
+              new_optimizer=config.new_optimizer, mirror_blue=config.mirror_blue, seat_relative=config.seat_relative,
+              opponent=config.opponent, teacher=config.teacher, imitation=list(config.imitation),
+              imitation_start=config.imitation_start, battle_record=config.battle_record,
+              stack_sizes=config.stack_sizes,
+              parity_bonus=config.parity_bonus, parity_scales=list(config.parity_scales),
+              defeat_penalty=config.defeat_penalty,
               **({} if starts is None else {"starts": starts.shares(), "starts_file": str(config.starts)}))
     # Failed and discarded games keep their numbers, so a number never names two games.
     numbers = itertools.count(max(state.progress["games"], log.last_game) + 1)
@@ -604,8 +694,18 @@ def _train(config, games, update_policy, fresh, out, seed=None):
                      "window_memory_weight_before": state.model.window_memory.weight.item(),
                      "played_with": sorted({str(game.weights) for game in batch}), "trajectories": len(trajectories),
                      "trajectory_samples": sum(len(trajectory.decisions) for trajectory in trajectories)}
+            # Against the built-in opponent with a teacher: the round's examples of its army requests, kept apart from
+            # the trajectories, and the imitation term's weight in this update (Config.imitation_weight).
+            imitation = config.imitation_weight(update)
+            examples = [example for game in batch for example in game.teacher] if imitation > 0 else []
+            if config.teacher:
+                audit["teacher"] = _teacher_audit(batch, examples, imitation)
+            extra = {"teacher": examples, "imitation": imitation} if examples else {}
             report = update_policy(state.model, state.optimizer, trajectories,
-                                   config=config.ppo, generator=state.generator, progress=progress)
+                                   config=config.ppo, generator=state.generator, progress=progress, **extra)
+            del examples
+            if getattr(report, "imitation", None) is not None:
+                audit["imitation"] = report.imitation
             del trajectories
             updated = time.monotonic()
             audit.update(weights_after=weights_sha256(state.model), adam_steps_after=_adam_steps(state.optimizer),

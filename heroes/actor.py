@@ -28,6 +28,7 @@ class Job:
     policy_seeds: tuple  # sampling seed of each seat
     game_map: str | None = None  # this game alone begins from another map file: a start position (``heroes.starts``)
     max_days: int | None = None  # this game alone is stopped after another day than the run's limit
+    teacher: bool = False  # against the built-in opponent: compile the examples of its army requests (heroes.teacher)
 
 
 @dataclass
@@ -45,6 +46,12 @@ class Game:
     other: Trajectory | None = None  # the opponent seat's trajectory, when both seats are trained on
     weights: str | None = None  # SHA-256 of the weights both seats played with, as the actor holds them
     gold_mine_captures: tuple[int, int] | None = None  # Red, Blue, when reported by the actors
+    mechanics: tuple | None = None  # Red's and Blue's heroes.mechanics.tally, when the environment reports it
+    teacher: tuple = ()  # the built-in opponent's army requests as imitation examples (heroes.teacher.Example)
+    teacher_report: dict | None = None  # what its record held and what became of it (heroes.teacher.Report)
+    engine: dict | None = None  # against the built-in opponent: who the engine says controlled each seat, and how
+    parity: dict | None = None  # with the engine's battle record: each seat's start-of-day armies (heroes.parity)
+    defeats: dict | None = None  # with the defeat penalty: each trained seat's neutral battles lost and penalty sum
 
     @property
     def trajectories(self):
@@ -201,8 +208,11 @@ def learner_samples(frames, *, natural):
     return samples
 
 
-def build_trajectory(frames, seat, *, natural, outcome, guard, day_limit_draw=False):
-    """Join the seat's resolved actions with what its policy recorded while playing."""
+def build_trajectory(frames, seat, *, natural, outcome, guard, day_limit_draw=False, days=None):
+    """Join the seat's resolved actions with what its policy recorded while playing.
+
+    ``days`` maps a decision frame to its game day; without it the frames' own days are read where they have them.
+    """
     samples = learner_samples(frames, natural=natural)
     reward = 0
     if natural or day_limit_draw:
@@ -221,6 +231,10 @@ def build_trajectory(frames, seat, *, natural, outcome, guard, day_limit_draw=Fa
         raise Unusable("an action in the history was not sampled by this policy")
     found = getattr(seat, "repeats", None)  # while playing, when the frames no longer hold their observations
     repeat_opens = set(repeated_empty_opens(frames) if found is None else found.finish(frames))
+    if days is None:
+        days = {frame.seq: frame.day for frame in frames
+                if frame.kind == "decision" and isinstance(getattr(frame, "day", None), int)}
+    decision_days = tuple(days[decision] for decision in decisions) if all(d in days for d in decisions) else ()
     return Trajectory(
         decisions=decisions,
         log_probs=tuple(seat.choices[decision][1] for decision in decisions),
@@ -228,7 +242,8 @@ def build_trajectory(frames, seat, *, natural, outcome, guard, day_limit_draw=Fa
         reward=reward, bootstrap=0.0 if reward else seat.values[samples[-1][1]],
         actions=tuple(seat.choices[decision][0] for decision in decisions),
         frames=tuple(frames), guard=guard,
-        window_repeat_indices=tuple(i for i, seq in enumerate(decisions) if seq in repeat_opens))
+        window_repeat_indices=tuple(i for i, seq in enumerate(decisions) if seq in repeat_opens),
+        days=decision_days)
 
 
 def compile_recipe(model, trajectory):
@@ -253,24 +268,69 @@ def compact_recipe(trajectory):
     return trajectory
 
 
-def play(env, model, job, directory, *, guard, on_progress=None, both_seats=False, record=False):
+def play(env, model, job, directory, *, guard, on_progress=None, both_seats=False, record=False, parity=None,
+         defeat_penalty=0.0):
     """Play one game to its end and return it with the learner's trajectory (see ``_play`` for the rest).
 
     A job with a day limit of its own is played under that limit and the
     environment has its own again afterwards: a mix of start positions that
     are stopped early and ordinary games that are not is one batch.
+
+    ``parity`` is ``(weight, scales)`` when the engine records its battles (``heroes.parity``): the game's
+    ``parity`` then holds each seat's start-of-day armies, and with a weight above 0 each trajectory gets its
+    seat's bonuses. It is read from the game's folder before anything removes it.
+
+    With ``defeat_penalty`` above 0 each trained seat's trajectory gets its penalties for the neutral battles it lost
+    (``heroes.defeats``), from the game's own tallies.
     """
     limits = env.limits
     if job.max_days is not None:
         env.limits = replace(limits, max_days=job.max_days)
     try:
         if getattr(env, "raw", False):  # a NativeEnv: its producers and the seats are heroes.model.native's
-            return _play_native(env, model, job, directory, guard=guard, on_progress=on_progress, both_seats=both_seats,
-                                record=record)
-        return _play(env, model, job, directory, guard=guard, on_progress=on_progress, both_seats=both_seats,
-                     record=record)
+            game = _play_native(env, model, job, directory, guard=guard, on_progress=on_progress,
+                                both_seats=both_seats, record=record)
+        else:
+            game = _play(env, model, job, directory, guard=guard, on_progress=on_progress, both_seats=both_seats,
+                         record=record)
     finally:
         env.limits = limits
+    if parity is not None:
+        _add_parity(game, directory, *parity)
+    if defeat_penalty:
+        _add_defeats(game, defeat_penalty)
+    return game
+
+
+def _add_defeats(game, weight):
+    """Each trained seat's penalties for neutral battles lost into its trajectory, and into ``game.defeats`` per seat
+    the battles it lost, how many of them were penalized and the penalties' sum. Without tallies, ``game.defeats``
+    stays None and no penalty is given."""
+    from . import defeats
+    if game.mechanics is None or game.job.learner is None:
+        return
+    game.defeats = {}
+    for player, trajectory in ((game.job.learner, game.trajectory), (1 - game.job.learner, game.other)):
+        if trajectory is None:
+            continue
+        battles = game.mechanics[player].get("neutral_battles") or ()
+        trajectory.penalties = defeats.penalties(trajectory.days, battles, weight)
+        game.defeats[COLORS[player]] = {"lost": sum(1 for battle in battles if battle[2] == "lost"),
+                                        "penalized": len(trajectory.penalties),
+                                        "penalty": round(sum(value for _, value in trajectory.penalties), 6)}
+
+
+def _add_parity(game, directory, weight, scales):
+    """Each seat's start-of-day armies into ``game.parity``, and with ``weight`` its bonuses into its trajectory."""
+    from . import parity
+    measured = {player: parity.read(directory, player) for player in (0, 1)}
+    game.parity = {COLORS[player]: {str(day): values for day, values in sorted(found.items())}
+                   for player, found in measured.items()}
+    if game.job.learner is None:
+        return
+    for player, trajectory in ((game.job.learner, game.trajectory), (1 - game.job.learner, game.other)):
+        if trajectory is not None:
+            trajectory.bonuses = parity.bonuses(trajectory.days, measured[player], weight, scales)
 
 
 def _play(env, model, job, directory, *, guard, on_progress=None, both_seats=False, record=False):
@@ -328,7 +388,7 @@ def _play(env, model, job, directory, *, guard, on_progress=None, both_seats=Fal
     if job.learner is None:
         return Game(job, status, reason, state.outcomes, detail, env.day,
                     tuple(len(item.choices) for item in seats), time.monotonic() - started, None,
-                    gold_mine_captures=env.gold_mine_captures)
+                    gold_mine_captures=env.gold_mine_captures, mechanics=_mechanics(env))
     if status in ("completed", "truncated"):
         day_limit_draw = reason == "game_day_limit" and env.limits.max_days == TRAINING_DAY_LIMIT
         collect_both = both_seats or day_limit_draw
@@ -357,7 +417,122 @@ def _play(env, model, job, directory, *, guard, on_progress=None, both_seats=Fal
     return Game(job, status, reason, state.outcomes, detail, env.day,
                 tuple(len(item.choices) for item in seats), time.monotonic() - started,
                 built.get(job.learner), other=built.get(1 - job.learner),
-                gold_mine_captures=env.gold_mine_captures)
+                gold_mine_captures=env.gold_mine_captures, mechanics=_mechanics(env))
+
+
+def play_builtin(env, model, job, directory, *, guard, on_progress=None, record=False, teacher=False):
+    """Play one game of the policy's seat ``job.learner`` against the engine's built-in opponent (Nullkiller).
+
+    Only the policy's seat supplies a trajectory: the opponent sends no requests and is never trained on. The
+    endings are those of ``_play`` for one learner: a natural end scores the last resolved action +1 or -1, the
+    365-day training deadline scores it -1 as a self-play draw scores each seat, and a decision-limit cutoff ends the
+    trajectory at the last action whose next decision the seat saw, that decision's value standing in for the rest.
+    With ``teacher`` the engine records the opponent's army requests (``heroes.teacher``) in ``directory``.
+    """
+    started = time.monotonic()
+    learner = job.learner
+    if learner not in (0, 1):
+        raise ValueError("A game against the built-in opponent needs the policy's seat")
+    seat = Seat(model, job.policy_seeds[learner], guard=guard, record=record)
+
+    def counts():
+        return (len(seat.choices), 0) if learner == 0 else (0, len(seat.choices))
+
+    env.idle = lambda: seat.observe_ahead(env.received(learner))
+    try:
+        state = env.reset(directory, job.number, job.engine_seed, game_map=job.game_map, players=(learner,),
+                          teacher=teacher)
+        while isinstance(state, Request):
+            seat.observe(env.received(learner), state.frames[-1].seq + 1)
+            seat.forget(env, learner)
+            if state.limit is not None:
+                state = env.stop(state.limit)
+                break
+            state = env.step(seat.act())
+            if on_progress is not None:
+                on_progress(env.day, counts())
+    finally:
+        env.idle = None
+    status, reason, detail = state.status, state.reason, state.detail
+    trajectory = None
+    if status in ("completed", "truncated"):
+        day_limit_draw = reason == "game_day_limit" and env.limits.max_days == TRAINING_DAY_LIMIT
+        try:
+            frames = env.frames(learner)
+            trajectory = build_trajectory(
+                frames, seat, natural=status == "completed",
+                outcome=state.outcomes[learner] if state.outcomes else None, guard=guard,
+                day_limit_draw=day_limit_draw)
+            if not seat.recorded(frames, trajectory) and record == "arrays":
+                trajectory = None
+                raise Unusable("its recipe could not be recorded while playing, and its frames were not kept")
+        except Unusable as error:
+            detail = str(error)
+        if trajectory is None:
+            idle = status == "completed" and not seat.choices
+            status, reason = "failed", "learner_never_acted" if idle else "unusable_trajectory"
+    tallies = _mechanics(env)
+    if tallies is not None and len(tallies) == 1:  # the one seat the policy played, in its player's place
+        tallies = (tallies[0], None) if learner == 0 else (None, tallies[0])
+    captures = env.gold_mine_captures
+    engine = _engine_controllers(directory)
+    turns = opponent_turns(directory)
+    if engine is not None and turns is not None:
+        engine["opponent_turns"] = turns
+    if captures is not None and len(captures) == 1:
+        captures = (captures[0], None) if learner == 0 else (None, captures[0])
+    return Game(job, status, reason, state.outcomes, detail, env.day, counts(), time.monotonic() - started,
+                trajectory, gold_mine_captures=captures, mechanics=tallies, engine=engine)
+
+
+def _engine_controllers(directory):
+    """The engine's own record of a game's controllers (engine/experiment-metadata.json), or None."""
+    import json
+    from pathlib import Path
+    try:
+        data = json.loads((Path(directory) / "engine" / "experiment-metadata.json").read_text())
+        return {"adventure_ai": {COLORS[player["player_index"]]: player["adventure_ai"] for player in data["players"]},
+                "difficulty_index": data.get("difficulty_index"), "cheats_allowed": data.get("cheats_allowed")}
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return None
+
+
+def opponent_turns(directory):
+    """How the built-in opponent's turns went, from the engine's log (logs/VCMI_Client_log.txt), or None.
+
+    ``overlaps`` counts the turns Nullkiller began while its previous turn was still ending. Unpatched, its end of
+    turn repeats the request until the turn is over, and the beginning of the next turn makes the repeat end that new
+    turn at once: the server then refuses the new turn's requests, which ``refused`` counts with any other request
+    refused for being out of turn. When the next turn overlaps that one again, the client deadlocks (journal,
+    2026-11-29). Patch 0036 repeats the request only while the ending turn lasts and logs each repeat it leaves out,
+    which ``avoided`` counts; an overlap then costs no turn.
+    """
+    from pathlib import Path
+    turns = overlaps = refused = avoided = running = 0
+    try:
+        with (Path(directory) / "logs" / "VCMI_Client_log.txt").open(errors="replace") as log:
+            for line in log:
+                if "AIGateway" in line and "starting turn, day" in line:
+                    turns += 1
+                    overlaps += running > 0
+                    running += 1
+                elif "AIGateway" in line and line.rstrip().endswith(") ended turn"):
+                    running = max(0, running - 1)
+                elif "AIGateway" in line and "did not repeat its end of turn" in line:
+                    avoided += 1
+                elif "[runServer]" in line and "Player is not allowed to perform this action!" in line:
+                    refused += 1
+    except OSError:
+        return None
+    return {"turns": turns, "overlaps": overlaps, "refused": refused, "avoided": avoided}
+
+
+def _mechanics(env):
+    """Each seat's ``heroes.mechanics.tally``, or None: a report that cannot be made never fails the game."""
+    try:
+        return env.mechanics()
+    except Exception:
+        return None
 
 
 class _Played:
@@ -424,7 +599,7 @@ def _play_native(env, model, job, directory, *, guard, on_progress=None, both_se
     built = {}
     if job.learner is None:
         return Game(job, status, reason, state.outcomes, detail, env.day, choices, time.monotonic() - started, None,
-                    gold_mine_captures=env.gold_mine_captures)
+                    gold_mine_captures=env.gold_mine_captures, mechanics=_mechanics(env))
     if status in ("completed", "truncated"):
         day_limit_draw = reason == "game_day_limit" and env.limits.max_days == TRAINING_DAY_LIMIT
         collect_both = both_seats or day_limit_draw
@@ -437,7 +612,7 @@ def _play_native(env, model, job, directory, *, guard, on_progress=None, both_se
                 played = _Played(*seat.results(), module.repeated_empty_opens(producer))
                 trajectory = build_trajectory(frames, played, natural=status == "completed",
                                               outcome=state.outcomes[player] if state.outcomes else None, guard=guard,
-                                              day_limit_draw=day_limit_draw)
+                                              day_limit_draw=day_limit_draw, days=module.decision_days(producer))
                 arrays = seat.finish(trajectory.decisions)
                 if arrays is None:
                     raise Unusable("its recipe could not be recorded while playing, and its frames were not kept")
@@ -453,4 +628,5 @@ def _play_native(env, model, job, directory, *, guard, on_progress=None, both_se
         if unusable:
             detail = "; ".join(unusable)
     return Game(job, status, reason, state.outcomes, detail, env.day, choices, time.monotonic() - started,
-                built.get(job.learner), other=built.get(1 - job.learner), gold_mine_captures=env.gold_mine_captures)
+                built.get(job.learner), other=built.get(1 - job.learner), gold_mine_captures=env.gold_mine_captures,
+                mechanics=_mechanics(env))

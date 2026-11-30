@@ -4655,19 +4655,32 @@ const Ground &ground_of(int32_t tiles, int64_t width, int64_t height) {
 
 struct Things { std::vector<float> attributes; std::vector<int> indices; std::vector<std::tuple<int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int32_t>> described; };
 
-const std::vector<float> &object_row(int64_t kind, int64_t subtype, int32_t owner) {  // policy.object_row
-    static std::map<std::tuple<int64_t, int64_t, int32_t>, std::vector<float>> known;
+const std::vector<float> &object_row(int64_t kind, int64_t subtype, int32_t owner, int64_t band) {  // policy.object_row
+    static std::map<std::tuple<int64_t, int64_t, int32_t, int64_t>, std::vector<float>> known;
     FRESH(known);
-    auto key = std::make_tuple(kind, subtype, owner);
+    auto key = std::make_tuple(kind, subtype, owner, band);
     auto found = known.find(key);
     if (found != known.end()) return found->second;
+    int64_t code = subtype;
+    if (band) {  // policy.BAND_BIT: the band as a thermometer code in the subtype's bits 16 to 24
+        if ((subtype >> 16) != 0 || band < 1 || band > 9) {
+            PyErr_SetString(PyExc_ValueError, "A stack size band needs a subtype below 2**16 and a band from 1 to 9");
+            throw Fail();
+        }
+        code = subtype | (((int64_t)1 << band) - 1) << 16;
+    }
     std::vector<float> row;
-    for (int64_t value : {kind, subtype}) for (int bit = 0; bit < 32; bit++) row.push_back((float)((value >> bit) & 1));
+    for (int64_t value : {kind, code}) for (int bit = 0; bit < 32; bit++) row.push_back((float)((value >> bit) & 1));
     for (const char *side : {"self", "opponent", "neutral"}) row.push_back(str_is_text(owner, side) ? 1.f : 0.f);
     return known.emplace(key, std::move(row)).first->second;
 }
 
-// The objects a map shows, sorted by position, kind, subtype and owner, as fn_map reads them (FastPolicy._encode_map)
+int64_t object_band(int32_t item) {  // policy.object_entries: ObjectView.quantity, 0 where none is shown
+    const int32_t quantity = F(item, "quantity");
+    return none(quantity) ? 0 : num(quantity);
+}
+
+// The objects a map shows, sorted by position, kind, subtype, owner and band, as fn_map reads them (FastPolicy._encode_map)
 const Things &things_of(int32_t objects, int64_t width) {
     static std::map<std::pair<int32_t, int64_t>, Things> known;
     FRESH(known);
@@ -4675,19 +4688,19 @@ const Things &things_of(int32_t objects, int64_t width) {
     auto found = known.find(key);
     if (found != known.end()) return found->second;
     if (known.size() >= 4096) known.clear();
-    struct Entry { std::tuple<int64_t, int64_t, int64_t> position; int64_t kind, subtype; std::string owner; int32_t owner_value; };
+    struct Entry { std::tuple<int64_t, int64_t, int64_t> position; int64_t kind, subtype; std::string owner; int32_t owner_value; int64_t band; };
     std::vector<Entry> entries;
     for (int32_t item : items_of(objects)) {
         const auto &position = items_of(F(item, "position"));
         const int32_t owner = F(item, "owner");
         entries.push_back(Entry{std::make_tuple(num(position[0]), num(position[1]), num(position[2])), num(F(item, "kind")), num(F(item, "subtype")),
-                                none(owner) ? std::string() : str(owner), owner});
+                                none(owner) ? std::string() : str(owner), owner, object_band(item)});
     }
     std::stable_sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
-        return std::tie(a.position, a.kind, a.subtype, a.owner) < std::tie(b.position, b.kind, b.subtype, b.owner); });
+        return std::tie(a.position, a.kind, a.subtype, a.owner, a.band) < std::tie(b.position, b.kind, b.subtype, b.owner, b.band); });
     Things made;
     for (const Entry &entry : entries) {
-        const auto &row = object_row(entry.kind, entry.subtype, entry.owner_value);
+        const auto &row = object_row(entry.kind, entry.subtype, entry.owner_value, entry.band);
         made.attributes.insert(made.attributes.end(), row.begin(), row.end());
         made.indices.push_back((int)(std::get<1>(entry.position) * width + std::get<0>(entry.position)));
     }
@@ -4801,7 +4814,7 @@ struct Recorder {
         std::vector<int64_t> out;
         for (int32_t item : items_of(objects)) {
             out.push_back(F(item, "position")); out.push_back(num(F(item, "kind"))); out.push_back(num(F(item, "subtype")));
-            out.push_back(F(item, "owner"));
+            out.push_back(F(item, "owner")); out.push_back(object_band(item));
         }
         return described.emplace(objects, std::move(out)).first->second;
     }
@@ -5170,6 +5183,86 @@ PyObject *py_sample_frames(PyObject *, PyObject *object) {  // sample_frames(pro
         }
         Py_INCREF(out.get());
         return out.get();
+    } catch (Fail &) {
+        return nullptr;
+    }
+}
+
+
+PyObject *py_decision_days(PyObject *, PyObject *object) {  // decision_days(producer): {decision frame: its game day}
+    if (Py_TYPE(object) != &ProducerType) { PyErr_SetString(PyExc_TypeError, "a Producer"); return nullptr; }
+    try {
+        Ref out(PyDict_New());
+        for (const NFrame &frame : *((Producer *)object)->frames) {
+            if (frame.kind != F_DECISION) continue;
+            Ref key(PyLong_FromLong(frame.seq)), value(PyLong_FromLong(frame.day));
+            if (PyDict_SetItem(out.get(), key.get(), value.get())) throw Fail();
+        }
+        Py_INCREF(out.get());
+        return out.get();
+    } catch (Fail &) {
+        return nullptr;
+    }
+}
+
+
+// event_log(producer): what a seat met and did on the map, for evaluation reports (heroes/mechanics.py):
+// ([(day, item, panel)], the first day an opponent's town was in its view or -1, [days a town it had seen as an
+// opponent's was first shown as its own]). The items are the contract objects of its visible events and of its
+// construct, recruit and hire actions, in the order of its frames; an action's panel is the town panel of the
+// decision it answered (what its selection refers to), an event's is None.
+PyObject *py_event_log(PyObject *, PyObject *object) {
+    if (Py_TYPE(object) != &ProducerType) { PyErr_SetString(PyExc_TypeError, "a Producer"); return nullptr; }
+    try {
+        prepare_types();
+        static int32_t action_kind = -1, object_kind = -1, object_owner = -1, object_handle = -1;
+        if (action_kind < 0) {
+            const int32_t object_type = type_named("ObjectView");
+            action_kind = field_of(T.action, "kind");
+            object_kind = field_of(object_type, "kind"); object_owner = field_of(object_type, "owner");
+            object_handle = field_of(object_type, "handle");
+        }
+        const std::vector<NFrame> &frames = *((Producer *)object)->frames;
+        Ref items(PyList_New(0)), captured(PyList_New(0));
+        long seen = -1;
+        int32_t scanned = -1;  // the objects scanned last: the views of an unchanged map share them
+        std::unordered_map<int32_t, bool> towns;  // a town's handle -> whether it was last shown as an opponent's
+        for (const NFrame &frame : frames) {
+            int32_t item = -1, panel = -1;
+            if (frame.kind == F_EVENT) item = frame.event;
+            else if (frame.kind == F_SUBMITTED && frame.action >= 0) {
+                const int32_t kind = field(frame.action, action_kind);
+                if (str_is(kind, "construct") || str_is(kind, "recruit") || str_is(kind, "hire_hero")) {
+                    item = frame.action;
+                    if (frame.decision_seq >= 0 && frames[(size_t)frame.decision_seq].observation >= 0) {
+                        const int32_t window = field(frames[(size_t)frame.decision_seq].observation, T.o_window);
+                        if (V(window).kind == V_RECORD) panel = field(window, T.w_town_panel);
+                    }
+                }
+            }
+            if (item >= 0) {
+                Ref entry(Py_BuildValue("(lOO)", (long)frame.day, python_value(item), panel >= 0 ? python_value(panel) : Py_None));
+                if (PyList_Append(items.get(), entry.get())) throw Fail();
+            }
+            if (frame.observation >= 0) {
+                const int32_t objects = field(frame.observation, T.o_objects);
+                if (objects == scanned || V(objects).kind != V_TUPLE) continue;
+                scanned = objects;
+                for (const int32_t entry : V(objects).items) {
+                    if (V(field(entry, object_kind)).number != 98) continue;
+                    const int32_t owner = field(entry, object_owner), handle = V(field(entry, object_handle)).string;
+                    const bool opponent = str_is(owner, "opponent");
+                    if (opponent && seen < 0) seen = frame.day;
+                    const auto found = towns.find(handle);
+                    if (found != towns.end() && found->second && str_is(owner, "self")) {
+                        Ref day(PyLong_FromLong(frame.day));
+                        if (PyList_Append(captured.get(), day.get())) throw Fail();
+                    }
+                    towns[handle] = opponent;
+                }
+            }
+        }
+        return Py_BuildValue("(OlO)", items.get(), seen, captured.get());
     } catch (Fail &) {
         return nullptr;
     }
@@ -5949,6 +6042,8 @@ PyMethodDef methods[] = {
     {"exact", py_exact, METH_VARARGS, "exact(what, float32 bytes[, seed, draws]): torch's arithmetic, emulated (tests)"},
     {"repeated_empty_opens", py_repeated_empty_opens, METH_O, "window_repeats.repeated_empty_opens of a producer's frames"},
     {"sample_frames", py_sample_frames, METH_O, "the frames actor.learner_samples reads, as (kind, seq, decision_seq, reason)"},
+    {"decision_days", py_decision_days, METH_O, "decision_days(producer): {decision frame: its game day}"},
+    {"event_log", py_event_log, METH_O, "event_log(producer): ([(day, event or action, town panel)], first day an opponent's town was seen or -1, [days a seen enemy town was first shown as own])"},
     {"reset_values", py_reset_values, METH_NOARGS, "drop the values and nodes of the games so far, when nothing holds them"},
     {"loop", py_loop, METH_VARARGS, "the game loop of NativeEnv with native seats (see env.py)"},
     {"walk_times", py_walk_times, METH_O, "walk_times(producer): seconds following frames and walking (tests)"},

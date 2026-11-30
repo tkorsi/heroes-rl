@@ -18,7 +18,12 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 import time
 
-SEGMENT_WINDOWS = 256  # consecutive loss windows of a game that are differentiated in one pass
+# Consecutive loss windows of a game that are differentiated in one pass. A segment's GPU memory grows with the frames
+# its windows span: under daily budgets a seat answers far less often per frame, so a window spans more frames and a
+# run may need fewer windows per pass (HEROES_SEGMENT_WINDOWS). The gradient is the same sum either way.
+SEGMENT_WINDOWS = int(os.environ.get("HEROES_SEGMENT_WINDOWS", "256"))
+if SEGMENT_WINDOWS < 1:
+    raise ValueError("HEROES_SEGMENT_WINDOWS must be at least 1")
 # Plans kept in memory between passes; beyond it they are built again, on the helper thread while the GPU works,
 # so a smaller budget costs memory nothing and time next to nothing. HEROES_HOST_PLAN_GB sets it for a run that
 # shares the machine: an update on 9 million samples holds 66 GB with the default and about 40 GB with 0.
@@ -88,6 +93,7 @@ def _device(mx, value):
 
 
 SCAN_FRAMES = 3_000_000  # frames of whole-game passes that run side by side in one kernel call
+TAUGHT_IN_FLIGHT = 256  # imitation examples queued for the GPU before the step waits for them
 
 
 def _scan(backend, frozen, games):
@@ -242,8 +248,17 @@ def moved_enough(config, taken, kl, first_of_epoch=True):
     return config.target_kl is not None and taken > 0 and first_of_epoch and kl > config.target_kl
 
 
-def update(model, optimizer, trajectories, *, config, generator, progress=None):
-    """Run the whole update, then copy FP32 weights, Adam state and the shuffle RNG back."""
+def update(model, optimizer, trajectories, *, config, generator, progress=None, teacher=(), imitation=0.0):
+    """Run the whole update, then copy FP32 weights, Adam state and the shuffle RNG back.
+
+    With ``teacher`` examples (heroes.teacher) and a positive ``imitation`` weight every optimizer step also takes
+    the imitation term on a share of the examples: the mean negative log-probability of their labels, each
+    example's one window started from the initial state. Tensor by tensor, its gradient is scaled to
+    ``imitation`` times the norm of the step's PPO gradient on that tensor and added to it before clipping, so
+    Adam, whose moments are PPO's, moves each weight about as far as a PPO step would. An epoch takes every
+    example once, in an order of its own, so the PPO games are drawn exactly as without a teacher. The examples
+    never enter PPO's samples, advantages, value targets or KL.
+    """
     import numpy as np
     import torch
     from ..compact import Compact
@@ -265,6 +280,20 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None):
         firsts.append(firsts[-1] + len(starts))
     seconds = {"plans": 0.0, "upload": 0.0, "scan": 0.0, "windows": 0.0, "step": 0.0}
     frame_counts = [history.frame_count for history in histories]  # at least the frames the model reads of each game
+    teacher = tuple(teacher or ())
+    imitation = float(imitation)
+    taught = imitation > 0 and bool(teacher)
+    if imitation < 0 or (taught and any(example.compact is None for example in teacher)):
+        raise ValueError("Imitation needs a nonnegative weight and compiled examples")
+    teacher_parts = []  # per example, its one window's segments, nothing of which depends on the weights
+    if taught:
+        for example in teacher:
+            teacher_parts.append(segments(example.compact, np.asarray([0]),
+                                          np.asarray([example.decisions[-1] + 1]),
+                                          np.asarray([0, len(example.decisions)]), names, SEGMENT_WINDOWS))
+    teacher_order = torch.Generator(device="cpu")
+    teacher_order.manual_seed(20261129 + len(teacher))  # its own draws: the PPO schedule is untouched
+    imitation_steps = []
     kept, kept_bytes = {}, 0  # game -> its segments, while they fit
 
     def planned(index):
@@ -319,14 +348,31 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None):
             fraction = mx.sum((mx.abs(ratio - 1) > clip).astype(mx.float32))
             return (policy + config.value_coefficient * value) * scale, policy, value, kl, fraction, logs, values
 
+        def imitation_loss(p, plan, constants, states, scale):
+            logs, _ = _forward(backend, p, plan, constants, states, config.value_trunk)
+            return -mx.sum(logs) * scale
+
+        def taught_on_device(index):
+            """Example ``index``'s arrays on the GPU, made when a step takes it. A round of 100 games gave 12,616
+            examples, and putting all of them on the GPU at once exceeded Metal's limit on live buffers."""
+            return [(_device(mx, part["plan"]),
+                     tuple(mx.array(part[key]) for key in ("frames", "lengths", "position", "initial")),
+                     part["active_parameters"]) for part in teacher_parts[index]]
+
+        initial_state = mx.zeros((1, 64), dtype=mx.float32)
+
         prepared = time.perf_counter()
         for _ in range(config.epochs):
             minibatches = batch.game_minibatches(config, schedule)
+            shares = []
+            if taught:
+                drawn = torch.randperm(len(teacher), generator=teacher_order).tolist()
+                shares = [drawn[index::len(minibatches)] for index in range(len(minibatches))]
             order = [game for selected in minibatches for game in selected]
             # Plans hold nothing that depends on the weights: the next game's is built while the GPU works.
             ahead = {order[0]: planner.submit(planned, order[0])}
             cursor = 0
-            for selected in minibatches:
+            for position, selected in enumerate(minibatches):
                 samples = sum(len(rollouts[game].decisions) for game in selected)
                 gradients, active = {}, set()
                 sums = [mx.zeros(()) for _ in range(4)]
@@ -375,6 +421,40 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None):
                     mx.eval(sums)
                     seconds["windows"] += time.perf_counter() - stamp
                 stamp = time.perf_counter()
+                share = shares[position] if taught else ()
+                if share:
+                    labels = sum(len(teacher[index].decisions) for index in share)
+                    taught_gradients, taught_active, nll = {}, set(), mx.zeros(())
+                    for count, index in enumerate(share, 1):
+                        for plan, constant, part_active in taught_on_device(index):
+                            value, found = mx.value_and_grad(
+                                lambda p: imitation_loss(p, plan, constant, initial_state, 1.0 / labels))(backend.p)
+                            for name in part_active:
+                                taught_gradients[name] = (taught_gradients[name] + found[name]
+                                                          if name in taught_gradients else found[name])
+                            taught_active.update(part_active)
+                            nll = nll + value
+                            mx.async_eval(nll, list(taught_gradients.values()))
+                        if count % TAUGHT_IN_FLIGHT == 0:  # the examples waiting for the GPU hold their buffers
+                            mx.eval(nll, list(taught_gradients.values()))
+                    # Tensor by tensor: Adam scales each weight by its own gradient history, which is PPO's, so the
+                    # term is held to ``imitation`` times the PPO gradient's norm on the same tensor. A tensor PPO
+                    # did not touch in this step takes nothing from it.
+                    shared = [name for name in taught_gradients if name in gradients]
+                    ppo_norms = {name: mx.sqrt(mx.sum(gradients[name] ** 2)) for name in shared}
+                    taught_norms = {name: mx.sqrt(mx.sum(taught_gradients[name] ** 2)) for name in shared}
+                    mx.eval(nll, list(ppo_norms.values()), list(taught_norms.values()))
+                    raw = added = ppo_total = 0.0
+                    for name in shared:
+                        ppo_value, taught_value = float(ppo_norms[name].item()), float(taught_norms[name].item())
+                        if taught_value <= 0:  # e.g. the value head: the labels do not depend on it
+                            continue
+                        scale = imitation * ppo_value / taught_value
+                        gradients[name] = gradients[name] + scale * taught_gradients[name]
+                        raw += taught_value ** 2
+                        added += (scale * taught_value) ** 2
+                        ppo_total += ppo_value ** 2
+                    imitation_steps.append([labels, float(nll.item()), ppo_total ** 0.5, raw ** 0.5, added ** 0.5])
                 ordered = [name for name in names if name in active]
                 backend._check_active(ordered)
                 norm = mx.sqrt(sum(mx.sum(gradients[name] ** 2) for name in ordered))
@@ -437,4 +517,7 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None):
         "window_passes": seconds["windows"], "optimizer_steps": seconds["step"], "cpu_restore": restored - updated,
         "state_validation": validation_seconds, "cleanup": finished - restored,
         "full_update": finished - started,
-    }, initial_check=initial_check, steps=history)
+    }, initial_check=initial_check, steps=history,
+        imitation=None if not taught else {"lambda": imitation, "examples": len(teacher),
+                                           "labels": sum(len(example.decisions) for example in teacher),
+                                           "steps": imitation_steps})

@@ -1,0 +1,128 @@
+--- a/lib/callback/ExperimentHooks.h
++++ b/lib/callback/ExperimentHooks.h
+@@ -44,6 +44,27 @@
+ /// Explicit evaluation-only controller mapping; -1 preserves legacy self-play.
+ DLL_LINKAGE int experimentBuiltinLearner();
+ DLL_LINKAGE JsonNode experimentBuiltinControllers();
++
++class CCallback;
++
++/// A recorder on a built-in AI seat (EXPLORER_RL_TEACHER=1): it writes that seat's own army requests and never acts.
++/// CClient calls beforeRequest on the requesting thread before each of the seat's requests leaves. A built-in adventure
++/// AI holds the shared game-state lock there, so the recorder reads the game state only for the adventure requests it
++/// records and must ignore every other request untouched.
++class DLL_LINKAGE ExperimentArmyTeacher
++{
++public:
++	virtual ~ExperimentArmyTeacher();
++	/// A callback of the recorded seat's own, never the one its AI acts through.
++	virtual void initArmyTeacher(std::shared_ptr<CCallback> callback) = 0;
++	virtual void beforeRequest(const CPackForServer & request) = 0;
++};
++/// Whether EXPLORER_RL_TEACHER=1 asks to record the built-in opponent of an evaluation game.
++DLL_LINKAGE bool experimentArmyTeacherRequested();
++DLL_LINKAGE void setExperimentArmyTeacher(PlayerColor player, std::shared_ptr<ExperimentArmyTeacher> teacher);
++/// The recorder of ``player``, or none; cheap when no recorder is installed.
++DLL_LINKAGE std::shared_ptr<ExperimentArmyTeacher> experimentArmyTeacher(PlayerColor player);
++DLL_LINKAGE void clearExperimentArmyTeachers();
+ DLL_LINKAGE bool experimentHasFailed();
+ /// Native-session host only, after joining all prior episode threads and
+ /// destroying prior callbacks/state. Not safe during gameplay.
+--- a/lib/callback/CDynLibHandler.cpp
++++ b/lib/callback/CDynLibHandler.cpp
+@@ -121,8 +121,56 @@
+ 	experimentPackIndex.store(0, std::memory_order_relaxed);
+ 	experimentPackType.store(0, std::memory_order_relaxed);
+ 	receiptPosition = {};
++}
++
++ExperimentArmyTeacher::~ExperimentArmyTeacher() = default;
++
++namespace
++{
++std::mutex armyTeacherMutex;
++std::atomic<bool> anyArmyTeacher{false};
++std::map<PlayerColor, std::shared_ptr<ExperimentArmyTeacher>> armyTeachers;
++}
++
++bool experimentArmyTeacherRequested()
++{
++	const char * value = std::getenv("EXPLORER_RL_TEACHER");
++	if(!value || std::string(value) == "0")
++		return false;
++	if(std::string(value) != "1" || experimentBuiltinLearner() < 0)
++		throw std::runtime_error("EXPLORER_RL_TEACHER=1 records only the built-in opponent of an evaluation game");
++	return true;
++}
++
++void setExperimentArmyTeacher(PlayerColor player, std::shared_ptr<ExperimentArmyTeacher> teacher)
++{
++	std::lock_guard lock(armyTeacherMutex);
++	if(teacher)
++		armyTeachers[player] = std::move(teacher);
++	else
++		armyTeachers.erase(player);
++	anyArmyTeacher.store(!armyTeachers.empty(), std::memory_order_release);
+ }
+ 
++std::shared_ptr<ExperimentArmyTeacher> experimentArmyTeacher(PlayerColor player)
++{
++	if(!anyArmyTeacher.load(std::memory_order_acquire))
++		return nullptr;
++	std::lock_guard lock(armyTeacherMutex);
++	const auto found = armyTeachers.find(player);
++	return found == armyTeachers.end() ? nullptr : found->second;
++}
++
++void clearExperimentArmyTeachers()
++{
++	std::map<PlayerColor, std::shared_ptr<ExperimentArmyTeacher>> removed;
++	{
++		std::lock_guard lock(armyTeacherMutex);
++		removed.swap(armyTeachers);
++		anyArmyTeacher.store(false, std::memory_order_release);
++	}
++}
++
+ bool contextualEvidenceEnabled()
+ {
+ 	const char * value = std::getenv("VCMI_EXPERIMENT_CONTEXTUAL_EVIDENCE");
+--- a/client/Client.cpp
++++ b/client/Client.cpp
+@@ -225,6 +225,7 @@
+ 	logNetwork->info("Deleted mapHandler and gameState.");
+ 
+ 	CPlayerInterface::battleInt.reset();
++	clearExperimentArmyTeachers();
+ 	playerint.clear();
+ 	battleints.clear();
+ 	battleCallbacks.clear();
+@@ -337,6 +338,17 @@
+ 					: builtinLearner >= 0 ? "Nullkiller" : aiNameForPlayer(playerInfo.second, false, alliedToHuman);
+ 				logNetwork->info("Player %s will be lead by %s", color.toString(), AiToGive);
+ 				installNewPlayerInterface(CDynLibHandler::getNewAI(AiToGive), color);
++				if(builtinLearner >= 0 && color != PlayerColor(builtinLearner) && experimentArmyTeacherRequested())
++				{
++					// A recorder of the built-in seat's own army requests, with a callback of that seat's own. It is
++					// not the seat's interface and never acts; CClient::sendRequest calls it.
++					auto recorder = std::dynamic_pointer_cast<ExperimentArmyTeacher>(CDynLibHandler::getNewAI("ExplorerRL"));
++					if(!recorder)
++						throw std::runtime_error("The ExplorerRL module cannot record a built-in seat's army requests");
++					recorder->initArmyTeacher(std::make_shared<CCallback>(gamestate, color, this));
++					setExperimentArmyTeacher(color, recorder);
++					logNetwork->info("Player %s army requests are recorded", color.toString());
++				}
+ 			}
+ 			else
+ 			{
+@@ -563,6 +575,10 @@
+ 
+ int CClient::sendRequest(const CPackForServer & request, PlayerColor player, bool waitTillRealize)
+ {
++	// The recorded built-in seat's position before its own request, while its adventure AI still holds the shared
++	// game-state lock (released below for the event guard).
++	if(auto recorder = experimentArmyTeacher(player))
++		recorder->beforeRequest(request);
+ 	int requestID;
+ 	{
+ 		// Nullkiller's synchronous adventure callbacks own the shared GS lock.
