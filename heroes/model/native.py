@@ -27,14 +27,18 @@ def enabled():
 def _built(folder):
     headers = sysconfig.get_paths().get("include") or ""
     source = _SOURCE.read_bytes()
-    stamp = hashlib.sha256(source + f"|{sys.version}|{headers}".encode()).hexdigest()[:16]
+    # ``HEROES_NATIVE_FLAGS`` adds compiler flags, for measuring a build against the standard one: such a build has
+    # a name of its own, and without the variable the standard build and its name are what they were.
+    extra = os.environ.get("HEROES_NATIVE_FLAGS", "").split()
+    stamp = hashlib.sha256(source + f"|{sys.version}|{headers}".encode()
+                           + ("|" + " ".join(extra)).encode() * bool(extra)).hexdigest()[:16]
     target = folder / f"heroes_native-{stamp}{sysconfig.get_config_var('EXT_SUFFIX') or '.so'}"
     if not target.exists():
         folder.mkdir(parents=True, exist_ok=True)
         handle, name = tempfile.mkstemp(prefix="heroes_native-", suffix=".so", dir=folder)
         os.close(handle)
-        subprocess.run(["c++", "-O2", "-std=c++17", "-shared", "-fPIC", f"-I{headers}", "-undefined", "dynamic_lookup",
-                        str(_SOURCE), "-o", name], check=True, capture_output=True)
+        subprocess.run(["c++", "-O2", "-std=c++17", *extra, "-shared", "-fPIC", f"-I{headers}", "-undefined",
+                        "dynamic_lookup", str(_SOURCE), "-o", name], check=True, capture_output=True)
         os.replace(name, target)
     return target
 

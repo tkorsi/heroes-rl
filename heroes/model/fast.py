@@ -75,7 +75,10 @@ def _built(source, folder):
     """The library of this source for this interpreter, compiled if it is not there yet."""
     headers = sysconfig.get_paths().get("include") or ""
     with_walks = (Path(headers) / "Python.h").is_file()
-    stamp = hashlib.sha256(source + (f"|{sys.version}|{headers}".encode() if with_walks else b"")).hexdigest()[:16]
+    # ``HEROES_FASTNET_FLAGS`` adds compiler flags, for measuring a build against the standard one (see native.py).
+    extra = os.environ.get("HEROES_FASTNET_FLAGS", "").split()
+    stamp = hashlib.sha256(source + (f"|{sys.version}|{headers}".encode() if with_walks else b"")
+                           + ("|" + " ".join(extra)).encode() * bool(extra)).hexdigest()[:16]
     target = folder / f"fastnet-{stamp}.dylib"
     if not target.exists():
         folder.mkdir(parents=True, exist_ok=True)
@@ -84,7 +87,7 @@ def _built(source, folder):
         os.close(handle)
         # No product is fused into a sum: torch rounds after every operation, and so does this.
         command = ["cc", "-O3", "-ffp-contract=off", "-DACCELERATE_NEW_LAPACK", "-shared", "-fPIC",
-                   "-framework", "Accelerate", str(_SOURCE), "-o", name]
+                   "-framework", "Accelerate", str(_SOURCE), "-o", name, *extra]
         if with_walks:  # the tree walks are written against the interpreter's objects, found when it loads them
             command[4:4] = ["-DFASTNET_PYTHON", f"-I{headers}", "-undefined", "dynamic_lookup"]
         subprocess.run(command, check=True, capture_output=True)

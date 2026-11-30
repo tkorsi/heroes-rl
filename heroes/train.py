@@ -772,6 +772,12 @@ def _train(config, games, update_policy, fresh, out, seed=None):
                     failed.append(error)
 
             trajectories = [trajectory for game in batch for trajectory in game.trajectories]
+            keep = os.environ.get("HEROES_SAVE_BATCH")
+            if keep:
+                # For timing the update alone on a real batch (tools/perf/bench_update_games.py): what it is given.
+                os.makedirs(keep, exist_ok=True)
+                with open(os.path.join(keep, f"update-{update:06d}.pkl"), "wb") as stream:
+                    pickle.dump(trajectories, stream, protocol=pickle.HIGHEST_PROTOCOL)
             # What the update started from and what it trained on, for whoever checks the round afterwards.
             audit = {"weights_before": weights_sha256(state.model), "adam_steps_before": _adam_steps(state.optimizer),
                      "window_memory_weight_before": state.model.window_memory.weight.item(),
