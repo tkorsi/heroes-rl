@@ -136,7 +136,7 @@ def main(arguments=None):
     parser.add_argument("--out", type=Path)
     options = parser.parse_args(arguments)
     log, _, numbers = options.jobs.rpartition(":")
-    wanted = {int(number) for number in numbers.split(",")}
+    wanted = {int(number) for number in numbers.split(",") if number.strip()}
     records = {}
     with open(log) as stream:
         for line in stream:

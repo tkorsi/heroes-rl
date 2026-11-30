@@ -94,7 +94,8 @@ def _device(mx, value):
     return value
 
 
-SCAN_FRAMES = 3_000_000  # frames of whole-game passes that run side by side in one kernel call
+# Frames of whole-game passes that run side by side in one kernel call (HEROES_SCAN_FRAMES for measurements).
+SCAN_FRAMES = int(os.environ.get("HEROES_SCAN_FRAMES", "3000000"))
 TAUGHT_IN_FLIGHT = 256  # imitation examples queued for the GPU before the step waits for them
 
 
