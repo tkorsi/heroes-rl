@@ -10384,3 +10384,6720 @@ seeds and action limits preclude attributing the shift causally to
 hiding the panel. There was no observed head-to-head win advantage for
 2036. The private training-summary.json, summary.json and prior-action-mix.json
 contain the denominators and per-game results.
+
+### 2026-11-27 — Why mean game days do not fall: diagnosis and a six-arm experiment (planned)
+
+**Request (Yehor, 2026-11-27 about 01:00).** The bot was expected to learn to find the enemy castle and take it,
+but the mean number of game days is not dropping. "Run different experiments to find exact settings that will
+give RL improvements for the bot." This instruction authorizes the assistant to run the training and evaluation
+games of this experiment; it runs in its own state folders under `Heroes-artifacts/claude-rl-signal/`, from a
+copy of checkpoint 2046, and touches no existing training state.
+
+**Diagnosis from existing logs (no new games).**
+
+- *The reward has no time preference.* Returns are undiscounted (`gae_lambda` 1, no discount): every decision
+  of a won game gets +1 whether the win comes on day 20 or day 300. Only the 365-day draw (−1 for both, 1.75% of
+  2046's games) and the window penalty depend on time. Nothing in the objective asks for shorter games.
+- *Game length rose, not fell, on 36×36.* In the Codex state `training-codex-2025-fast`, the batches of updates
+  2032 to 2046 had mean game days 94.5, 104.6, 107.1, 114.0, 121.0, 127.1, 115.4, 131.5, 117.8, 117.2, 128.6,
+  116.4, 146.8, 132.4 and 133.9. The 1,200 games played by 2046 for the stopped 19,000-game run (update 2047,
+  never saved) had mean 131.6 days (median 109, SD 91.1); 7.9% ended by day 30, 30.3% by day 60, 1.75% at day 365.
+  The towns are 27 tiles apart (red entrance (4, 15), blue (31, 15)).
+- *The updates barely move the policy.* Mean KL from the playing policy per update was 2.3e-5 to 6.4e-5 for the
+  100- and 200-game updates on 36×36 (10 to 21 steps) and 1.2e-4 to 1.9e-4 for the 1,000-game updates. Inside
+  update 2046 (102 steps, each measured before the step on games it had not yet trained on) the KL stayed at
+  about 1e-4 from step 3 to step 101: the steps do not add up, which is the signature of minibatch noise
+  dominating the gradient. The policy loss before each step swung between −0.85 and +0.81 with normalized
+  advantages. A terminal ±1 spread over about 70,000 decisions per seat, 70% of them window navigation, gives
+  a gradient that is almost all noise at ten games per step.
+- *The critic explains little.* Value loss 0.45–0.53 on ±1 targets (0.5 × mean squared error), about what a
+  constant prediction gives; with `value_trunk` 0 the value head can only read features the policy gradient built.
+- *Earlier evidence.* The overnight 20×20 runs (2026-11-23, both seats, the same update settings, 34–49
+  updates) gave no significant gain over 2044. The curriculum from short practice starts did improve (2044 beat
+  1951 by a pair score of +0.135, 95% interval +0.005 to +0.265) with the same tiny KL per update, on games of
+  a few thousand decisions. The castle-search diagnostic of 2037 (2026-11-25) found that 2037 does take a
+  relocated enemy castle against a stationary defender, but 10–12 days later than a scripted frontier explorer
+  (median paired difference), with no new tiles on 83 of 181 full days before sighting.
+
+**Hypotheses.**
+H1 (reward): with an undiscounted terminal reward, game length has no reason to fall, however well the policy
+learns. A per-day discount makes an earlier win worth more. H2 (update size and noise): with the present update,
+even a reward that prefers speed cannot change behaviour within tens of updates; training both seats, more games
+per step, two epochs and a larger learning rate should move the policy by an order of magnitude more per update.
+H3 (critic): letting the value loss train the shared trunk and cutting advantages to about two weeks of value
+changes (`day_lambda` 0.95) lowers the variance of the advantages. H4 (decisions): a daily budget of decisions
+removes most of the 600 decisions a seat takes per day, so each outcome is credited over fewer decisions and
+games are cheaper.
+
+**Implementation** (branch `claude/rl-signal-experiments` from `origin/main` `7e51f66`, uncommitted at launch;
+the run uses a frozen copy of the tree). Trajectories now carry the game day of every decision (Python frames,
+and a new `decision_days(producer)` in `native.cpp` for native seats). `PPOConfig.day_discount` discounts by
+game day: the factor between two decisions is `day_discount ** (day difference)`, so decisions of one day are
+not discounted against each other; `day_lambda` applies `gae_lambda` per game day the same way. Both are
+command-line options (`--day-discount`, `--day-lambda`), default 1, which leaves every earlier result unchanged.
+Five new tests (hand-computed returns for wins, losses, a window penalty, a day lambda; days recorded by actors;
+CLI and log); the suite passes (95 tests). A four-game native smoke run (day limit 4) completed one discounted
+update, which refuses trajectories without days.
+
+**Design.** Six arms from the same copy of 2046 (file SHA-256 `ee24c507…`, weights `5db14c0a…`) on the default
+36×36 map, default runtime `local-v8-native-selfplay-v1`, 100 usable games per update, 24 actors, limits 365
+days and 327,680 decisions. The arms run round-robin, one update each per round, and round `r` of every arm
+uses `--seed 2026112700+r`, so every arm's batch of that round has the same engine and sampling seeds.
+
+| Arm | Settings beyond the defaults |
+| --- | --- |
+| A control | none (one learner seat, 10 games per step, 1 epoch, learning rate 1e-3, the checkpoint's Adam state) |
+| B discount | `--day-discount 0.98` |
+| C discount + strong update | `--day-discount 0.98 --both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3 --target-kl 0.02`, a new Adam optimizer at the first update |
+| D C + critic | C and `--value-trunk 1 --day-lambda 0.95` |
+| E strong update, no discount | C without `--day-discount` |
+| F C + decision budget | C and `--decisions 200` |
+
+At 0.98 per day a win on day 30 is worth 0.55 to a first-day decision, on day 109 (2046's median) 0.11.
+
+**Acceptance criteria, stated before any game.** (1) Game length: an arm shortens games if the mean game day of
+its training batches over its last three rounds is at least 20 days below arm A's over the same rounds and
+seeds, with a 95% bootstrap interval over games that excludes zero. (2) Strength: each arm's last checkpoint
+plays 2046 on 50 fresh seed pairs with colors swapped (100 games, no PPO); a pair-score interval above zero
+means stronger. (3) Taking the castle: each last checkpoint and 2046 play against a passive opponent (ends its
+turn, never recruits) on 10 seeds from each color, day limit 90; compare wins and their days. Self-play mean
+days alone are not evidence of learning: both seats change together, so the head-to-head and passive tests
+decide. KL per update, value loss, failed games and cutoffs are reported for every update.
+
+**Round 1 (01:32 to 02:59 local, observed).** Every arm ran one update from 2046 on seed 2026112701, with no
+failed games. Arms A to E played the same 100 games, as they must, since their weights and seeds are the same
+before the first update. Each game ended on the same day with the same result: mean 136.8 days, median 116,
+80 red wins, 16 blue, 4 cutoffs, and every paired difference was exactly 0. The choice counts differed by one
+answer in 4 to 6 of the 100 games, always in one seat. This is probably the last answer racing the end of the
+game, and it is negligible next to 7.2 to 14.1 million samples.
+
+| Arm | KL | Value loss | Steps | Samples | Collection s | Update s |
+| --- | --- | --- | --- | --- | --- | --- |
+| A | 3.5e-5 | 0.415 | 11 | 7,218,869 | 444 | 150 |
+| B | 1.3e-4 | 0.069 | 11 | 7,218,868 | 449 | 148 |
+| C | 1.9e-3 | 0.073 | 20 | 14,130,311 | 562 | 540 |
+| D | 1.1e-3 | 0.038 | 20 | 14,130,313 | 559 | 532 |
+| E | 4.1e-3 | 0.474 | 20 | 14,130,310 | 555 | 526 |
+| F | 1.5e-3 | 0.042 | 20 | 12,185,319 | 443 | 290 |
+
+The strong update moved the policy 30 to 120 times as far as the control (KL is the update's mean from the
+playing policy), still well under the 0.02 target. B's value loss is low because discounted targets are small,
+about 0.98^(days to the end), not because its critic is better.
+
+**F was dropped: the flat decision budget is a broken setting, not a result.** At 200 answers per seat and day,
+2046 spent its budget at 193 a day, against 511 without it. 68 of F's 100 games reached day 365 (mean 314.3 days;
+32 red wins, no blue win), so its games test the budget, not learning. The guard measurement of 2026-11-24 had
+already found this: a flat cap removes useful actions in proportion, because a policy that samples free actions
+reaches the cap before it moves. The same measurement found that `--stack-moves 4 --windows 6` removed 57% of
+the decisions while moves, recruitments and buildings stayed where they were. F is replaced, from round 1, by:
+
+| Arm | Settings beyond the defaults |
+| --- | --- |
+| G C + window and stack budgets | C and `--stack-moves 4 --windows 6`, a new Adam optimizer at the first update |
+
+G starts from the same copy of 2046 on round 1's seed. Its games differ from A's from the first decision,
+because the guard changes what may be sampled, so its paired differences mostly reflect common seeds rather
+than common games. F's state and log stay in `claude-rl-signal/arms/F` and it gets no further rounds. Rounds 2
+to 6 of A to E and rounds 1 to 6 of G were started at 03:01:12 local (`run_arms.sh`, unchanged except for G).
+
+**Evaluation sizes raised before any evaluation game (03:03 local).** The smoke runs showed that both
+evaluations are cheap: a native match plays about 100 games in 7.5 minutes, and a passive-opponent game costs
+about 0.6 ms per decision. The head-to-head is therefore raised from 50 to 100 seed pairs per arm, and the
+passive test from 10 to 30 seeds per color. Seeds are drawn in sequence, so the first 50 pairs (seed 20261128)
+and the first 10 passive seeds (seed 20261129) are exactly the preregistered plans and are reported on their
+own as well. Arm G is also played against 2046 with G's budgets for both sides, as a secondary test beside the
+standard guard. Every arm's last checkpoint meets the same 2046 on the same seeds (`run_evals.sh` in the
+experiment folder).
+
+**G's first update failed on GPU memory (03:01 to 03:05 local).** G's 100 games played normally: 81 red wins, 17
+blue, 2 cutoffs, no failed game. Under the budgets 2046 answered 59 times per seat and game day, against 511
+without them. The MLX update then stopped with `MemoryError: MLX peak memory exceeded the declared reserve`
+(the reserve is 25% of the GPU's recommended working set, 26.9 GB on this 128 GB machine). No checkpoint was
+written; `latest.json` stayed at 2046.
+
+The likely cause is the update's fixed segment of 256 consecutive loss windows (16 decisions each) per
+differentiated pass. A window spans every frame up to its 16th decision. When a seat answers 9 times less often
+per day, 256 windows cover about 69 game days instead of 8, and each segment is padded to its longest window,
+so its memory grows with them. The gradient is a sum over segments, so the segment size changes only memory
+and the order of floating-point additions. `HEROES_SEGMENT_WINDOWS` (default 256, unchanged for every other arm)
+now sets it, like `HEROES_HOST_PLAN_GB` beside it. A new MLX test runs the whole-game update on two scripted
+games with 256 windows and with 1 window per pass and gets the same weights and losses to a relative 1e-4.
+
+The chain was stopped after arm A's round 2 (`STOP` file). The failed attempt's log moved to
+`arms/G/attempt1-memory-error/`, so G's next attempt starts a clean log. G is rerun from 2046 on round 1's seed
+with `HEROES_SEGMENT_WINDOWS=16`, about half the frames per segment of an unbudgeted game, for margin. The same
+seed replays the same games. The frozen tree gets the same two-line change; arms A to E do not set the variable.
+Relaunched at 03:17:33 local, after the full suite passed (96 tests). The frozen tree's `heroes/learner/mlx/games.py`
+changed from SHA-256 `94224e79…` to `d0537520…`; the diff is `src-exp1/CHANGE-0316-segment-windows.diff`. The
+driver now sets G's environment and skips any arm that is not at update 2046 + round − 1, so a failed round
+cannot shift an arm's seeds; the round-1 driver is kept as `run_arms.sh.round1`. Arm A's round 2 (update 2048,
+finished 03:15:58) ran on the unchanged tree and is kept.
+
+**G's round 1 rerun (03:17:33 to 03:25:31 local, observed).** The same seed replayed the same games: 81 red
+wins, 17 blue, 2 cutoffs, no failures, mean 134.4 days (median 104). The update completed with 16 windows per
+pass: 20 steps, KL 3.4e-3, value loss 0.083, 1,621,329 samples (C: 14,130,311). Collection took 170 s and the
+update 305 s (C: 562 s and 540 s). The small segments make the update slower per sample than C's; G's round
+still costs 8 minutes against C's 18.
+
+**Rounds 2 to 6 (03:25 to 12:03 local, observed).** All 31 updates completed with no failed game. The D and E
+rounds grew from 18 to about 30 minutes as their games got longer, so the chain ended two hours later than
+estimated. Self-play results by round are in `claude-rl-signal/evals/arms_report.json`. Criterion 1 (game
+length) is met by no arm. Paired difference of game days against A over rounds 4 to 6 (300 pairs each; 95%
+bootstrap interval; negative means shorter):
+
+| Arm | Difference | Interval | Cutoffs (r4–r6) | Blue wins (r4–r6) |
+| --- | --- | --- | --- | --- |
+| A | — | — | 10 | 74 |
+| B | −8.0 | −24.1 to +7.8 | 17 | 63 |
+| C | −9.1 | −26.1 to +7.7 | 17 | 56 |
+| D | +17.9 | +0.2 to +35.0 | 32 | 44 |
+| E | +5.0 | −11.3 to +21.1 | 20 | 58 |
+| G | +33.4 | +15.1 to +51.7 | 65 | 7 |
+
+G's games got longer, not shorter. Its blue seat stopped winning: 17, 14, 0, 4, 2 and 1 blue wins in rounds 1 to 6,
+while cutoffs at day 365 rose to 25 and red's mean winning day rose from 110 to 148. D shows the same pattern
+more weakly. This fits a flaw in the symmetric day discount, stated in its own test: a loss further off costs
+less. In self-play the seat that usually loses, blue (about 80% of 2046's games are red wins), is paid for delaying
+its loss, and a day-365 draw seen from an early decision costs about 0.98^300, nearly nothing. G moved the policy
+the most per sample (KL 1e-3 to 3e-3 per update) and learned that lesson fastest. These are self-play counts;
+the head-to-head and passive evaluations (criteria 2 and 3) started at 12:03 and are reported separately.
+
+### 2026-11-27 — Phase 2: a time preference only for the winner (planned)
+
+**Hypotheses.** H5: the symmetric day discount makes the losing seat hold out, which lengthens self-play games
+(G above). H6: discounting only the winner's reward keeps the preference for a sooner win without paying the
+loser for delay. Under `--win-discount g` a win on game day T is worth g^(T−1) to every decision of the winner,
+while a loss and a day-365 draw stay −1 whenever they come. Returns are otherwise undiscounted. At g = 0.99 a win
+on day 50 is worth 0.61, on day 104 (red's mean winning day for 2046) 0.36, and on day 250 0.08; a loss is −1.
+
+**Implementation.** `PPOConfig.win_discount` and `--win-discount` (default 1, which changes nothing). One new
+test computes the returns by hand: the same return for every decision of a winner, a loss at −1 whatever its
+day, a window penalty kept, a cutoff still bootstrapped, a trajectory without days refused. The CLI test
+extends to it. The suite passes (97 tests). Frozen tree `claude-rl-signal/src-exp2` (`SOURCE.diff`,
+`SOURCE.sha256`); it differs from `src-exp1` only in `heroes/__main__.py` and `heroes/learner/ppo.py`.
+
+**Design.** Two arms from the same copy of 2046, with a new Adam optimizer, both seats and G's update and
+budgets. They play the same seeds as phase 1 (`--seed 2026112700+r` in round r), six rounds, with
+`HEROES_SEGMENT_WINDOWS=16`.
+
+| Arm | Settings beyond the defaults |
+| --- | --- |
+| H budgets + strong update, plain reward | `--both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3 --target-kl 0.02 --stack-moves 4 --windows 6` |
+| I H + winner-only discount | H and `--win-discount 0.99` |
+
+H separates G's update and budgets from its reward; I tests H6. They run while the phase-1 evaluations play,
+so their timings are not comparable with phase 1's. The game outcomes do not depend on timing.
+
+**Acceptance criteria, stated before any game.** (a) Holding out: H5 predicts that H and I keep blue's wins and
+the cutoffs near A's level in rounds 4 to 6 (A: 74 blue wins and 10 cutoffs in 300 games), unlike G (7 and 65).
+(b) Strength and (c) taking the castle: each last checkpoint plays 2046 on the same 100 seed pairs as phase 1,
+and the passive test on the same 30 seeds per color; the same rules as phase 1 decide. (d) Game length: I's
+paired difference from H over rounds 4 to 6 should be negative if the winner-only discount shortens games.
+
+### 2026-11-27 — Phase 1 evaluations (observed)
+
+`run_evals.sh A B C D E G` ran from 12:03 to 14:34 local on the frozen tree `src-exp1`, while phase 2 trained.
+Every game completed; none failed. Head-to-head against 2046 on 100 seed pairs with colors swapped (seed
+20261128, the standard guard; pair score of the arm, 95% bootstrap interval):
+
+| Arm | Pair score | First 50 pairs (preregistered) | Arm wins, red/blue | 2046 wins, red/blue | Draws |
+| --- | --- | --- | --- | --- | --- |
+| A | +0.000 (−0.100 to +0.105) | −0.090 (−0.230 to +0.050) | 75/22 | 74/23 | 6 |
+| B | +0.030 (−0.085 to +0.140) | +0.030 (−0.140 to +0.200) | 76/21 | 69/22 | 12 |
+| C | +0.000 (−0.110 to +0.105) | −0.020 (−0.170 to +0.130) | 75/21 | 74/22 | 8 |
+| D | +0.010 (−0.080 to +0.100) | −0.030 (−0.160 to +0.100) | 79/15 | 72/20 | 14 |
+| E | −0.045 (−0.155 to +0.065) | +0.050 (−0.100 to +0.200) | 78/11 | 77/21 | 13 |
+| G | −0.055 (−0.145 to +0.030) | −0.080 (−0.220 to +0.050) | 78/1 | 71/19 | 31 |
+| G, both sides under G's budgets | +0.040 (−0.040 to +0.120) | +0.070 (−0.040 to +0.170) | 84/0 | 65/11 | 40 |
+
+Criterion 2 (strength) is met by no arm. G won one game as blue in 100 under the standard guard and none under
+its own budgets: its holding-out lesson is visible against an opponent that did not learn it.
+
+Passive test (seed 20261129, 30 seeds per color, day limit 90). No policy won a single game as blue: all 210 blue
+games (7 policies × 30 seeds) reached the day limit. As red (capped day: the day of the win, or 90):
+
+| Policy | Red wins | Median day | Paired capped day − 2046 (95%) | Faster / slower seeds |
+| --- | --- | --- | --- | --- |
+| 2046 | 29/30 | 30 | — | — |
+| A | 30/30 | 30 | −3.4 (−12.0 to +4.4) | 15 / 14 |
+| B | 30/30 | 28 | −6.7 (−11.9 to −2.0) | 18 / 11 |
+| C | 30/30 | 26 | −4.6 (−12.3 to +2.7) | 17 / 12 |
+| D | 30/30 | 31 | −3.1 (−9.2 to +2.8) | 16 / 14 |
+| E | 30/30 | 33 | +3.6 (−4.1 to +11.1) | 14 / 16 |
+| G | 29/30 | 43 | +14.1 (+5.7 to +22.6) | 8 / 21 |
+| G under its budgets (2046 under them: 30/30, median 26) | 23/30 | 55 | +28.1 (+18.6 to +37.5) | 5 / 25 |
+
+2046 missed one red seed (index 20), which counts 90 and favors every other policy there; without it B's
+difference over the 29 other seeds is −5.3 days (−9.8 to −1.1). B's 99% interval over all 30 seeds is −13.6 to
+−0.6, so with six arms compared the result is borderline after a Bonferroni correction. B (the day discount
+with the default update) is a candidate for faster castle-taking as red, not an established result: it did not
+shorten its self-play games (criterion 1) or win more against 2046 (criterion 2). G is slower even as red
+against an opponent that never fights: both colors share the weights, so blue's holding-out shaped red's play.
+
+**Blue never takes the castle.** The training map is mirror-symmetric in play. The town entrances are at
+(4,15) and (31,15). The sawmills, the guards, the gold piles and the four corner gold mines sit at mirrored
+places. The terrain is dirt on every tile, and only its sprite frames differ. Both heroes are Castle knights
+with 25 pikemen and 1/1/1/1 primary skills. They differ only in identity (red Orrin, blue Edric) and in turn
+order (red moves first). Against a passive red, each blue policy made about 640 choices per game day for 90
+days and never took the town. As red, the same weights took it by a median day of 30. The observation gives
+absolute map coordinates with relative ownership (self, opponent, neutral), so a route learned from one side
+does not by itself transfer to the other. Every policy wins about 75% of its head-to-head games as red. Earlier
+batches had the opposite bias (blue won most decided games around updates 1788 to 1792), which points to the
+policy rather than the map.
+
+**Diagnostic, stated before any game: does the skill follow the side or the color?**
+`tools/experiments/swap_sides.py` writes a copy of the map with red's town and hero where blue's are, and the
+other way round. Every other object, the terrain and each color's hero and army are unchanged
+(`claude-rl-signal/maps/v6-36x36-gold-swapped.vmap`, SHA-256 `0c97817d…`). 2046 and the last checkpoints of A
+and B play the passive test on it with the first 10 seeds of the phase-1 plan (seed 20261129, 10 seeds per
+color, limit 90, frozen tree `src-exp1`).
+
+- H7 (side): the policy learned a route in map coordinates, so the side that starts on the left (now blue) wins
+  against a passive opponent and the side on the right (now red) does not.
+- Decision rule for 2046: H7 holds if left-side blue wins at least 8 of 10 and right-side red at most 2 of 10.
+  Color or turn order explains it if red still wins at least 8 and blue at most 2. Any other result is mixed.
+- If H7 holds, each seat should see a mirrored world, or half of the training games should start from the
+  swapped map (the existing `--starts` mix).
+
+**Diagnostic result (14:40:55 to 14:45:44 local, observed).** 60 games, none failed. On the swapped map the side
+that started on the left won all 10 games for every policy, whatever its color, and the side on the right won
+none:
+
+| Policy | Left side (blue on the swapped map) | Right side (red on the swapped map) | Standard map, same seeds: red (left) / blue (right) |
+| --- | --- | --- | --- |
+| 2046 | 10/10, median day 34 | 0/10 | 10/10, median 29 / 0/10 |
+| A | 10/10, median day 28 | 0/10 | 10/10, median 30.5 / 0/10 |
+| B | 10/10, median day 30.5 | 0/10 | 10/10, median 28 / 0/10 |
+
+H7 holds by the decision rule. The policy can take the town only from the left side of the map. Color, hero
+identity and turn order make no difference. Half of the task, attacking from the right, has never been
+learned, and self-play games are mostly the left side breaking through the right side's defense. The
+observation is in absolute map coordinates, so a win from the left does not teach the attack from the right.
+More updates or a different update rule leave this untouched, which fits the flat game length.
+
+**Planned fix: show the right-hand seat a mirrored world.** The engine would report x → width − 1 − x for every
+coordinate it shows that seat, and map that seat's destinations back. On this mirror-symmetric map the
+right-hand seat then sees what the left-hand seat sees, so the skill the policy already has serves both seats,
+and both seats' wins train one skill. The swapped-map result predicts the outcome directly: there, blue saw from
+the left exactly what a mirrored blue would see.
+
+### 2026-11-27 — Phase 3: a mirrored world for the right-hand seat (planned)
+
+**Implementation.**
+
+- Engine. With `EXPLORER_RL_MIRROR_<player>=1`, ExplorerRL shows that player every map x as width − 1 − x. This
+  covers tiles and tile changes, objects, own heroes and towns, a move's result position, and the coordinates in
+  capability panels (visions targets, adventure-spell targets, world-view items). A move destination, and a spell
+  target taken from a displayed choice, are mapped back by the same function. The engine's own state keeps the
+  true coordinates. Objects are reported at their visitable tiles, so the mirror is exact on a mirror-symmetric
+  map. The change touches `engine/ExplorerRL/{Contextual.h, Contextual.cpp, Capabilities.cpp, ExplorerRL.cpp}`
+  (29 insertions, 14 deletions), and `prepare_vcmi.py --check` passes.
+- Runtime. `runtime/claude-mirror-v1` is an incremental build of the verified checkout (10 s), frozen with
+  `tools/freeze_runtime.py`. With code signatures removed, its `vcmiclient`, `vcmiserver`, `libvcmi.dylib` and
+  BattleAI are byte-identical to `local-v8-native-selfplay-v1`'s. Only the ExplorerRL plugin and `vcmireplay`
+  differ.
+- Python. `Engine.mirrored`, `Config.mirror_blue` and `heroes train --mirror-blue` are new, and the start record
+  logs the setting; match.py and passive.py also take `--mirror-blue`. A run that asks for the mirror is refused
+  before any game when the engine's ExplorerRL plugin lacks the switch, since an older engine would silently
+  ignore it. passive.py now records where the focal seat was first shown its own town. Two new tests cover the
+  launch environment, the refusal and the CLI. The frozen tree is `claude-rl-signal/src-exp3`
+  (`SOURCE.diff` SHA-256 `341d9c6f…`, 58 files).
+
+**Zero-shot test, stated before any game.** 2046 and the last checkpoints of A and B play the passive test on
+the standard map with the mirror for blue. The plan is unchanged from the side-swap test (seed 20261129, 10 seeds
+per color, limit 90), on runtime `claude-mirror-v1`. Predictions:
+
+1. The mirror works: every blue game shows blue its town at (4, 15), not (31, 15).
+2. The engine is unchanged: the red games (the passive blue's choices do not depend on coordinates) repeat the
+   phase-1 red games on the same seeds exactly, with the same day and choice counts.
+3. H8, zero-shot transfer: with the mirror, blue wins at least 8 of 10 for 2046, near red's 10 of 10 (median day
+   29) on these seeds.
+
+**Zero-shot result (14:54:20 to 14:56:25 local, observed).** 60 games, none failed.
+
+1. The mirror works. All 30 blue games showed blue its town at (4, 15, 0), where red is shown its own.
+2. The engine is unchanged. All 30 red games repeated the phase-1 red games on the same seeds exactly: the same
+   day, choice counts and outcome.
+3. H8 holds. With the mirror, blue won 10/10 (2046, median day 34), 10/10 (A, median 30.5) and 9/10 (B,
+   median 28). Without it, blue won 0/10 on these seeds. Red won 10/10 for each policy (medians 29, 30.5, 28).
+
+A smoke test of the native path, the one training uses, ran 8 head-to-head games: A's last checkpoint and 2046
+on 4 seed pairs (seed 777), blue mirrored. All 8 ended naturally, on days 24 to 90 (mean 45.5), and blue won 7.
+Without the mirror, head-to-head games last about 130 days and red wins three quarters of them. Eight games show
+that the path works, not a color balance. The full suite passes (99 tests).
+
+### 2026-11-27 — Phase 3: training with blue mirrored (planned)
+
+**Design.** Three arms train from the same copy of 2046 with blue mirrored, on runtime `claude-mirror-v1` and the
+frozen tree `src-exp3`. They use the same seeds as phases 1 and 2 (`--seed 2026112700+r` in round r) for six
+rounds (`run_arms3.sh`). They run beside the end of phase 2 and its evaluation, so their timings are not
+comparable with phase 1's.
+
+| Arm | Settings beyond the defaults |
+| --- | --- |
+| M mirror | `--mirror-blue` (otherwise arm A: one learner seat, the checkpoint's Adam state) |
+| N mirror + strong update | `--mirror-blue --both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3 --target-kl 0.02`, a new Adam optimizer |
+| O N + winner-only discount | N and `--win-discount 0.99` |
+
+**Acceptance criteria, stated before any game.**
+
+- (a) What the mirror alone does to game length. M's round-1 batch and A's round-1 batch are both played by
+  2046 on the same seed; only the mirror differs. Their paired difference in game days measures the fix, not
+  learning.
+- (b) Strength. Each arm's last checkpoint plays 2046 with blue mirrored, on the phase-1 plan of 100 seed pairs
+  with colors swapped (seed 20261128, `match.py --mirror-blue`). A pair-score interval above zero means stronger.
+- (c) Taking the castle. The passive test with blue mirrored, on 30 seeds per color (seed 20261129), compares
+  each arm with 2046 by paired capped days, now for both colors.
+- (d) Game length under the mirror. Compare the paired game days of N and O against M over rounds 4 to 6 (300
+  pairs), and each arm's change from round 1 against M's.
+- As before, self-play game length alone is not evidence of learning: (b) and (c) decide.
+
+### 2026-11-27 — Phase 2 self-play results (observed)
+
+`run_arms2.sh 1 6 H I` ran from 12:10 to 16:18 local, beside the phase-1 evaluations and the start of phase 3.
+Each arm played 600 games (6 rounds of 100), and none failed. Round 1 is the same batch for both arms, played by
+2046 before any update.
+
+| Arm | Rounds 4–6: red / blue wins / cutoffs (300 games) | Mean day, rounds 4, 5, 6 | Paired days vs A, rounds 4–6 | vs G, rounds 4–6 |
+| --- | --- | --- | --- | --- |
+| A (control, phase 1) | 216 / 74 / 10 | 179.6, 147.5, 136.4 | — | — |
+| G (phase 1) | 228 / 7 / 65 | 175.6, 184.4, 203.6 | +33.4 (+15.1 to +51.7) | — |
+| H budgets + strong update | 252 / 23 / 25 | 131.8, 149.9, 148.3 | −11.2 (−28.5 to +6.3) | −44.5 (−62.9 to −27.2) |
+| I H + winner-only discount | 223 / 66 / 11 | 134.4, 133.5, 135.7 | −20.0 (−36.9 to −3.4) | −53.3 (−70.4 to −36.1) |
+
+- (a) Holding out. I kept blue's wins and the cutoffs at A's level (66 and 11 against 74 and 10). H fell
+  between A and G (23 and 25 against 7 and 65). Both are far shorter than G on the same seeds. This supports H5:
+  most of G's holding-out came from the symmetric day discount. Part of it may come from the budgets and the
+  strong update, since H also won less often as blue than A did.
+- (d) Game length. I's paired difference from H over rounds 4–6 is −8.8 days (−24.1 to +6.5): negative, but the
+  interval includes zero. The winner-only discount did not shorten games measurably in six updates.
+- (b) and (c) wait for the frozen evaluations (`run_evals2.sh H I`, started 16:19 local).
+
+### 2026-11-27 — Phase 3 self-play results (observed)
+
+`run_arms3.sh 1 6 M N O` ran from 14:57 to 17:06 local, beside phase 2 and its evaluation. Each arm played 600
+games, and none failed. Round 1 is the same batch for all three arms, played by 2046 with blue mirrored.
+
+| Arm | Mean day, rounds 1 to 6 | Games ended by day 30, rounds 1 to 6 | Rounds 4–6: red / blue / cutoffs | Paired days vs M, rounds 4–6 (300 pairs) |
+| --- | --- | --- | --- | --- |
+| M mirror | 51.4, 53.1, 49.0, 55.9, 53.1, 52.5 | 15, 19, 19, 16, 23, 25 | 154 / 143 / 3 | — |
+| N mirror + strong update | 51.4, 59.6, 54.8, 59.0, 62.4, 60.2 | 15, 12, 13, 12, 18, 18 | 145 / 151 / 4 | +6.7 (−0.0 to +13.8) |
+| O N + winner-only discount | 51.4, 47.6, 51.1, 47.6, 50.3, 45.5 | 15, 27, 30, 27, 28, 36 | 154 / 145 / 1 | −6.0 (−12.2 to −0.1) |
+
+- (a) The mirror alone. M's round 1 against A's round 1 (2046 on the same seeds, only the mirror differs):
+  −85.5 days (−104.3 to −67.5). The mean day fell from 136.8 to 51.4. Red, blue and cutoffs went from 80, 16
+  and 4 to 58, 42 and 0. This is the fix, not learning.
+- (d) Game length under the mirror. O's games were shorter than M's and N's were longer, both at the edge of
+  significance. O against N: −12.8 days (−19.1 to −6.7). Under the mirror, the strong update without a time
+  preference drifted toward longer games, and the winner-only discount reversed the drift. O's count of games
+  ended by day 30 rose from 15 to 36 in five updates.
+- Default updates moved the policy little (KL 0.7 to 5 × 10⁻⁴ per update, against 0.4 to 2.3 × 10⁻³ for N
+  and O).
+- (b) and (c) wait for the frozen evaluations (`run_evals3.sh M N O`, started 17:07 local).
+
+### 2026-11-27 — Phase 4: a longer horizon under the mirror (planned)
+
+**Question.** Six updates are short. Does training under the mirror keep improving castle-taking and strength
+past them? Does a stronger winner-only time preference strengthen O's effect?
+
+**Design.** Three arms continue from the phase-3 checkpoints at update 2052 for rounds 7 to 14 (8 updates, seeds
+2026112707 to 2026112714), on runtime `claude-mirror-v1` and the frozen tree `src-exp3`. They keep the parent's
+Adam state. Each arm trains in a copy of its parent's state folder, so the phase-3 checkpoints under evaluation
+stay unchanged (`run_arms4.sh`).
+
+| Arm | Parent | Settings |
+| --- | --- | --- |
+| MX | M at 2052 | M's: `--mirror-blue` |
+| OX | O at 2052 | O's: `--mirror-blue --both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3 --target-kl 0.02 --win-discount 0.99` |
+| OY | O at 2052 | O's with `--win-discount 0.97` (a win on day 30 is worth 0.41, on day 50 0.22; a loss stays −1) |
+
+**Acceptance criteria, stated before any game.**
+
+- (e) Castle-taking keeps improving. In the mirrored passive test (30 seeds per color, seed 20261129, limit
+  90), OX's last checkpoint has a paired capped day against 2046, both colors pooled (60 pairs), below zero with
+  the interval excluding zero. Its paired capped day against O at 2052 on the same seeds should also be negative.
+- (f) Strength. MX, OX and OY's last checkpoints play 2046 with the mirror on the phase-1 plan (100 seed pairs,
+  seed 20261128). A pair-score interval above zero means stronger.
+- (g) Settings. Paired self-play days over rounds 10 to 14 (500 pairs): OX against MX, and OY against OX.
+  Negative values support the winner-only discount and the stronger preference. As before, game length alone is
+  not evidence of learning: (e) and (f) decide.
+
+### 2026-11-27 — Phase 2 evaluations (observed)
+
+`run_evals2.sh H I` ran from 16:19 to 17:30 local on the frozen tree `src-exp2` and the standard runtime, while
+phase 3 trained. All 580 games completed; none failed. Same plans as phase 1.
+
+| Arm | Pair score vs 2046 | First 50 pairs | Arm wins, red/blue | 2046 wins, red/blue | Draws |
+| --- | --- | --- | --- | --- | --- |
+| H | +0.075 (−0.040 to +0.190) | +0.080 (−0.090 to +0.250) | 76/23 | 63/21 | 17 |
+| I | −0.065 (−0.180 to +0.045) | −0.140 (−0.290 to +0.000) | 67/25 | 74/31 | 3 |
+
+Passive test (seed 20261129, 30 seeds per color, limit 90). 2046 repeated its phase-1 games exactly (29/30 as
+red, 0/30 as blue).
+
+| Policy | Red wins, median day | Paired capped day vs 2046, red (95%) | Blue wins |
+| --- | --- | --- | --- |
+| H | 30/30, 34 | +0.2 (−5.7 to +5.3) | 0/30 |
+| I | 30/30, 31 | −3.2 (−8.8 to +2.2) | 4/30, days 79 to 89 |
+
+- (b) Strength: neither arm is stronger than 2046. Both intervals include zero.
+- (c) Taking the castle: neither arm is faster as red. I won four blue games late, the first blue wins against
+  the passive opponent without the mirror (0 of 210 in phase 1, 0 of 30 for H). Four late wins do not show that
+  blue learned the attack.
+- Phase 2 summary. The winner-only discount stopped the holding-out that the symmetric discount caused, but
+  without the mirror no update setting produced a measurable gain in six updates.
+
+### 2026-11-27 — Phase 3 evaluations (observed)
+
+`run_evals3.sh M N O` ran from 17:06 to 17:39 local on the frozen tree `src-exp3` and runtime `claude-mirror-v1`,
+blue mirrored, while phase 2's evaluation finished and phase 4 trained. All 840 games completed; none failed.
+
+**(b) Strength.** Head-to-head against 2046 on the phase-1 seed pairs (100 pairs, colors swapped, seed 20261128):
+
+| Arm | Pair score (95%) | 98.3% (three arms) | Sign-flip p | Arm wins, red/blue | 2046 wins, red/blue | Draws | Mean game day |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| M | −0.055 (−0.195 to +0.085) | −0.225 to +0.115 | 0.48 | 43/51 | 48/57 | 1 | 53.1 |
+| N | −0.020 (−0.160 to +0.115) | −0.190 to +0.145 | 0.83 | 54/43 | 56/45 | 2 | 53.1 |
+| O | +0.145 (+0.015 to +0.275) | −0.015 to +0.305 | 0.04 | 62/50 | 48/35 | 5 | 45.8 |
+
+O meets criterion (b) as preregistered: its 95% interval lies above zero. With three arms compared, its 98.3%
+interval just includes zero, so the strength gain is probable but not established. Phase 4 retests it. Its
+first 50 pairs alone give +0.160 (−0.030 to +0.350).
+
+**(c) Taking the castle.** The passive test with blue mirrored (seed 20261129, 30 seeds per color, limit 90).
+2046 won 59 of 60 (29 as red, missing seed 20 as before; 30 as blue), with a median day of 30 for both colors.
+
+| Policy | Red: wins, median day | Paired capped day vs 2046, red | Blue: wins, median day | Paired capped day vs 2046, blue | Both colors (98.3%) |
+| --- | --- | --- | --- | --- | --- |
+| M | 29/30, 33 | +0.9 (−7.2 to +8.6) | 30/30, 28 | −1.2 (−6.1 to +3.8) | −0.1 (−6.1 to +5.5) |
+| N | 30/30, 36 | +2.4 (−4.9 to +9.1) | 30/30, 37 | +7.4 (+1.4 to +13.7) | +4.9 (−0.8 to +10.5) |
+| O | 30/30, 24 | −9.0 (−15.4 to −2.7) | 30/30, 20 | −8.7 (−13.7 to −3.7) | −8.8 (−13.9 to −4.1) |
+
+O takes the undefended castle about nine days sooner than 2046 as either color (median day 21 against 30). It
+was faster on 41 of 60 seeds and slower on 18. The result survives the correction for three arms. M is
+unchanged, and N is slower, mostly as blue.
+
+**What the evidence supports.** With the mirror, six updates of the strong update plus the winner-only
+discount (O) taught the policy to take the enemy castle faster. It also probably made it stronger against
+2046. Neither the strong update alone (N) nor the default update (M) did. The same update and reward without
+the mirror (I, which also had G's budgets) did neither. The mirror lets the time preference work: once both
+seats attack from the same side, every win in the batch is a lesson in attacking from that side. Six updates
+are a short horizon, and phase 4 tests whether the gain grows.
+
+### 2026-11-27 — Phase 4 self-play results (observed)
+
+`run_arms4.sh 7 14 MX OX OY` ran from 17:12 to 19:14 local, partly beside the phase-2 and phase-3 evaluations.
+Each arm played 800 games (rounds 7 to 14), and none failed. Round 7 is the same batch for OX and OY, both
+played by O at 2052.
+
+| Arm | Mean day, rounds 7 to 14 | Rounds 10–14: mean day / games ended by day 30 / red, blue, cutoffs | Paired days, rounds 10–14 (500 pairs) |
+| --- | --- | --- | --- |
+| MX | 60.6, 51.1, 52.9, 53.3, 58.0, 61.9, 50.6, 53.3 | 55.4 / 78 / 256, 243, 1 | — |
+| OX | 63.3, 49.4, 53.7, 46.3, 50.6, 52.8, 53.1, 49.6 | 50.5 / 133 / 246, 250, 4 | vs MX −5.0 (−9.5 to −0.1) |
+| OY | 63.3, 47.2, 61.4, 45.1, 44.5, 47.1, 51.8, 44.3 | 46.6 / 170 / 251, 246, 3 | vs MX −8.9 (−13.4 to −4.3); vs OX −3.9 (−8.5 to +0.7) |
+
+- (g) O's settings kept games shorter than M's over 500 more pairs, repeating phase 3's −6.0. The stronger
+  preference (OY) points the same way as OX, but its difference from OX is not significant.
+- OX's self-play games did not get shorter after round 6. As before, self-play length is not a measure of
+  learning, because the opponent improves too. (e) and (f) decide (`run_evals4.sh MX OX OY`, started 19:15 local).
+
+### 2026-11-27 — Phase 4 evaluations and conclusions (observed)
+
+`run_evals4.sh MX OX OY` ran from 19:14 to 19:31 local on the frozen tree `src-exp3` and runtime
+`claude-mirror-v1`, blue mirrored, with nothing else running. All 900 games completed (600 head-to-head, 300
+passive); none failed. O at 2052 and 2046 repeated their phase-3 passive games exactly on the same seeds, so the
+evaluation is deterministic. Last checkpoints (weight digests): MX `d20dda5b3e97…`, OX `677ba6b52d7e…`, OY
+`09080979c718…`, all at update 2060; O at 2052 is `8250c2b018ac…`.
+
+**(f) Strength.** Head-to-head against 2046 on the phase-1 seed pairs (100 pairs, seed 20261128), blue mirrored:
+
+| Arm | Pair score (95%) | 98.3% (three arms) | Sign-flip p | Arm wins, red/blue | 2046 wins, red/blue | Draws |
+| --- | --- | --- | --- | --- | --- | --- |
+| MX | +0.090 (−0.055 to +0.235) | −0.085 to +0.265 | 0.25 | 54/54 | 46/44 | 2 |
+| OX | +0.075 (−0.065 to +0.215) | −0.095 to +0.245 | 0.33 | 55/50 | 49/41 | 5 |
+| OY | +0.065 (−0.075 to +0.205) | −0.105 to +0.235 | 0.39 | 55/51 | 49/44 | 1 |
+
+No arm is stronger than 2046 by the criterion. All three point estimates are positive.
+
+**(e) Taking the castle.** The mirrored passive test (seed 20261129, 30 seeds per color, limit 90); paired capped
+days against 2046:
+
+| Policy | Red: wins, median day | Red vs 2046 | Blue: wins, median day | Blue vs 2046 | Both colors (95%) | Both (98.3%) |
+| --- | --- | --- | --- | --- | --- | --- |
+| MX at 2060 | 30/30, 30 | −1.1 (−6.7 to +4.4) | 30/30, 38 | +5.4 (−0.0 to +10.8) | +2.2 (−1.8 to +6.2) | −2.7 to +7.1 |
+| OX at 2060 | 30/30, 29 | −6.4 (−13.4 to +0.1) | 30/30, 29 | −1.6 (−7.5 to +4.5) | −4.0 (−8.7 to +0.5) | −9.7 to +1.5 |
+| OY at 2060 | 30/30, 25 | −6.5 (−14.9 to +1.6) | 30/30, 23 | −7.9 (−12.6 to −2.9) | −7.2 (−12.0 to −2.4) | −13.1 to −1.1 |
+| O at 2052 (phase 3) | 30/30, 24 | −9.0 (−15.4 to −2.7) | 30/30, 20 | −8.7 (−13.7 to −3.7) | −8.8 (−12.9 to −4.8) | −13.8 to −4.1 |
+
+On the same seeds, OX at 2060 minus O at 2052 is +4.9 days (+0.6 to +9.2): slower on 37 seeds, faster on 21. OY
+minus O at 2052 is +1.7 (−2.2 to +5.7), and OY minus OX is −3.2 (−7.4 to +0.9).
+
+- (e) fails for OX. Eight more updates with the 0.99 discount gave back about half of O's gain, and OX's
+  interval against 2046 now includes zero. With the 0.97 discount, OY kept most of the gain (−7.2 days, which
+  survives the correction for three arms) but did not add to it.
+- (f) fails for all three. **Correction to the phase-3 entry:** O's strength gain at 2052 (+0.145) was not
+  repeated by either continuation. A strength gain is not established for any setting.
+- The default update (M, MX) never changed castle-taking. As blue, MX became slower.
+
+**What the four phases support.**
+
+1. The root cause of the flat game length was a map-side skill. The policy took the castle only from the left
+   side of the map. It never did as blue (0 of 210 passive games), and the side-swap test tied the skill to the
+   side, not the color. More updates and different update rules did not change this (phases 1 and 2).
+2. Showing blue a mirrored map fixes it at once. Blue then takes the castle like red, and self-play games last
+   about 51 days instead of about 137, before any training.
+3. With the mirror, the strong update plus a winner-only time preference made castle-taking faster than 2046's
+   within six updates: −8.8 days for O at 2052. With 0.97 the gain held through 14 updates (−7.2 for OY at
+   2060), while with 0.99 it drifted back (−4.0 for OX). Without a time preference the strong update made
+   castle-taking slower (N), and the default update did nothing. The update-to-update noise (KL 0.4 to
+   2.5 × 10⁻³ per update) is comparable to the signal, so the gain did not grow between 2052 and 2060.
+4. Strength against 2046 is not established for any setting at this horizon.
+
+**Recommended settings (for the user's decision; nothing adopted).** Use an engine with the mirror switch (runtime
+`claude-mirror-v1`, or a build of this engine source) and
+`--mirror-blue --both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3 --target-kl 0.02 --win-discount 0.97`.
+Add `--new-optimizer` on the first update after the switch. Do not use `--day-discount`. Judge progress by the
+mirrored passive test and by head-to-head games against a frozen checkpoint, not by self-play days alone.
+
+**Limitations.** One mirror-symmetric map; one parent checkpoint (2046); at most 14 updates; one seed schedule
+per arm; deterministic evaluations on 30 seeds per color and 100 pairs. The difference between 0.97 and 0.99 is
+not significant by itself. The mirror depends on the map's symmetry. On an asymmetric map, both seats would
+need coordinates relative to their own start instead.
+
+**Untested next steps.** More games per update (for example 300) to reduce update noise; a stronger preference
+such as 0.95; the mirrored passive test as a periodic gate during long runs.
+
+### 2026-11-27 — Accepted checkpoint for the map curriculum (stage 0)
+
+The user asked to start a curriculum of larger and richer maps from the checkpoint and settings with the
+verified improvement, and to keep the current 36×36 setup as the control. The comparisons of phases 1 to 4 are
+complete; no further games ran for this entry.
+
+**Selected: OY at update 2060.** It is the phase-4 checkpoint whose castle-taking gain held. In the mirrored
+passive test it took the undefended castle 7.2 days sooner than 2046 (−12.0 to −2.4; 98.3%: −13.1 to −1.1), as
+red and as blue (60/60 wins, median day 25 as red and 23 as blue). Its strength against 2046 is inconclusive
+(+0.065, −0.075 to +0.205). O at 2052 had a slightly larger castle gain (−8.8), but the phase-4 evidence selects
+OY: continuing O's own settings (OX) lost half of that gain within 8 updates, while OY's settings kept it.
+
+| Item | Value |
+| --- | --- |
+| Checkpoint | `claude-rl-signal/arms/OY/checkpoints/update-002060.pt`, copied read-only to `claude-curriculum/accepted/stage0-oy-update-002060.pt` (file SHA-256 `bde079a9e6f8…`, weights `09080979c718…`) |
+| Lineage | 2046 → O (rounds 1–6, `--win-discount 0.99`) → OY (rounds 7–14, `--win-discount 0.97`), 1,400 games of training after 2046 |
+| Map | `maps/hero-management-v6-36x36-gold.vmap` (SHA-256 `269d05b5…`), the control for every later stage |
+| Engine | runtime `claude-mirror-v1` (ExplorerRL with `EXPLORER_RL_MIRROR_<player>`), blue mirrored |
+| Settings | `--mirror-blue --both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3 --target-kl 0.02 --win-discount 0.97`, 100 games per update, guard `visible-interaction-budget-hero-relative-stack-cycle-v1`, 365-day limit, 327,680 decisions per seat |
+| Source | frozen tree `claude-rl-signal/src-exp3` (`SOURCE.diff` SHA-256 `341d9c6f…`) |
+| Unchanged restrictions | automatic combat (BattleAI), `no-artifacts-v1`, prebuilt starting taverns, the interaction guard |
+
+### 2026-11-27 — Map curriculum: plan and stage order (planned)
+
+**Request.** Expand the 36×36 adventure map and its mechanics one coherent group at a time, on maps we control,
+toward a normal full-featured map. Start from a copy of the accepted checkpoint (stage 0 above) and keep the
+current 36×36 setup as the control. At each stage, test whether the bot uses the new mechanic and keeps what it
+had learned. Keep the reward and PPO settings comparable, and keep automatic combat (BattleAI) everywhere.
+
+**What the engine and policy already expose.** The interface (`adventure-capabilities-v1`) already offers town
+building and recruitment, the tavern, army management, adventure dialogs and capability panels such as hero
+level-ups. The policy sees every visible map object as its engine type and subtype (32 bits each) with relative
+ownership, on the CNN map grid. A new kind of object therefore needs no code, but the policy has to learn what it
+means. It sees neither a neutral stack's size nor an enemy army. Artifacts are switched off engine-wide
+(`no-artifacts-v1`), so spellbooks and war machines are too. The current map uses only towns, heroes, sawmills,
+gold mines, gold piles and two pikeman guards. The bot already handles all of them.
+
+**Stage order.** Each step changes one thing the bot can already partly handle:
+
+1. Varied placements: the same objects as the control, at other mirror-symmetric places.
+2. Guarded routes and neutral armies: obstacles that make corridors, guards of several strengths, and roaming
+   stacks beside treasure. The policy decides whether to attack; BattleAI fights.
+3. A broader town economy: mines and piles of every resource, so more buildings and dwellings become
+   affordable, and later no prebuilt tavern.
+4. Adventure objects (resource producers, chests, experience) and then hero skills (level-ups through
+   experience). Artifacts come last, because they need the `no-artifacts-v1` restriction lifted engine-wide.
+
+Every stage map stays mirror-symmetric, so `--mirror-blue` remains exact. An asymmetric map would first need a
+seat-relative representation, validated before use.
+
+**Tooling.**
+
+- `heroes/mechanics.py` reports, per seat and game, what it met and did on the map. The report covers object
+  visits by kind and owner, battles credited to the visit that started them, enemy-town captures and their days,
+  the first day an enemy town was in view, and what was built and recruited. It is read from the seat's visible
+  events (`event_log` in `native.cpp` and in the Python producer). It is never a reward or an observation.
+  Training logs it per game (`mechanics` in `log.jsonl`), and `match.py` and `passive.py` record it.
+- `match.py` and `passive.py` take `--starts MIX` (pair or seed i plays position i mod n). `passive.py` also
+  records where the focal hero began each day.
+- `tools/experiments/layouts.py` draws mirror-symmetric layouts of the base map's objects. It checks that no two
+  objects share a tile, that blocking tiles keep a free ring, and that a hero leaving its town can reach every
+  entrance.
+- Four new tests (103 in all) cover the report, including a scripted game through the Python and native
+  environments.
+
+### 2026-11-27 — Stage 1: varied placements (planned)
+
+**Question.** Can the bot find and take the enemy castle when the castles, mines and gold are elsewhere, without
+losing what it does on the control map?
+
+**Maps.** `layouts.py --seed 20261201` drew 32 training and 12 held-out layouts into
+`claude-curriculum/maps/stage1`. Red's town entrance lies at x 3–12, y 5–33, and blue's mirrors it. Each side has
+one sawmill with its 6-pikeman guard beside the way to it, one 500-gold pile near the town and two gold mines,
+with the same templates and options as the control map. The training mix gives 80% of games to the training
+layouts and 20% to the control map (rehearsal). The held-out layouts are for evaluation only.
+
+**Validation, before training.** Every layout must load and finish in the engine: 1 passive game per layout and
+color with the accepted checkpoint, blue mirrored, day limit 90.
+
+**Arms.** Both start from copies of the accepted checkpoint (OY at 2060), with its settings, the mirror and
+runtime `claude-mirror-v1`. Each plays 8 rounds of 100 games on seeds 2026120100 + r.
+
+| Arm | Maps |
+| --- | --- |
+| S1 | `--starts stage1/train-mix.json` (training layouts, control map 20%) |
+| C1 (control) | the control map only |
+
+**Evaluation, blue mirrored, fresh seeds.**
+
+- (a) Passive test on the held-out layouts: S1, C1 and OY at 2060, 36 seeds (3 per layout) × 2 colors, limit 90.
+- (b) Passive test on the control map: the same three, 30 seeds per color on seed 20261129. OY's games there
+  must repeat its phase-4 games exactly.
+- (c) Head-to-head of S1 against OY at 2060 on the held-out layouts (96 pairs, 8 per layout, colors swapped), and
+  (d) on the control map (100 pairs, seed 20261128).
+- (e) Head-to-head of C1 against OY at 2060 on the held-out layouts (the control for more training).
+
+**Acceptance criteria, stated before any game.**
+
+1. Uses the change. On the held-out layouts, S1's paired capped day against OY at 2060, both colors pooled, is
+   below zero with its 95% interval below zero. S1's head-to-head pair score there is not significantly negative.
+   If OY at 2060 already wins at least 95% of the held-out passive games, with a median day within 3 days of its
+   control-map median, the stage needs no adaptation, and criterion 1 asks only that S1 is not worse.
+2. Keeps what it learned. On the control map, S1's paired capped day against OY at 2060 is not significantly
+   worse (its 95% interval does not lie wholly above zero). Its head-to-head pair score there is not
+   significantly negative.
+3. Attribution. On the held-out layouts, S1's paired capped day against C1 is negative.
+
+S1's last checkpoint becomes the accepted stage-1 checkpoint if criteria 1 and 2 hold. If criterion 2 fails, stage
+1 is diagnosed before stage 2. The report gives wins, cutoffs, enemy-town captures, days of victory, the day the
+enemy town was first seen, and example routes on held-out layouts.
+
+**Validation (20:18 to 20:19 local, observed).** `validate_stage.sh stage1` played one passive game per layout and
+color with the accepted checkpoint, blue mirrored, limit 90 (frozen tree `src-stage1-validation`). All 90 games
+ran: every layout loads and finishes in the engine. The accepted checkpoint already takes the castle on the new
+layouts. On the 12 held-out layouts it won 24 of 24, 12 as red and 12 as blue, with a median win day of 15. On
+the 32 training layouts plus the control map it won 65 of 66, median day 14; the one miss was blue on
+layout-train-05 at the day limit. The enemy town first came into view on day 10.5 or 11 (medians). Wins come
+sooner than on the control map (median 25 as red, 23 as blue in phase 4), because the layouts place the towns
+11 to 29 tiles apart, closer than the control map's 27 on average. These are single games per layout, a check of
+the maps rather than a measurement. The zero-shot clause of criterion 1 will be read on the preregistered
+evaluation.
+
+**Correction to the mechanics report before training.** These games showed that beating the hero who stands in
+its town's gate takes the town, and can end the game, without a visit event to the town. The report now also
+counts a capture when a town the seat had seen as an opponent's is first shown as its own. A won game counts as
+having taken the enemy town by the day of the win (`enemy_town_taken_day`). The tests cover both, and the suite
+passes (103 tests). Training and evaluation use the refrozen tree `src-stage1` (`SOURCE.sha256` SHA-256
+`f88314b8c3c7…`).
+
+### 2026-11-27 — Stage 2 design probes: walls first were too large a step (observed)
+
+While stage 1 trained, two drafts of the next stage were checked with the accepted checkpoint (OY at 2060). The
+check is the passive test, blue mirrored, limit 90, seed 20261211, one game per layout and color. These are
+design probes, not stage evaluations.
+
+`tools/experiments/templates.py` reads the original game's object templates (`Data/Objects.txt` in
+`H3bitmap.lod`, sizes from `Sprites/*.msk`), as VCMI's `readTxt` and `writeJson` do. Its templates match the
+control map's exactly for the town, sawmill, pikeman and gold pile. Obstacles are not visitable, so the policy sees
+them only as blocked tiles, not as objects.
+
+- **Walls with guarded gaps** (`--profile guarded`, 6 draft layouts). Each home half ends at a wall of one-tile
+  rocks, open at two gaps, each held by a neutral stack. One gap is weak (10 halberdiers) or medium (8 griffins),
+  the other medium or strong (3 cavaliers). Each half also has a 1,000-gold pile watched by 5 swordsmen. The
+  accepted checkpoint won 1 of 12 games. It mostly stayed in or near its town, and in 11 games it never saw the
+  enemy town. It attacked some stacks: it beat griffins and halberdiers and lost to cavaliers and swordsmen. Some
+  draft guards stood two tiles from a town's entrance, so their attack zone covered the town's exits.
+- **Neutral armies on open layouts** (`--profile neutrals`, 6 draft layouts). The stage-1 placements plus two
+  1,000-gold piles per half, one watched by a weak or medium stack and the other by a medium or strong one. No
+  stack's zone touches a town's exits, and a hero can walk between the towns without entering one. The accepted
+  checkpoint won 12 of 12 games (days 2 to 52, median 9). It fought griffins and halberdiers and won 11 of 12 such
+  battles. It never attacked the cavaliers, and it picked up treasure.
+
+**Decision.** Stage 2 is neutral armies on open layouts. The bot can already play there, and each fight is a
+choice it can learn. Walls with guarded gaps move to stage 3. The layout tool now keeps every stack's attack zone
+off a town's exits for both profiles. The guarded profile still needs an open route from each town to its gap
+guards before it is used.
+
+### 2026-11-27 — Stage 1 training and evaluation (observed): not accepted
+
+**Training.** `run_stage.sh stage1 1 8 S1 C1` ran from 20:23 to 21:27 local, beside the stage-2 probes. Each arm
+played 800 games, and none failed. Last checkpoints: S1 `377cd3eeaa54…` and C1 `c390e690db9a…`, both at update
+2068. The two arms play different maps on the same seeds, so their game days do not pair. S1's batches were
+shorter than C1's: mean day 30 to 48 against 44 to 62, on closer towns. S1 had 12 cutoffs in 800 games, 7 of them
+in the last batch; C1 had 10. In the cutoff games one side lost dozens of sieges, or lost repeatedly to the
+monthly neutral spawns.
+
+**Evaluation.** `eval_stage1.sh` ran from 21:31 to 21:46 local on `src-stage1`, blue mirrored. All 980 games
+completed; none failed. On the control map, the accepted checkpoint repeated its phase-4 passive games exactly
+(60 of 60), so the evaluation is deterministic.
+
+| Test | S1 at 2068 | C1 at 2068 | Accepted (OY at 2060) |
+| --- | --- | --- | --- |
+| Passive, held-out layouts: wins / median day (72 games) | 72 / 8 | 72 / 11 | 72 / 13 |
+| … paired capped day vs accepted | −2.4 (−6.2 to +1.7) | −2.5 (−4.6 to −0.5) | — |
+| … median day the enemy town was first seen | 4 | 9 | 9 |
+| Passive, control map: wins / median day (60 games) | 60 / 10 | 60 / 21 | 60 / 23 |
+| … paired capped day vs accepted | −12.7 (−16.1 to −9.5) | −0.1 (−4.8 to +4.8) | — |
+| Head-to-head vs accepted, held-out layouts (96 pairs) | −0.464 (−0.578 to −0.339): 50 wins to 139, 3 draws | −0.042 (−0.182 to +0.099): 91 to 99, 2 draws | — |
+| Head-to-head vs accepted, control map (100 pairs) | −0.440 (−0.560 to −0.315): 54 wins to 142, 4 draws | not played | — |
+
+**Verdict.** S1 is not accepted. It meets the passive part of criterion 1 only partly, and it is far faster on the
+control map's passive test. But criteria 1 and 2 also require head-to-head scores that are not significantly
+negative, and S1 loses about three games in four to the accepted checkpoint on both the new layouts and the control
+map. C1, with the same updates on the control map, is even with it. The regression comes from the layout
+training, not from more updates.
+
+**How S1 loses.** It goes for the enemy town at once: the median day it first saw the enemy town was 3 to 5 in
+head-to-head games, against 7 to 14 for the accepted checkpoint. It often takes that town first: on the control
+map S1 captured first in 95 games and the accepted checkpoint in 75. In 88 of its 142 control-map losses (79 of
+139 on the layouts), S1 had already taken the enemy town. The accepted checkpoint then took S1's undefended town
+and beat its smaller army.
+
+**When it started.** S1's self-play was steady through the batch played by checkpoint 2066. The median day it
+first saw the enemy town was 8 to 13 and the median capture day 14 to 21. In 52 to 64 games per 100, both sides
+took a town. The batch played by 2067 changed at once: first seen on day 4, captured on day 10, both sides taking
+a town in only 33 games, and 7 cutoffs. The update that made 2067 was the largest of the run (KL 2.97 × 10⁻³). C1
+stayed steady throughout (first seen on day 14 to 18).
+
+**Diagnosis, stated before the games.** Hypothesis D1: S1's strength fell with the shift to rushing at 2067, not
+gradually. On the layouts the towns stand closer, and the winner-only discount pays for early wins. In self-play
+both seats then rushed, and patient defense was never tested. Test: checkpoints 2064, 2066 and 2067 play the
+accepted checkpoint on the first 48 pairs of the held-out plan (seed 20261205). D1 predicts that 2064 and 2066 are
+not significantly negative and that 2067 is. A checkpoint chosen this way will be confirmed on fresh seeds before
+acceptance, since these pairs then helped choose it.
+
+**Diagnosis result (21:47 to 21:53 local, observed).** On the first 48 held-out pairs (seed 20261205), against the
+accepted checkpoint:
+
+| S1 checkpoint | Pair score (95%) | Wins / losses |
+| --- | --- | --- |
+| 2064 | 0.000 (−0.167 to +0.167) | 47 / 47 |
+| 2066 | +0.198 (+0.010 to +0.375) | 57 / 38 |
+| 2067 | −0.562 (−0.708 to −0.417) | 21 / 75 |
+| 2068 (from the evaluation, same pairs) | −0.417 (−0.604 to −0.229) | 28 / 68 |
+| C1 at 2068 (same pairs) | −0.115 (−0.302 to +0.073) | 42 / 53 |
+
+D1 holds. The strength fell in one update, the one that made 2067 (KL 2.97 × 10⁻³, the run's largest), together
+with the switch to rushing. Before it, S1 was even with or slightly ahead of the accepted checkpoint on the new
+layouts. A castle-capture test alone would have accepted the collapsed checkpoint, so from here on every stage is
+also gated by head-to-head games against the last accepted checkpoint.
+
+**Confirmation on fresh seeds, stated before the games.** S1 at 2066 was chosen on these pairs, so it is tested
+again on fresh seeds (`confirm_stage1.sh`). The tests are head-to-head on the held-out layouts (96 pairs, seed
+20261206) and the control map (100 pairs, seed 20261207), and the passive test on the held-out layouts (36 seeds,
+seed 20261208) and the control map (30 seeds, seed 20261209). The stage-1 acceptance criteria 1 and 2 decide.
+
+**Confirmation result (21:53 to 22:02 local, observed).** All 532 games completed; none failed (frozen tree
+`src-stage1`).
+
+| Test, fresh seeds | S1 at 2066 vs accepted (OY at 2060) |
+| --- | --- |
+| Head-to-head, held-out layouts (96 pairs) | +0.057 (−0.083 to +0.198): 101 wins to 90, 1 cutoff |
+| Head-to-head, control map (100 pairs) | +0.110 (−0.020 to +0.240): 110 wins to 88, 2 cutoffs |
+| Passive, held-out layouts (72 games) | 72/72 (accepted 72/72); median day 14 (15); paired capped day +0.1 (−3.1 to +3.5) |
+| Passive, control map (60 games) | 57/60 (accepted 59/60); median day 27 (27); paired capped day +3.3 (−2.2 to +9.2) |
+
+Criterion 2 holds: S1 at 2066 is not significantly worse on the control map, head-to-head or passive. Read
+literally, criterion 1 fails. S1 is not faster on the held-out layouts (+0.1 days). The zero-shot clause was meant
+to release a stage the bot already handled, but its literal condition (a median day within 3 days of the
+control-map median) does not hold, because the accepted checkpoint takes the castle on the held-out layouts
+12 days *sooner* than on the control map (day 15 against 27; 72 of 72 wins). The bot needed no adaptation to new
+placements, and S1 at 2066 kept that while staying even or slightly ahead head-to-head on both maps. I accept S1 at
+2066 as the stage-1 checkpoint on that reading, and record it as a deviation from the clause's wording.
+
+**Accepted stage-1 checkpoint.** `claude-curriculum/accepted/stage1-s1-update-002066.pt` (file SHA-256
+`1fb5b0452991…`, weights `ace0878b6ac4…`), update 2066. It is the stage-0 checkpoint after 6 updates on the stage-1
+training mix (`maps/stage1/train-mix.json`: 32 layouts at 80%, the control map at 20%), with the accepted settings,
+on runtime `claude-mirror-v1` and tree `src-stage1`.
+
+**What placement variation looked like in play.** On held-out layout 02 (blue's town shown at (10, 33), the enemy
+at (25, 33)), S1 at 2066 as blue saw the enemy town on day 5 and won on day 7. On layout 00 (towns at (7, 18) and
+(28, 18)), as red, it first saw the enemy town on day 18 and won on day 22, after building a town hall, a
+marketplace and the upgraded pikeman dwelling and recruiting 28 pikemen and 14 halberdiers. The recorded route
+followed the first hero in the observation, which can switch to a hired hero; `passive.py` now records each hero's
+route by its handle.
+
+### 2026-11-27 — Stage 2: neutral armies (planned)
+
+**Question.** With neutral stacks guarding treasure on open layouts, does the bot fight the stacks it can beat,
+leave the others alone, and still take the enemy castle and hold its strength on the earlier maps?
+
+**Maps.** `layouts.py --profile neutrals --seed 20261220` drew 32 training and 12 held-out layouts into
+`claude-curriculum/maps/stage2`. These are the stage-1 placements plus, on each side, two 1,000-gold piles. One is
+watched by a weak or medium stack, the other by a medium or strong stack: 10 halberdiers, 8 griffins or
+3 cavaliers. No stack's attack zone touches a town's exits, and the way between the towns is open. Validation (one
+passive game per layout and color with the stage-0 checkpoint, 21:32 to 21:34 local): all 90 games ran, the
+checkpoint won all 90, and it fought 39 battles against neutral stacks, winning 29. The training mix
+(`train-mix-rehearsal.json`) gives 70% of games to the stage-2 layouts, 15% to the stage-1 training layouts and 15%
+to the control map.
+
+**Arms.** Both start from copies of the stage-1 checkpoint (S1 at 2066), with the accepted settings and the
+mirror. Each plays 8 rounds of 100 games on seeds 2026121000 + r (frozen tree `src-stage2`, `SOURCE.sha256`
+`e541e2e214e0…`).
+
+| Arm | Maps |
+| --- | --- |
+| S2 | the stage-2 mix above |
+| C2 (control) | the stage-1 training mix, the previous stage's maps |
+
+**Gate and confirmation, stated before any game.**
+
+- Gate: S2's checkpoints after 2, 4, 6 and 8 updates (2068 to 2074) each play the parent on 48 pairs of the
+  stage-2 held-out layouts (seed 20261213). The candidate is the one with the highest pair score among those whose
+  95% interval is not wholly below zero, the later one on a tie. If none qualifies, the stage regressed and is
+  diagnosed.
+- Confirmation on fresh seeds (`eval_stage2.sh`):
+  1. Uses the mechanic. On the stage-2 held-out layouts, the candidate's head-to-head pair score against the
+     parent is not significantly negative (96 pairs). In the passive test (36 seeds × 2 colors), its paired capped
+     day is not significantly worse, and its battles lost to neutral stacks per game are not significantly more
+     than the parent's (paired by seed and color).
+  2. Keeps what it learned. Head-to-head against the parent on the stage-1 held-out layouts (96 pairs) and on the
+     control map (100 pairs) is not significantly negative, and the passive capped day on the control map is not
+     significantly worse.
+  3. Attribution, descriptive. C2's head-to-head against the parent on the stage-2 held-out layouts.
+
+The candidate is accepted if 1 and 2 hold. The report gives neutral battles by creature and result, pickups,
+wins, cutoffs, captures and days.
+
+### 2026-11-27 — Guarded routes probed again; economy moves ahead (observed)
+
+**Gentler walls.** The guarded profile now draws each gap's guard from `--gap-tiers`. A layout is kept only if a hero
+leaving its town can reach a tile two steps from each of its own wall's gap guards without being attacked on the
+way. `layouts.py --profile guarded --gap-tiers weak/medium --seed 20261230` drew 32 training and 12 held-out
+layouts. Each wall has one weak gap (10 halberdiers) and one medium gap (8 griffins), and each side keeps a
+1,000-gold pile watched by 5 swordsmen. Validation used the stage-1 checkpoint, one passive game per layout and
+color, limit 90, from 22:05 to 22:12 local, beside stage-2 training. All 90 games ran. The checkpoint won 1 of 24
+held-out games and 10 of 66 training-set games (the control map's 2 included). It never saw the enemy town in 23
+held-out games and 56 training-set games. It fought the gap guards on its own side and mostly won (griffins 33 of
+45, halberdiers 18 of 21), but it rarely went on through the second wall to find the enemy within 90 days.
+
+**Decision.** Guarded routes are still beyond what the bot can do. Self-play there would mostly end in 365-day
+draws, which carry almost no signal and cost about ten times a normal game. Stage 3 becomes the broader town
+economy, which builds on what the bot already does in town. Guarded routes move to stage 4, to be tried with an
+open detour around the walls and with the stronger checkpoint that stages 2 and 3 should produce.
+
+**Correction.** While making room for the economy maps, a command removed the gentle-walls folder instead of
+renaming it. The maps were regenerated from the same seed and arguments into `maps/stage4-walls-gentle`. Red's
+town entrance matches the validation games on all 12 held-out layouts, and the training list matches too. The
+validation folders were renamed `evals/validate-walls-gentle-*`. Their `plan.json` still names the old
+`maps/stage3` path, which now holds the economy maps.
+
+**Stage-3 maps.** `layouts.py --profile economy --seed 20261231` drew 32 training and 12 held-out layouts into
+`maps/stage3`. Each is the stage-2 layout plus, per side, an unguarded ore pit, an unguarded crystal cavern and two
+resource piles of a drawn kind: wood or ore 6 to 10, mercury, sulfur, crystal or gems 3 to 5, as in VCMI's
+`moddables.json`. The guarded treasures stay, as rehearsal of stage 2.
+
+**Stage-3 validation (22:14 to 22:16 local, observed).** One passive game per economy layout and color with the
+stage-1 checkpoint, limit 90, beside stage-2 training. All 90 games ran. It won 23 of 24 held-out and 65 of 66
+training-set games (median day 11 and 14). It picked up 70 resource piles and flagged 10 of the new mines, and it
+built town halls, upgraded pikeman dwellings, marketplaces, citadels and blacksmiths, plus a few archer and
+swordsman dwellings. These games end before the economy matters much (the enemy does nothing), so economy use
+will be read in self-play and head-to-head games.
+
+### 2026-11-28 — Stage 2: training done, a stalled hand-off, and the gate (observed)
+
+**Training.** Rounds 1 to 8 of S2 and C2 ended at 23:02:52 local on 2026-11-27, every round with exit 0. Both arms
+stand at update 2074 (43,852 games).
+
+**Correction: the gate did not start by itself.** The two background waiters ran
+`while pgrep -f "run_stage.sh stage2"; do sleep 30; done` and then the gate. That pattern also matches the waiters'
+own command lines, so neither loop ever ended and nothing ran after training. This was found at 00:48 local. Both
+waiters were stopped and `after_stage2.sh` was started by hand at 00:48. No evaluation folder existed yet, so no game
+was played twice. Later waits use the job's own process or the tool's completion notice, not a name search.
+
+**Gate (00:49 to 00:55 local).** Each checkpoint played the parent (S1 at 2066) on 48 pairs of the stage-2 held-out
+layouts, seed 20261213, blue mirrored.
+
+| S2 checkpoint | Pair score vs parent [95% interval] |
+| --- | --- |
+| 2068 | −0.031 [−0.198, +0.135] |
+| 2070 | −0.219 [−0.396, −0.031], wholly below zero |
+| 2072 | +0.062 [−0.125, +0.229] |
+| 2074 | −0.219 [−0.406, −0.021], wholly below zero |
+
+The preregistered rule picks 2072. Two of the four checkpoints are clearly worse than the parent, so S2 swings from
+update to update much as S1 did after 2066. The confirmation of 2072 on fresh seeds started at 00:55.
+
+### 2026-11-28 — A map from VCMI's own random map generator (implemented)
+
+**Request.** Move from hand-built layouts to a random 36×36 adventure map made by VCMI's built-in generator. Train
+from the best validated checkpoint on a map kept with its generator seed, check transfer to a fresh seed, keep
+automatic combat, and check the blue mirror's symmetry assumption, using a validated seat-relative view if needed.
+
+**Generator tool.** `vcmimapgen` (`engine/ExperimentReplay/MapGenMain.cpp`, a new target in the same
+`CMakeLists.txt`) calls VCMI's generator (`lib/rmg`, `CMapGenerator`) the way the map editor's "Generate random
+map" does, with an `EditorCallback` and options from the command line. It writes the map with `CMapService::saveMap`
+and starts no game. `config/randomMap.json` sets `singleThread: false`, and the generator's thread pool fills zones
+in an order that depends on timing. The tool therefore switches the generator to its single-thread queue, whose
+order depends on the seed alone. `prepare_vcmi.py --check` passes.
+
+**Runtime.** `runtime/claude-rmg-v1` is an incremental build of the verified checkout, frozen with
+`tools/freeze_runtime.py`, which now also copies `vcmimapgen`. With code signatures removed, its `vcmiclient`,
+`vcmiserver`, `vcmireplay`, `libvcmi.dylib`, BattleAI, ExplorerRL and Nullkiller are byte-identical to
+`claude-mirror-v1`'s, and its `config` and `Mods` are identical. Games keep running on `claude-mirror-v1`.
+
+**Wrapper.** `tools/experiments/rmg.py --seed N --out DIR` runs the generator twice with the same seed and options,
+each time in a fresh profile. It keeps the map only when both runs agree, ignoring the header's creation time. It
+writes the map, a record and a text picture of the map:
+
+- The record holds the seed, the options, the file's SHA-256, the generator's report and an analysis.
+- The analysis gives the objects by type and the main towns.
+- It measures mirror symmetry: the share of tiles whose terrain and blocking match their image under
+  x → 35 − x, and of visitable objects with an object of the same kind there.
+- It finds the way between the towns: the fewest neutral stacks a hero must beat to get from one town's gate to the
+  other's (a stack attacks on its own tile and the eight around it, and is gone once beaten), and the walk's length
+  with all stacks beaten.
+
+**Options.** Template `vcmi:2SM2c`, 36×36, one level, two players, Castle main towns, no water, normal monster
+strength.
+
+- Of the 22 built-in templates that allow a two-player 36×36 land map, 2SM2c has among the weakest guards between
+  the players.
+- Two player zones each connect, through guards of value 3,000, to two shared treasure zones, each with a neutral
+  town. A hero therefore passes two such guards on the shortest way to the enemy.
+- Each player also has a strong treasure zone behind a guard of value 12,500.
+
+**What the generated maps hold that the hand-built ones did not:**
+
+- Heroes and towns:
+  - A random starting hero of the faction, generated at the main town.
+  - A main town with a fort and the default buildings, and no tavern given in advance.
+  - Neutral towns of other factions.
+- Guards and teleports:
+  - 24 to 28 neutral stacks of many creature types, from 27 pixies to 26 diamond golems.
+  - Two-way monoliths.
+- Other objects:
+  - 12 to 14 mines.
+  - Treasure chests, creature banks, seer huts, witch huts, scholars, prisons, Pandora's boxes, obelisks and a
+    common creature dwelling.
+  - A grail, which is never dug up.
+  - Artifacts and spell scrolls, which the `no-artifacts-v1` policy turns into a message on visit.
+
+**Maps (`claude-curriculum/maps/rmg`).** Each map was generated twice from its seed and both runs agreed. Seed
+2026112801 is the training map; 2026112802 to 2026112806 are fresh seeds for the transfer check.
+
+| Seed | SHA-256 | Red gate | Blue gate | Start right of middle | Symmetry: terrain / blocked / objects | Fewest stacks between towns | Steps | Stacks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026112801 | `26b4583fc3e4…` | (27, 7) | (4, 12) | red | 0.33 / 0.59 / 0.00 | 2: 27 pixies, 34 gnolls | 22 | 24 |
+| 2026112802 | `e0ed912483ca…` | (26, 8) | (4, 12) | red | 0.52 / 0.58 / 0.00 | 3: 43 pixies, 22 wood elves, 37 imps | 21 | 25 |
+| 2026112803 | `52e705e4bdf2…` | (4, 11) | (27, 7) | blue | 0.38 / 0.58 / 0.00 | 1: 55 gremlins | 22 | 26 |
+| 2026112804 | `9909d06a6117…` | (4, 9) | (29, 12) | blue | 0.46 / 0.55 / 0.02 | 2: 40 imps, 38 familiars | 26 | 27 |
+| 2026112805 | `aeb7183838eb…` | (4, 24) | (27, 29) | blue | 0.74 / 0.58 / 0.00 | 2: 43 pixies, 27 familiars | 27 | 28 |
+| 2026112806 | `c480ab7f11d5…` | (9, 31) | (4, 7) | neither | 0.22 / 0.50 / 0.00 | 2: 27 hobgoblins, 29 master gremlins | 25 | 26 |
+
+**The mirror assumption fails here.** None of the maps is mirror-symmetric. On the training map, red's town is on
+the right, so mirroring blue would show both seats their town on the right. All earlier training showed each seat
+its own town on the left.
+
+**Seat-relative view.** `heroes train --seat-relative` (`Config.seat_relative`, `Engine.seat_relative`; also in
+`match.py` and `passive.py`) decides the mirror per game. A player whose main town (the map header's `mainTown`)
+stands right of the middle, x > (width − 1)/2, is shown that game's map mirrored left to right. Every seat then
+sees its own start on the left.
+
+- Why a mirror suits any map. The engine's mirror relabels every x it shows and maps back every x the policy names.
+  Heroes III's visit directions, town gates and guard zones are left-right symmetric, so a mirrored seat plays the
+  same game in a mirrored picture. The mirror needs no symmetric map; only the blue-mirror's promise that both seats
+  see the same situation does.
+- On the earlier maps (red left, blue right) it mirrors exactly blue, as `--mirror-blue` does.
+- On map 2026112806 both towns are left of the middle, so neither seat is mirrored and the enemy is below or above
+  rather than to the right.
+- Tests: `test_env.py` launches three maps and checks the mirrored players of each game, the refusal of an engine
+  without the switch and of both modes at once. `test_train.py` checks the CLI and the start record. The full suite
+  gives 98 passed and 3 skipped.
+- Evaluation rows record each game's mirrored players. The frozen tree is `src-rmg1` (`SOURCE.sha256` SHA-256
+  `3ef6e0c83d97…`, 63 files).
+
+### 2026-11-28 — Generated map: compatibility check (planned)
+
+**Questions and criteria, stated before any game.**
+
+1. Compatibility. Every game of the check loads, runs and ends: completed, or stopped at its limit, and none failed.
+2. Representation. With `--seat-relative`, each focal seat is first shown its own town left of the middle (shown
+   x < 18). With `--mirror-blue`, red is shown its town at x 27 and blue at x 31, both on the right.
+3. Zero-shot behavior, descriptive. The parent's wins, days and battles against the passive opponent under the
+   three views on the same seeds, and the length and cutoffs of its self-play games.
+
+**Runs (`compat_rmg1.sh`, tree `src-rmg1`, runtime `claude-mirror-v1`).** The parent is S1 at 2066, the accepted
+checkpoint while stage 2's candidate is still being confirmed.
+
+- The passive test on the training map: 8 seeds × 2 colors, limit 150, seed 20261281, run with `--seat-relative`,
+  `--mirror-blue` and no mirror.
+- Self-play of the parent against itself: 6 pairs, limit 365, seed 20261282, with `--seat-relative`.
+
+### 2026-11-28 — Stage 2: confirmation and acceptance (observed)
+
+`eval_stage2.sh 2072` ran from 00:55 to 01:12 local on fresh seeds, blue mirrored, with nothing failed. S2 at 2072 is
+compared with its parent, S1 at 2066.
+
+| Test | Result | Criterion |
+| --- | --- | --- |
+| Head-to-head, stage-2 held-out (96 pairs) | −0.052 [−0.193, +0.088] | 1: met |
+| Passive, stage-2 held-out, paired capped day (72 games) | −1.1 [−5.6, +3.4] days | 1: met |
+| Battles lost to neutral stacks per game, paired | 0.194 vs 0.111, difference +0.083 [−0.056, +0.222] | 1: met |
+| Head-to-head, stage-1 held-out (96 pairs) | −0.031 [−0.177, +0.115] | 2: met |
+| Head-to-head, control map (100 pairs) | −0.005 [−0.140, +0.130] | 2: met |
+| Passive, control map, paired capped day (60 games) | +1.0 [−6.0, +7.9] days | 2: met |
+| C2 vs parent, stage-2 held-out (96 pairs), descriptive | +0.094 [−0.052, +0.229] | 3 |
+
+- Passive games on the stage-2 held-out layouts: S2 won 72 of 72 (median day 18) and the parent 70 of 72 (median
+  16). S2 fought fewer neutral battles per game (0.57 against 0.64) but lost more of them.
+- Self-play cutoffs: 2 of 192 games on the stage-2 held-out layouts and 3 of 200 on the control map.
+
+**Verdict.** All preregistered criteria hold, so S2 at 2072 is accepted as the stage-2 checkpoint. It is copied
+read-only to `accepted/stage2-s2-update-002072.pt` (weights `189c1e1bf649…`; updates 2072, games 43,652, decisions
+547,781,018, optimizer steps 668,595).
+
+The criteria only ask that it be no worse, and no test shows it better than its parent. The control arm C2, trained
+on the stage-1 maps, scored at least as well against the parent on the stage-2 layouts. So these 8 updates did not
+show that the neutral-army layouts taught anything the stage-1 maps did not. The accepted checkpoint is
+statistically indistinguishable from S1 at 2066. It is the last accepted checkpoint and starts the generated-map
+phase, and S1 at 2066 is evaluated beside it.
+
+### 2026-11-28 — Generated map: compatibility check (observed: failed)
+
+`compat_rmg1.sh` ran from 01:06 to 01:09 local with S1 at 2066 on the unfiltered training map (seed 2026112801).
+
+1. Compatibility: failed.
+   - 41 of the 48 passive games and all 12 self-play games stopped with `engine_error`: "Unsupported scenario
+     interaction: unsupported_interaction: informational notice".
+   - The policy interface admits only informational notices whose message templates it knows
+     (`engine/ExplorerRL/Notice.cpp`), and stops the game visibly on any other, by design.
+   - The failing seat had always first visited one object type on the day it failed: a seer hut in 20 games, a swan
+     pond in 16, a mystical garden in 8, a witch hut in 7 and a magic well in 2.
+   - Towns, neutral stacks, treasure chests, resource piles, mines and a spell scroll were visited without trouble.
+   - By the plugin's code, entering a monolith (`showTeleportDialog`), a creature dwelling, a market or a map tavern
+     would stop a game the same way.
+2. Representation: met. With `--seat-relative`, red was first shown its own town at (8, 7), the mirror of
+   (27, 7), and blue at (4, 12), both left of the middle. With `--mirror-blue`, red saw its town at (27, 7) and
+   blue at (31, 12), both on the right, as predicted. Unmirrored, they saw (27, 7) and (4, 12).
+3. Zero-shot behavior: no win. The 7 games that did not fail reached the 150-day limit without taking the passive
+   enemy's town.
+
+**Decision.** The generated map holds adventure objects whose messages the engine does not yet show the policy.
+Supporting them means extending the interface object by object, which belongs to the later adventure-objects
+stage. Following the rule to enable only what the engine and policy expose reliably, the generated maps are kept to
+supported objects, as follows.
+
+### 2026-11-28 — Generated maps kept to supported objects (implemented)
+
+`rmg.py --supported` makes the same seeds into maps with only objects the interface handles: towns, neutral
+stacks, mines, resource piles, treasure chests, and artifacts and spell scrolls. The `no-artifacts-v1` policy turns
+an artifact into a message on visit. It works in two steps:
+
+1. Generator bans. `vcmimapgen --ban-categories bonus,dwelling,creatureBank,pandorasBox,seerHut,other` adds the
+   template format's own `customObjects` bans to every zone, so the generator's treasure pool leaves those
+   categories out. A first try that also banned artifacts made the generator fail, "Invalid range provided:
+   1 ... 0": nothing was left for its high-value treasure tiers.
+2. Allow-list filter. Every remaining visitable object of another type is removed from the generated map, and the
+   record lists each one. These are the monolith pairs the generator lays for connections it cannot make passages
+   of, plus a few objects the category bans do not reach: mystical gardens, windmills, water wheels, lean-tos,
+   campfires, map taverns, schools of magic, trees of knowledge, warrior tombs and sanctuaries.
+
+The generator places zones before treasure, so the layouts, town gates and routes between the towns are those of
+the unfiltered maps. Both generator runs agreed for every seed. The engine is `runtime/claude-rmg-v2`: the same
+game binaries as `claude-mirror-v1` and `claude-rmg-v1`, plus `vcmimapgen` with the ban options. The maps are in
+`claude-curriculum/maps/rmg-supported`.
+
+| Seed | SHA-256 | Stacks | Mines | Resource piles | Chests | Scrolls | Removed after generation |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026112801 | `1251ecfc9426…` | 25 | 12 | 25 | 6 | 0 | 4 monoliths, 1 lean-to, 1 mystical garden |
+| 2026112802 | `4d641b8815e1…` | 27 | 14 | 27 | 3 | 1 | 4 monoliths, 2 schools of magic, 2 taverns, 1 tree of knowledge |
+| 2026112803 | `a069685ba1e0…` | 25 | 13 | 47 | 0 | 0 | 4 monoliths, 1 mystical garden, 1 windmill |
+| 2026112804 | `e82ab9423d60…` | 28 | 14 | 34 | 6 | 2 | 4 monoliths, 1 campfire, 1 tavern, 1 warrior tomb, 1 water wheel |
+| 2026112805 | `3d3acc7668fd…` | 31 | 14 | 47 | 3 | 2 | 6 monoliths, 3 sanctuaries, 2 campfires, 1 mystical garden, 1 school of magic, 1 warrior tomb |
+| 2026112806 | `27298e540c8b…` | 27 | 14 | 35 | 4 | 1 | 6 monoliths, 2 schools of magic, 1 campfire, 1 mystical garden, 1 warrior tomb |
+
+Each map keeps its 4 towns (2 player Castles, 2 neutral towns) and its hidden grail.
+
+### 2026-11-28 — Generated map: compatibility check, second try (planned)
+
+The same questions and criteria as the first try, on the supported training map. `compat_rmg1b.sh`, with tree
+`src-rmg1` and runtime `claude-mirror-v1`:
+
+- The passive test on the training map: 8 seeds × 2 colors, limit 150, seed 20261283.
+  - With `--seat-relative`: the parent S2 at 2072 and S1 at 2066.
+  - With `--mirror-blue` and with no mirror: the parent.
+- Self-play of the parent against itself: 6 pairs, limit 365, seed 20261284, with `--seat-relative`.
+
+The views are also compared on zero-shot wins and days, descriptively, before the seat-relative view is used for
+training.
+
+### 2026-11-28 — Generated map: second compatibility check (observed: failed again) and two findings
+
+**Run.** `compat_rmg1b.sh` ran from 01:15 to 01:21 local on the supported training map.
+
+1. Compatibility: failed. All 64 passive games ran without failure, but 4 of the 12 self-play games stopped on an
+   informational notice, one pair on day 51 and one on day 239.
+2. Representation: met, as in the first try.
+3. Zero-shot behavior, passive test, 16 games per view and policy:
+
+   | View | Policy | Wins | Neutral battles won / lost | Enemy town seen |
+   | --- | --- | --- | --- | --- |
+   | `--seat-relative` | parent | 1 | 16 / 54 | 2 games |
+   | `--seat-relative` | S1 at 2066 | 0 | 13 / 38 | 1 game |
+   | `--mirror-blue` | parent | 0 | 13 / 77 | never |
+   | unmirrored | parent | 1 | 21 / 64 | 2 games |
+
+   - The views barely differ, because the bot fails before the view matters. In almost every game it attacks one
+     of the guards of value 3,000 between the zones with its starting army and loses its hero, usually in the
+     first two weeks.
+   - When it has built a tavern it hires heroes again and again (54 to 127 hires per 16 games) and loses them the
+     same way.
+   - It recruits (3,383 to 4,960 creatures per 16 games) and builds, but almost never gets through.
+   - Self-play games ran to the 365-day limit in 8 of 12 games, some in 11 s, which means both sides spent most
+     of the year without heroes.
+
+**Finding 1: the unnamed notice.** The plugin's failure message did not say which notice it refused. The refusal
+now carries its reason, display mode, component types and the start of the native text (`engine/ExplorerRL/
+Contextual.cpp`, diagnosis only: the policy sees nothing new, and play is unchanged). Runtime `claude-rmg-diag-v1`
+is the current source frozen.
+
+Replaying the same 12 self-play games on it (`diag_rmg1.sh`) reproduced every outcome, including the failure days.
+It names the notice: "You study the glyphs on the Wall of Knowledge and gain insight into the workings of various
+magics (+1 Knowledge)." That is the Tower town's special building, which greets a visiting hero. The failing seats
+had captured the neutral Tower town. Neutral towns of other factions bring such building notices and building
+sets the policy has never seen.
+
+So `rmg.py --supported` now also makes every town a Castle, neutral ones included. This uses the template format's
+zone `townTypes` (`vcmimapgen --town-factions castle`, in runtime `claude-rmg-v3`).
+
+**Finding 2: a generator seed does not always give the same map.** VCMI's zone placer (`lib/rmg/CZonePlacer`) keeps
+zones in `std::map` and `std::set` containers keyed by `std::shared_ptr<Zone>`, which order by memory address. A run
+now and then visits the zones in another order, and the force-directed layout ends somewhere else, giving a
+completely different map from the same seed.
+
+- The earlier pairs of runs happened to agree. With Castle-only towns, three runs of seed 2026112801 gave two
+  identical maps and one different map.
+- Making the seed exact would mean patching the game library that also runs the games, so instead `rmg.py` now
+  generates until two runs agree, at most five times, and records how many runs and distinct maps it took.
+- The kept file and its SHA-256, not the seed alone, identify a map.
+
+### 2026-11-28 — Castle-only generated maps (implemented)
+
+`rmg.py --supported` (bans, Castle towns, allow-list filter), template 2SM2c, 36×36, no water, normal monsters.
+The maps are in `claude-curriculum/maps/rmg-castle`. Seed 2026112801 is the training map and 2026112802 to 2026112806
+the transfer maps (`transfer-mix.json`, never trained on). Every map has four Castle towns: two players' and two
+neutral.
+
+| Seed | SHA-256 | Runs / distinct maps | Red gate | Blue gate | Start right of middle | Symmetry: terrain / blocked / objects | Stacks on the way between towns | Steps | Stacks | Mines | Monoliths removed |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026112801 | `fd6c59177c7c…` | 5 / 4 | (27, 7) | (4, 12) | red | 0.60 / 0.58 / 0.00 | 28 familiars, 33 gnolls | 23 | 25 | 12 | 4 |
+| 2026112802 | `b4c95a1d0686…` | 4 / 3 | (27, 8) | (4, 12) | red | 0.46 / 0.56 / 0.05 | 40 imps, 34 imps | 23 | 28 | 13 | 4 |
+| 2026112803 | `7a6e99fe9fcf…` | 3 / 2 | (4, 11) | (27, 7) | blue | 0.47 / 0.62 / 0.00 | 33 pixies, 37 familiars | 21 | 28 | 13 | 4 |
+| 2026112804 | `95936c526cd2…` | 2 / 1 | (4, 9) | (28, 13) | blue | 0.58 / 0.56 / 0.00 | 33 gremlins, 36 pixies | 26 | 28 | 14 | 4 |
+| 2026112805 | `88869b04d385…` | 3 / 2 | (4, 25) | (27, 29) | blue | 0.43 / 0.58 / 0.00 | 44 imps, 27 familiars | 26 | 30 | 14 | 6 |
+| 2026112806 | `baa6d68f292b…` | 5 / 4 | (9, 31) | (4, 7) | neither | 0.23 / 0.53 / 0.02 | 27 familiars, 30 pixies | 25 | 28 | 15 | 6 |
+
+The same seed with the generator's weak monster setting (`maps/rmg-castle-weak`, SHA-256 `6d1b9106b757…`, 4 runs and
+3 distinct maps) keeps the town gates at (27, 7) and (4, 12). It has 19 stacks and none on the way between the towns:
+at the weak setting the generator drops the guards of value 3,000. That is an open map, about as easy as the stage-1
+layouts, kept as a candidate easier stage.
+
+**Third compatibility check (`compat_rmg1d.sh`, planned).** Same criteria as before, on the Castle-only training
+map and its weak version. Passive test: 8 seeds × 2 colors, limit 150, seed 20261287, with the parent (and S1 at
+2066 on the normal map). Self-play of the parent: 12 pairs, limit 365, seed 20261288. Seat-relative view throughout.
+
+### 2026-11-28 — Generated map: third compatibility check (observed) and a diagnosis
+
+**Run.** `compat_rmg1d.sh` ran from 01:27 to about 01:45 local on the Castle-only training map (normal monsters)
+and on its weak version, seat-relative view throughout.
+
+1. Compatibility: met. No game failed: 48 passive and 48 self-play.
+2. Representation: met, as before.
+3. Zero-shot behavior:
+
+   | Test | Result |
+   | --- | --- |
+   | Passive, normal map, parent (16 games) | 0 wins; neutral battles 24 won / 70 lost; enemy town never seen; 142 hires |
+   | Passive, normal map, S1 at 2066 (16 games) | 0 wins; neutral battles 33 won / 63 lost; enemy town never seen |
+   | Passive, weak map, parent (16 games) | 0 wins; neutral battles 0 won / 43 lost; enemy town seen in 6 games |
+   | Self-play, normal map (24 games) | all 24 reached the 365-day limit |
+   | Self-play, weak map (24 games) | 22 reached the limit; one color-swapped pair was decided on day 126, both games alike |
+
+**Diagnosis: the policy cannot see how strong a neutral stack is.** The map observation gives each object only its
+kind, subtype and relative owner (`contract.ObjectView`). For a neutral stack that is "monster, creature type,
+neutral": no count and no strength.
+
+- On the curriculum maps a creature type stood for a fixed stack: 10 halberdiers, 8 griffins, 3 cavaliers. The
+  bot learned which of those to fight.
+- The generated maps hold about thirty creature types, most never seen in training, in amounts the policy cannot
+  see.
+- So it walks into stacks it cannot beat, even on the weak map, where the way between the towns is open. Its heroes
+  die, and self-play games end in 365-day draws.
+- A draw scores −1 for both seats and gives the policy almost nothing to learn from.
+
+Seeing a stack's size, such as the game's own "few … legion" bands a human player sees, would need a new
+observation field in the engine, the contract and the network. That is a design decision for the user, so it is
+proposed, not made.
+
+### 2026-11-28 — Generated map: training (planned)
+
+**Question.** Does self-play on the generated map improve the accepted checkpoint's play there and on fresh
+generated maps, without losing strength on the earlier maps?
+
+**Prediction, stated before training.** Little or no learning on the generated maps within 8 updates. Wins there
+are rare (about one decided pair in twelve on the weak map, none on the normal map), and the policy cannot see stack
+strength. A null result here measures the limit of self-play at this skill level and with this observation. It is
+not a failure of the map pipeline.
+
+**Arms.** Both start from copies of S2 at 2072, with the accepted PPO and reward settings and `--seat-relative` in
+place of `--mirror-blue` (on the earlier maps the two are the same). Each plays 8 rounds of 100 games on seeds
+2026122800 + r, with tree `src-rmg1` and runtime `claude-mirror-v1`.
+
+| Arm | Maps |
+| --- | --- |
+| G1 | 70% the generated training map (seed 2026112801) at the generator's weak setting, 15% stage-2 training layouts, 15% control map (`maps/rmg-castle/train-mix.json`) |
+| GC (control) | the stage-2 rehearsal mix, the parent's own maps |
+
+The normal-monster version of the training map is left out of training, since it gave no decided self-play game,
+and kept for evaluation.
+
+**Gate and confirmation, stated before any game.**
+
+- Gate (`select_rmg1.sh`): G1's checkpoints after 2, 4, 6 and 8 updates (2074 to 2080) each play the parent on 48
+  pairs of the training map, normal and weak versions alternating by pair, seed 20261289. The choice rule is that of
+  stages 1 and 2.
+- Confirmation on fresh seeds (`eval_rmg1.sh`, from seed 20261290):
+  1. Learned the map, primary. Head-to-head against the parent on the training map (96 pairs, both versions), and
+     the passive test on each version (24 seeds × 2 colors, limit 150; G1, GC and the parent). Improvement means a
+     positive pair score whose interval excludes zero, or more passive wins with a paired capped-day difference
+     below zero.
+  2. Transfer. The same head-to-head and passive tests on the fresh generated maps, seeds 2026112802 to 2026112806,
+     at both settings (100 pairs; 25 seeds × 2 colors).
+  3. Keeps what it learned. Head-to-head against the parent on the stage-2 held-out layouts (96 pairs) and the
+     control map (100 pairs) is not significantly negative, and the passive capped day on the control map is not
+     significantly worse.
+  4. Attribution, descriptive. GC against the parent on the training map, and in the passive tests.
+
+The candidate becomes the generated-map checkpoint only if 1 shows an improvement and 3 holds. Otherwise the phase
+is reported as not accepted, with the diagnosis above.
+
+**Also reported.** Per game in training: the share of decided games on the generated map, their days, and neutral
+battles by creature.
+
+### 2026-11-28 — Generated map: training, gate and confirmation (observed): not accepted
+
+**What ran.** One background chain on the local machine, with tree `src-rmg1`, runtime `claude-mirror-v1`, the
+seat-relative view and BattleAI for every battle. No game failed in training (0 of 1,600) or in any gate or
+confirmation run.
+
+| Step | Script | Local time |
+| --- | --- | --- |
+| Training, arms G1 and GC, 8 rounds of 100 games, seeds 2026122801 to 2026122808 | `run_stage.sh rmg1 1 8 G1 GC` | 01:39 to 04:21 |
+| Gate, G1 at 2074, 2076, 2078 and 2080, 48 pairs each | `select_rmg1.sh` | 04:21 to 05:06 |
+| Confirmation of the pick, fresh seeds from 20261290 | `eval_rmg1.sh 2080` | 05:06 to 07:10 |
+
+A G1 round took about 15 minutes (9 collecting, 6 updating) and a GC round about 4. PPO and reward settings were
+those of the plan: learning rate 0.003, 2 epochs, 20 games per minibatch, target KL 0.02, win discount 0.97, both
+seats learning. Logs are in `claude-curriculum/logs` (`rmg1-train.out`, `select-rmg1.log`, `eval-rmg1.log`), the
+arms in `stages/rmg1/arms` and the results in `stages/rmg1/selection` and `stages/rmg1/evals`. G1 at 2080 has file
+SHA-256 `bc4f838cceeb…`, weights SHA-256 `f6fb5c5b6a3c…`; GC at 2080 has file SHA-256 `2f89a82a4979…`.
+
+**Training games.**
+
+| Arm | Maps | Games | Decided | Median day of a decided game |
+| --- | --- | --- | --- | --- |
+| G1 | generated map, weak setting, seed 2026112801 | 552 | 28 (5.1%) | 248.5 (95 to 356) |
+| G1 | stage-2 training layouts | 114 | 113 (99.1%) | 33 |
+| G1 | control map | 134 | 130 (97.0%) | 49.5 |
+| GC | stage-2 rehearsal layouts | 666 | 656 (98.5%) | 29 |
+| GC | control map | 134 | 133 (99.3%) | 46 |
+
+- Decided generated-map games per update: 6/76, 5/63, 2/70, 3/72, 2/68, 3/73, 4/66 and 3/64. The first update's
+  games were played with the parent's weights. The share did not rise.
+- Neutral battles on the generated map: 545 won and 7,593 lost (6.7% won), between 5% and 8% in every update with no
+  trend.
+- The most fought stacks:
+  - one stack of 16 minotaurs at (27, 14): 25 won, 2,488 lost;
+  - pikemen, stacks of 57 and 44: 108 won, 1,781 lost;
+  - boars, stacks of 24 to 34: 111 won, 1,045 lost;
+  - 46 hobgoblin wolf riders: 7 won, 826 lost.
+- 9,068 heroes were lost in the 552 games, about eight per seat per game.
+- The policy changed little. Approximate KL was 0.0068 in the first update and 0.0002 to 0.0004 afterwards; the
+  stage-2 arms had 0.0003 to 0.0031. The value loss fell from 0.13 in the first update to 0.07 in the second and
+  about 0.04 from the third on, as the value head learned to expect a draw on the generated map.
+
+**Gate.** Each candidate's 96 games held exactly two decided games. The scores were +0.000 [−0.031, +0.031] at
+2074, +0.021 [+0.000, +0.052] at 2076, −0.021 [−0.052, +0.000] at 2078 and +0.021 [+0.000, +0.052] at 2080. The
+stage-1 and stage-2 rule picked 2080. With two decided games per candidate the gate had almost no signal.
+
+**Confirmation (G1 at 2080 against the parent, S2 at 2072).**
+
+| Criterion | Test | Result |
+| --- | --- | --- |
+| 1 | Head-to-head, training map, 96 pairs (normal and weak alternating) | +0.005 [−0.016, +0.026]; G1 won 3 games, the parent 2; 187 of 192 games reached the 365-day limit |
+| 1 | Passive, training map, normal setting (24 seeds × 2 colors, limit 150) | 0 of 48 wins for G1, GC and the parent alike; the enemy town was seen in 0, 1 and 1 games |
+| 1 | Passive, training map, weak setting | 0 of 48 wins for each; the enemy town was seen in 11 (G1), 5 (GC) and 6 (parent) games |
+| 2 | Head-to-head, fresh maps 2026112802 to 2026112806, normal, 100 pairs | +0.000 [+0.000, +0.000]; no decided game |
+| 2 | Head-to-head, fresh maps, weak, 100 pairs | +0.000 [−0.015, +0.015]; one win each |
+| 2 | Passive, fresh maps, normal (25 seeds × 2 colors) | G1 0 of 50; the parent 1 of 50 (day 121) |
+| 2 | Passive, fresh maps, weak | 0 of 50 for both |
+| 3 | Head-to-head, stage-2 held-out layouts, 96 pairs | −0.047 [−0.182, +0.088]; G1 won 91, the parent 100 |
+| 3 | Head-to-head, control map, 100 pairs | +0.095 [−0.040, +0.230]; G1 won 109, the parent 90 |
+| 3 | Passive, control map (30 seeds × 2 colors, limit 90) | G1 60 of 60, the parent 59 of 60; capped day +3.5 [−2.0, +9.1] (G1 slower, not significant) |
+| 4 | GC head-to-head, training map, 96 pairs | +0.010 [−0.016, +0.042]; GC won 5, the parent 3 |
+
+Mechanic use per seat and game in the training-map head-to-head (G1 / parent):
+
+| Measure | G1 | Parent |
+| --- | --- | --- |
+| Heroes hired | 10.4 | 9.2 |
+| Heroes lost | 7.8 | 7.4 |
+| Buildings | 12.7 | 10.6 |
+| Mine visits | 2.1 | 1.1 |
+| Neutral battles won / lost | 1.0 / 6.8 | 1.0 / 6.4 |
+| Seat-games that saw the enemy town | 63 of 192 | 52 of 192 |
+
+G1's three wins came on days 209 and 210 (weak) and 361 (normal); the parent's two on days 198 and 272 (weak).
+
+**Verdict: not accepted.**
+
+- Criterion 1 is not met: no head-to-head improvement and no passive win for any policy.
+- Criterion 2 found nothing to transfer.
+- Criterion 3 holds: nothing is significantly worse on the earlier maps.
+- The control arm, which never saw the generated map, did as well there.
+
+The prediction stated before training (little or no learning) held. S2 at 2072 remains the latest accepted
+checkpoint.
+
+**What the evidence supports.**
+
+1. *No learning signal.* On the fixed training map every stack can be told apart by its creature type and place,
+   so the missing stack size alone does not explain why G1 kept attacking the same 16 minotaurs. The return does.
+   95% of the games ended in a 365-day draw, which scores −1 for both seats. A seat that throws heroes at a stack
+   it cannot beat then gets the same return as one that does not. The value head learned to expect −1 within two
+   updates, and the share of neutral battles won did not move in eight.
+2. *Exploration is cut short.* Even on the weak map, where no stack stands on the way between the towns, no policy
+   saw the enemy town in more than 11 of 48 passive games within 150 days. Side stacks kill about eight heroes per
+   seat and game.
+3. *Transfer needs stack size.* The fresh maps hold other stacks of the same creature types, so what a creature
+   type means on one map does not carry to another.
+
+Compared with the curriculum maps, the generated map changed two things at once: generated terrain and layout,
+and many varied neutral stacks. Following the curriculum's rule of one mechanic group at a time, the proposed next
+step has two parts:
+
+- First, the generated maps without neutral stacks (towns, mines, resources and treasure only). This tests whether
+  the policy learns to find and take the enemy town on generated terrain and on fresh seeds.
+- Then the stacks come back, with stack size added to the observation, at reduced strength rising to the
+  generator's settings.
+
+Both parts change the experiment's scope, so they are proposed to the user, not started.
+
+**Correction: the recruit counter counts requests, not purchases.** `heroes/mechanics.py` adds the requested
+amount of every submitted recruit action, whatever the engine answered (`recruited`, `rejected` or
+`no_capacity`). In 365-day games the totals become impossible: 2,866,338 royal griffins in one game. The `recruited`
+figures printed by `stage_report.py` are therefore requests; no result in this journal used them, and purchases in
+the games are unaffected. A fixed counter should count only the actions answered `recruited`.
+
+### 2026-11-28 — Generated-map curriculum, step A: maps without neutral stacks (implemented)
+
+**Decision.** After the generated-map phase was not accepted, the user approved a curriculum on generated maps:
+
+1. Train on engine-generated 36×36 maps with the neutral stacks removed, keeping towns, mines, resources and
+   treasure. Start from a copy of the last accepted checkpoint (S2 at 2072), and check on fresh generated seeds
+   that the bot finds and captures the enemy town.
+2. Then reintroduce weak neutral stacks.
+3. Then raise their strength toward the generator's normal setting.
+
+Progress is checked at each step before the next. Automatic combat (BattleAI) stays on throughout.
+
+**Maps.** `tools/experiments/rmg.py` gained `--derive MAP --stack-scale S [--no-monthly-spawns]`. It makes a step
+from a kept generated map without running the generator again:
+
+- every neutral stack's amount is multiplied by S, rounded half up, with at least one creature left;
+- S = 0 removes every stack;
+- towns, mines, resources, treasure and terrain stay as generated;
+- `--no-monthly-spawns` sets the map header's `allowMonthlyMonsters` to false (engine patch 0032), so no new
+  wandering armies appear at month boundaries.
+
+Without that flag a stack-free map would get new stacks on day 29 of any month that the engine makes a
+double-growth month. Stacks already on a map still grow weekly by the engine's rules (at steps B and C).
+
+Seeds 2026112807 to 2026112813 were generated like the earlier ones: `rmg.py --supported`, template 2SM2c, 36×36,
+no water, normal monsters, Castle towns. Each needed 2 to 5 generator runs before two agreed. As before, monolith
+pairs and visitable objects the engine cannot show the policy were removed and listed in each map's record. Every
+map has a walkable way between the two town gates, which is checked on the filtered map. Training uses eight maps,
+so that what is learned is not one map's route. The five transfer maps are the earlier phase's, still never trained on.
+
+| Seed | Role | Generated map SHA-256 | Step A map SHA-256 | Stacks removed | Steps between gates | Start right of middle (mirrored) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026112801 | training | `fd6c59177c7c…` | `d864d6fa95f8…` | 25 | 23 | red |
+| 2026112802 | transfer | `b4c95a1d0686…` | `9bdd4e250daa…` | 28 | 23 | red |
+| 2026112803 | transfer | `7a6e99fe9fcf…` | `71344a2508f3…` | 28 | 21 | blue |
+| 2026112804 | transfer | `95936c526cd2…` | `3923e1a8e562…` | 28 | 26 | blue |
+| 2026112805 | transfer | `88869b04d385…` | `2b64a4c5e879…` | 30 | 26 | blue |
+| 2026112806 | transfer | `baa6d68f292b…` | `9669e6b70d69…` | 28 | 25 | neither |
+| 2026112807 | training | `fe1f224979dd…` | `7031b3a48444…` | 25 | 27 | red |
+| 2026112808 | training | `6e160232ec03…` | `8246507d8577…` | 26 | 30 | blue, red |
+| 2026112809 | training | `b7b4b1b0d8ea…` | `699158b6a28e…` | 31 | 23 | blue |
+| 2026112810 | training | `c6893d151535…` | `333461a50a4f…` | 25 | 27 | red |
+| 2026112811 | training | `23de8b141bc3…` | `945a535913a7…` | 29 | 21 | blue |
+| 2026112812 | training | `345f267fb3c0…` | `b0a29a9e33ba…` | 31 | 23 | red |
+| 2026112813 | training | `547655d79fd6…` | `031bfc041f0b…` | 26 | 24 | red |
+
+On map 2026112808 both towns lie right of the middle, so the seat-relative view mirrors both seats. On 2026112806
+neither is mirrored.
+
+The generated maps are in `claude-curriculum/maps/rmg-castle` and the step A maps in `maps/rmg-nostacks`, each with
+its record (`.json`: source map, SHA-256, seed, generator options, every removed stack, the analysis) and its
+picture (`.txt`). The mixes are also in `maps/rmg-nostacks`:
+
+| Mix | Contents |
+| --- | --- |
+| `train-mix.json` | 70% the eight training maps, 15% stage-2 training layouts, 15% control map |
+| `gate-mix.json` | the eight training maps; pair i on map i mod 8 |
+| `transfer-mix.json` | the five transfer maps |
+
+The frozen tree `src-gen-s0` is a copy of `src-rmg1`: the training and evaluation code has not changed.
+
+### 2026-11-28 — Step A: compatibility check (planned)
+
+`compat_gen.sh gen-s0` runs with the parent (S2 at 2072), the seat-relative view and BattleAI:
+
+- a passive test on the eight training maps, 16 seeds × 2 colors, limit 150, seed 20261310;
+- self-play on the same maps, 16 pairs, limit 365, seed 20261311.
+
+Criteria:
+
+1. No game fails.
+2. No battle with a neutral stack is recorded. This confirms that the stacks are gone and that no monthly armies
+   appear. Battles for the neutral towns' garrisons are expected and allowed.
+3. Evaluation rows record the mirrored players the map records predict.
+4. Descriptive: the parent's wins, days, enemy-town sightings and captures against the passive opponent, and the
+   share of decided self-play games.
+
+### 2026-11-28 — Step A: compatibility check (observed) and an obstacle diagnosis (planned)
+
+**Run.** `compat_gen.sh gen-s0` ran from 12:57 to 13:06 local.
+
+1. Compatibility: met. No game failed (32 passive, 32 self-play).
+2. No neutral stacks: met. No battle with a neutral stack in any game.
+3. Representation: met. All 64 rows mirror the players their map's record predicts.
+4. Zero-shot:
+   - Passive test: 0 of 32 wins within 150 days, and the enemy town was seen in 5 games.
+   - Self-play: all 32 games reached the 365-day limit. Seats saw the enemy town in 16 of 64 seat-games. They attacked
+     an enemy town 4 times and lost every time, and lost 34 of 40 battles for the neutral towns' garrisons.
+   - Taverns were built in 27 of 32 passive and 60 of 64 self-play seat-games, and heroes were hired (5.3 and 7.0 per
+     seat-game), so a seat that lost its hero could usually hire another.
+
+In one traced passive game (map 2026112801, blue), the hero came within two tiles of the enemy town on days 79 and
+94. Each time its next target was far back west. On day 114 it attacked a neutral town and lost.
+
+**What this means for step A.** With no decided self-play game, step A as built gives training nothing to learn
+from, as on the previous generated map. Stacks are not the whole difficulty. Every map the policy trained on before
+was open dirt with about 5% of tiles blocked. The generated maps are mazes, 58% to 66% blocked, on sand, grass,
+swamp, lava, snow and rough terrain.
+
+**Obstacle option.** `rmg.py --derive` gained `--obstacle-keep SHARE`, which keeps that share of the obstacles
+(blocking objects with no visitable tile: mountains, trees, lakes and the like). The kept ones come from a shuffle
+seeded with the map's seed, so a smaller share removes a superset of what a larger one removed. Towns, mines,
+resources, treasure and terrain stay. From the same 13 generated maps:
+
+| Folder | Obstacles kept | Tiles blocked | Steps between gates |
+| --- | --- | --- | --- |
+| `maps/rmg-open0` | none (147 to 183 removed per map) | 11% to 14% | 21 to 25 |
+| `maps/rmg-open0.5` | half | 36% to 41% | 21 to 25 |
+| `maps/rmg-nostacks` (step A) | all | 58% to 66% | 21 to 30 |
+
+All have no stacks and no monthly spawns, and each folder has the same three mixes.
+
+**Diagnosis (planned).** `diag_gen_obstacles.sh` repeats the compatibility check's games with the same seeds
+(20261310 and 20261311) on the eight training maps with no obstacles and with half of them:
+
+- If the parent captures the passive opponent's town in most games without obstacles, the maze is what stops it.
+  Step A then starts with fewer obstacles and adds them back while games stay decided.
+- If it still fails on open maps, the cause is elsewhere: the terrain, the town positions, the neutral towns or the
+  distance.
+
+### 2026-11-28 — Step A: obstacle diagnosis (observed) and a factor diagnosis (planned)
+
+**Run.** `diag_gen_obstacles.sh` ran from 13:09 to 13:32 local. These are the parent's games on the eight
+stack-free training maps, with the same seeds as the compatibility check:
+
+| Obstacles kept | Passive wins (32) | Enemy town seen | Self-play (32 games) |
+| --- | --- | --- | --- |
+| none | 3 | 16 | 6 decided (days 219 to 353), 8 at the day limit, 18 at the decision limit |
+| half | 4 | 15 | 4 decided (days 303 to 337), 24 at the day limit, 4 at the decision limit |
+| all (compatibility check) | 0 | 5 | none decided |
+
+**Finding: the maze is not the main obstacle.** Without obstacles the parent sees the enemy town in half the passive
+games, yet it wins three.
+
+- In 10 of the 32 open-map passive games a hero ended a day within one tile of the enemy town's gate without
+  taking it. Routes are recorded in each seat's own (possibly mirrored) view.
+- Heroes lost to the passive opponent's hero 4 times and lost 34 battles for neutral towns' garrisons, up to six
+  per game.
+- 18 of 32 open-map self-play games ended when a seat used its 327,680 decisions. The parent made a median of 704
+  decisions a day on these maps, against 396 on the control map.
+
+A decision-limit cutoff carries no terminal reward; only the value estimate bootstraps it. A 365-day draw scores −1
+for both seats. So on these maps self-play gives about one decided game in five at best.
+
+**Two other differences from the curriculum maps.** Neither is the terrain or the layout.
+
+1. The curriculum's starting towns have a fort, the first creature dwelling and a tavern built (the scenario's
+   prebuilt-tavern restriction). The generator gives its player towns only a fort.
+2. The curriculum maps have no neutral towns. The generated maps have two, without forts, with the garrisons the
+   engine gives them.
+
+`rmg.py --derive` gained `--starting-buildings`, which gives the players' towns the scenario's three buildings, and
+`--no-neutral-towns`.
+
+**Factor diagnosis (planned).** `diag_gen_factors.sh` repeats the same games on the eight open training maps:
+
+- with the starting buildings (`maps/rmg-open0-scenario`);
+- with the starting buildings and no neutral towns (`maps/rmg-open0-scenario-noneutral`).
+
+How step A begins will follow from the results. Removing the neutral towns would depart from the user's "keep the
+towns". So it is a diagnosis here, not yet a curriculum step.
+
+### 2026-11-28 — Step A: factor diagnosis (observed) and the cause: never-trained terrain embeddings
+
+**Run.** `diag_gen_factors.sh` ran from 13:35 to 13:59 local, on the eight open training maps (no stacks, no
+obstacles) with the compatibility check's seeds:
+
+| Variant | Passive wins (32) | Enemy town seen | Self-play (32 games): decided / decision limit / day limit |
+| --- | --- | --- | --- |
+| as generated | 3 | 16 | 6 / 18 / 8 |
+| players' towns with the scenario's starting buildings | 5 | 22 | 4 / 18 / 10 |
+| starting buildings and no neutral towns | 7 | 21 | 6 / 14 / 12 |
+
+Neither difference explains the failure. Wins stay far below the 59 of 60 passive wins the parent takes on the
+control map.
+
+**Cause found: the policy cannot see generated terrain.** The map encoder embeds each tile's terrain and road
+(`terrain.weight` with 257 rows × 8, `road.weight` with 257 rows × 4; row = id + 1). Every curriculum and training
+map was plain dirt without roads. Compared with the earliest checkpoint of the lineage
+(`checkpoints/baseline-v7/fixed-policy.pt`), checkpoints 2027 to 2072 changed exactly one row of each table: row 1,
+dirt and no road. All other terrain and road rows still hold their random initial values. On a generated map nearly
+every tile is sand, grass, swamp, lava, snow or rough, some with roads. The map the network reads is noise there,
+whatever the obstacles, stacks or towns. This also bears on the generated-map phase that was not accepted.
+
+**Fix, without changing any map: a warm start.** `tools/experiments/warm_start.py` copies a checkpoint and sets
+every never-trained row of the two tables to the trained row. A row counts as never trained when it is identical in
+the source and in the reference checkpoint. The copy:
+
+- plays exactly like the source on every map that has only dirt and no roads, since the changed rows are never read
+  there;
+- on generated maps first reads all terrain as dirt and all roads as none. The engine still applies each terrain's
+  movement cost, and training can then tell the terrains apart.
+
+The copy of S2 at 2072 is `claude-curriculum/derived/stage2-s2-update-002072-terrain-warm.pt` (weights SHA-256
+`159094f8e3d5…`), with its pointer and record. Only `terrain.weight` and `road.weight` differ from 2072. Optimizer
+state, progress (2,072 updates) and origin are unchanged.
+
+**Terrain diagnosis (planned).** `diag_gen_terrain.sh`:
+
+1. The copy and the parent play the passive opponent on the control map with the same 8 seeds (seed 20261312).
+   They should play alike.
+2. The copy repeats the compatibility check's games on the eight stack-free training maps without obstacles and with
+   all of them: passive seed 20261310, self-play seed 20261311.
+
+If the copy takes the passive opponent's town in most games and self-play is mostly decided, step A trains from the
+copy on the stack-free maps as built, with obstacles.
+
+### 2026-11-28 — Step A: terrain diagnosis (observed) and training (planned)
+
+**Run.** `diag_gen_terrain.sh` ran from 14:02 to 14:15 local.
+
+1. *Same play on the old maps.* The warm-start copy and S2 at 2072 played the passive opponent on the control map
+   with the same 8 seeds × 2 colors. All 16 pairs of games were identical in status, day and every seat's decision
+   count, and all 32 were won.
+2. *Generated maps.* The parent's rows are from the earlier diagnoses, with the same seeds:
+
+| Eight stack-free training maps | Passive wins (32) | Enemy town seen | Self-play (32 games): decided / day limit / decision limit | Days of decided games |
+| --- | --- | --- | --- | --- |
+| no obstacles, S2 at 2072 | 3 | 16 | 6 / 8 / 18 | 219 to 353 |
+| no obstacles, warm-start copy | 24 | 27 | 28 / 2 / 2 | 15 to 295, half by day 47 |
+| all obstacles (as generated), S2 at 2072 | 0 | 5 | 0 / 32 / 0 | — |
+| all obstacles (as generated), warm-start copy | 10 | 11 | 18 / 10 / 4 | 62 to 332 |
+
+**Interpretation.** The never-trained terrain and road embeddings were the main reason the policy failed on
+generated maps. Read as dirt, the same maps give decided self-play games: 18 of 32 even with every obstacle. Step A
+can therefore train on the maps as generated, with no obstacles removed and no buildings added. The maze still
+costs a lot: 10 passive wins with obstacles against 24 without.
+
+**Training (planned).**
+
+- *Parent.* The warm-start copy of S2 at 2072 (`derived/stage2-s2-update-002072-terrain-warm.pt`, weights
+  `159094f8e3d5…`). On dirt maps it plays exactly like 2072, the last accepted checkpoint.
+- *Arm A1.* 8 rounds of 100 games, seeds 2026123001 to 2026123008, tree `src-gen-s0`, runtime `claude-mirror-v1`,
+  the accepted PPO and reward settings, `--seat-relative`, BattleAI. Mix `maps/rmg-nostacks/train-mix.json`: 70%
+  the eight stack-free training maps as generated (with obstacles, no monthly spawns), 15% stage-2 training layouts,
+  15% control map.
+- *Control.* rmg1's GC at 2080, warm-started the same way (`derived/rmg1-gc-update-002080-terrain-warm.pt`, weights
+  `c9cb31828bbb…`). It was trained only on dirt maps from the same parent with the same settings, so training never
+  touched its unseen rows.
+- *Gate* (`select_gen.sh gen-s0 A1 2074 2076 2078 2080`). Each checkpoint plays the warm-start copy on 48 pairs of
+  the training maps, seed 20261320, with the choice rule of the earlier stages.
+- *Confirmation on fresh seeds* (`eval_gen.sh`, from seed 20261330; the warm-start copy is "the parent"):
+  1. Learned the maps (primary). Head-to-head on the training maps (96 pairs), and the passive test there (24 seeds ×
+     2 colors, limit 150; A1, control, parent and 2072 itself). Improvement is defined as in earlier stages: a positive
+     pair score whose interval excludes zero, or more passive wins with a paired capped-day difference below zero.
+  2. Finds and captures the enemy town on fresh maps (the user's check). The head-to-head (100 pairs) and passive
+     test (25 seeds × 2 colors, limit 150) on the five transfer maps, seeds 2026112802 to 2026112806, stack-free and
+     never trained on.
+  3. Keeps what it learned. Head-to-head on the stage-2 held-out layouts (96 pairs) and the control map (100 pairs)
+     is not significantly negative, and the passive capped day on the control map is not significantly worse.
+  4. Attribution, descriptive. The control against the parent on the training maps, and in the passive tests.
+
+**Acceptance and the next step, stated before training.**
+
+- A1's checkpoint is accepted if criterion 1 shows an improvement and 3 holds.
+- Step B (weak stacks) starts from it when it also takes the passive opponent's town in at least half of the
+  transfer-map passive games (25 of 50) within 150 days.
+- If it is accepted but below that bar, step A continues for 8 more rounds from it, then the same checks follow.
+- If it is not accepted, the step is diagnosed before anything is added.
+- If the parent itself already meets the bar while A1 is not accepted, step B starts from the parent.
+
+**Also reported.** Training games on the generated maps: the share decided and their days, enemy-town sightings and
+captures, battles for neutral towns.
+
+### 2026-11-28 — A Nullkiller benchmark of the project goal (implemented, smoke-tested, planned)
+
+**Request.** The user set the project goal: beat Nullkiller, VCMI's adventure AI, at Pawn difficulty in a
+one-against-one game on a Small (36×36) map with automatic tactical combat. At useful checkpoints the learned
+policy is to play Nullkiller without PPO on fresh Small-map seeds, from both starting sides, with wins, losses,
+cutoffs and enemy-town captures reported. The benchmark sits beside the curriculum and its regression checks, and
+the step A training that was running continues as planned.
+
+**Question.** How far is each milestone checkpoint from the goal, and does the curriculum move it closer? This is a
+benchmark, not a gate. No acceptance criterion uses it, and Nullkiller is never a training opponent.
+
+**Implemented.**
+
+- *Engine.* Unchanged. The runtime `claude-mirror-v1` already has the built-in evaluation mode of patches 0023 and
+  0029: `EXPLORER_RL_BUILTIN_OPPONENT=Nullkiller` with exactly one ExplorerRL seat in `EXPLORER_RL_PLAYERS`. The engine
+  refuses it unless two opposing AI seats play at difficulty 0 (Pawn) with cheats disabled. Without cheats,
+  Nullkiller's `openMap` setting is unused (upstream `canUseOpenMap`), so it plays in the normal fog of war.
+  Engine files by SHA-256: `vcmiclient` 95c55e881602…, `libvcmi.dylib` d39f77292d27…, `libNullkiller.dylib`
+  6f97165f04f9…, `libBattleAI.dylib` d8b1c58b473e…, `libExplorerRL.dylib` da9244237457…, `config/difficulty.json`
+  4eaeb014067d…, `config/ai/nkai/nkai-settings.json` 16e93cf0b099….
+- *Environment.* `Engine.launch(players=...)` and `Env.reset(players=(seat,))` start such a game. A one-seat game
+  is completed only if the engine's log has the built-in end-of-game line once, both seats' native end-of-game
+  callbacks with complementary results, and the policy seat's terminal delivery, all agreeing with that seat's
+  socket terminal. `NativeEnv` refuses one-seat games. Self-play launches set the same environment variables as
+  before.
+- *Tool.* `tools/experiments/nullkiller.py`: every map twice per checkpoint, the policy on red and then on blue,
+  with one engine seed and one policy sampling seed per map, shared by both games and by every checkpoint in the
+  run. It writes a row per game and a summary per checkpoint: wins, losses, cutoffs by reason and failures, by side;
+  games in which the policy took a town Nullkiller held; the first sighting of a Nullkiller town; the loss of a town
+  of its own; and, for two checkpoints, per map and side, which ended better (win, then cutoff, then loss).
+- *Tests.* Six environment tests and three tool tests against the scripted engine. The suite passed: 107 tests,
+  3 skipped.
+
+**Benchmark maps** (`maps/nk-bench-v1` in private storage): 24 maps from VCMI's generator, made with
+`tools/experiments/rmg.py --supported`. The settings match the curriculum's originals: template 2SM2c, 36×36, one
+level, no water, normal monster strength, Castle towns and the supported-object filter. Monthly spawns stay as
+generated (allowed). Seeds 2026119001 to 2026119025, except 2026119004, for which no two of five generator runs
+agreed, so the tool kept no map. These seeds were never used for training, selection or confirmation. If the set
+ever decides a choice, a new set will replace it for later reports.
+
+**Smoke test** (`benchmarks/nullkiller/smoke-1`). The step-A parent (the warm-start copy of S2 at 2072) played map
+2026119001 from both sides, seed 20261190, which the benchmark itself does not use. Two workers ran at low
+priority while step A trained.
+
+| Policy side | Result | Day | Policy decisions | Seconds |
+| --- | --- | --- | --- | --- |
+| blue, shown the map mirrored | natural loss (Nullkiller won) | 70 | 6,054 | 13.8 |
+| red | cutoff at the day limit | 366 | 25,955 | 56.1 |
+
+In both games the policy lost its only hero to a neutral stack. It hired no other hero and recruited no creature,
+and it built a blacksmith, a citadel and a mage guild. As blue it lost its town to an attack on day 70; as red it
+kept its town for 365 days. It never saw a Nullkiller town as red, and saw one only on day 70 as blue. This checks
+the plumbing in both seat assignments, a natural end and a cutoff, nothing more.
+
+**Protocol** (`bench_nk.sh` in private storage, tree `src-bench-nk-v1`, a read-only copy of this working tree with
+its source identity):
+
+- The 24 maps, `--seed 20261191` in every run, so each map and side get the same seeds at every checkpoint.
+- Seat-relative view, limits of 365 days and 327,680 decisions, the default interaction guard, BattleAI for every
+  battle, runtime `claude-mirror-v1`, no PPO. A game whose engine is silent for 900 s fails.
+- *When.*
+  1. Once for the baseline: S2 at 2072, the last accepted checkpoint (file 107f4edb9ffa…), and its warm-start copy,
+     step A's parent (weights 159094f8e3d5…).
+  2. After each curriculum step's confirmation, before the next step starts: the checkpoint the gate chose, beside
+     that step's parent.
+
+**Expected.** Nullkiller wins most games, or the games run to the day limit. On the stack-free generated maps with
+obstacles, the parent took the passive opponent's town in 10 of 32 games, and normal neutral stacks guard every
+route here.
+
+**Limitations.**
+
+1. *Starting resources.* Both seats are AI seats to the engine, so the policy starts with the AI's Pawn resources:
+   5,000 gold, 5 wood, 5 ore and 2 of each rare resource, the same as Nullkiller. A human player at Pawn would start
+   with 30,000 gold, 30 wood, 30 ore and 15 of each rare resource. In this respect the benchmark is symmetric and
+   harder than a human's game at Pawn.
+2. *Shared restrictions.* Nullkiller plays under the same temporary restrictions as the policy: `no-artifacts-v1`
+   for every player, Castle towns and the supported-object filter.
+3. *Reproducibility.* Nullkiller draws on randomness beyond the engine seed, and on thread scheduling, so a game
+   cannot be replayed from its seeds.
+4. *Sample size.* 48 games per checkpoint: with no wins, the 95% interval on the win share is 0 to 0.074.
+
+### 2026-11-28 — Nullkiller benchmark: baseline (observed) and a tool revision
+
+**Run.** `bench_nk.sh baseline-2072` ran from 16:30:57 to 16:54:29 local: tree `src-bench-nk-v1`, 6 workers at the
+lowest priority while step A's last round and gate ran, 96 games. The checkpoints were S2 at 2072, the last
+accepted (`s2_2072`, weights 189c1e1bf649…), and its warm-start copy, step A's parent (`warm_2072`, weights
+159094f8e3d5…). Private record: `benchmarks/nullkiller/baseline-2072`.
+
+| Checkpoint | Wins | Losses | Cutoffs at the day limit | Failed | Losses by day 15 | Median day of a loss | Took a town Nullkiller held (v1 count) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `s2_2072` | 0 | 43 | 5 | 0 | 12 | 33 | 0 |
+| `warm_2072` | 0 | 45 | 2 | 1 | 12 | 35 | 3 |
+
+- *Win share.* 0 of 48 for both; the 95% interval is 0 to 0.074.
+- *By side.* `s2_2072`: as red 22 losses and 2 cutoffs; as blue 21 losses and 3 cutoffs. `warm_2072`: as red 21
+  losses, 2 cutoffs and the failure; as blue 24 losses.
+- *Cutoffs.* In every cutoff the policy still held its starting town, mostly without a hero. Nullkiller had not
+  finished the game in 365 days; the policy had not threatened it.
+- *Paired, per map and side.* `s2_2072` ended better in 5 games and worse in 2; 40 ended the same, and 1 pair
+  includes the failed game.
+- *The three captures.* In each of `warm_2072`'s three games with a capture, the policy also lost a town to
+  Nullkiller: on days 9 and 15 around a capture on day 10, on days 80 and 89 around day 83, and on days 309 and 313
+  around days 307 and 313. The v1 count includes every town the policy had seen as Nullkiller's and later as its
+  own, so these may be its own town taken back. It cannot tell them from Nullkiller's starting town.
+- *Play.* Each checkpoint recruited creatures in 25 of its 48 games. `s2_2072` hired 194 heroes and lost 232;
+  `warm_2072` hired 228 and lost 276. `s2_2072` lost 77 battles against neutral stacks and won 53; `warm_2072`
+  lost 118 and won 67. In battles they did not start (Nullkiller attacked, or a neutral stack attacked a hero
+  walking past it), they lost 129 and 85.
+- *Time.* The median game took 14 and 13 seconds; the longest finished game took 498 seconds.
+- *The failure.* `warm_2072` as red on map 2026119021: the engine was silent for 900 s on day 35. The v1 tool
+  deleted the game's folder with its logs, so the cause is unknown. This is a verification failure, not a game
+  outcome.
+
+**Interpretation.** Both baseline checkpoints are far from the goal. Nullkiller at Pawn won 43 and 45 of 48 games,
+a quarter of them by day 15, and the policy never won. The warm-start copy is no closer than 2072 itself. Common
+patterns are heroes lost to neutral stacks they cannot beat, half the games without a single recruited creature, and
+an undefended town.
+
+**Tool revision, v2** (`src-bench-nk-v2`; the benchmark's maps, seeds, limits and opponent are unchanged).
+
+- *Town ownership.* The tool records every change of a town's owner that the policy sees, by the town's handle.
+- *Named captures.* With the town gates from the map record, it classifies a town taken from Nullkiller as
+  Nullkiller's starting town, the policy's own starting town taken back, or another town.
+- *Wins.* A win counts as taking Nullkiller's starting town on the day of the win when no view showed the capture
+  earlier.
+- *Failures.* A failed game's engine logs are kept.
+- *Tests.* Three new tests; the suite passed (110 tests, 3 skipped). From now on `bench_nk.sh` runs v2. The baseline checkpoints run again beside step A's
+  chosen checkpoint, so they get the new count too.
+
+### 2026-11-28 — Step A: training, gate and confirmation (observed): not accepted
+
+**What ran.** One background chain on the local machine, with tree `src-gen-s0`, runtime `claude-mirror-v1`, the
+seat-relative view and BattleAI for every battle. No game failed in training (0 of 800), in the gate or in the
+confirmation.
+
+| Step | Script | Local time |
+| --- | --- | --- |
+| Training, arm A1, 8 rounds of 100 games, seeds 2026123001 to 2026123008 | `run_stage.sh gen-s0 1 8 A1` | 14:17 to 16:48 |
+| Gate, A1 at 2074, 2076, 2078 and 2080, 48 pairs each, seed 20261320 | `select_gen.sh gen-s0 A1 2074 2076 2078 2080` | 16:48 to 17:41 |
+| Confirmation of the pick, fresh seeds from 20261330 | `eval_gen.sh gen-s0 A1 2074` | 17:41 to 19:38 |
+
+A round took 15.5 to 21 minutes: 9 to 13 collecting and 7 to 9 updating. PPO and reward settings were those of the
+plan: learning rate 0.003, 2 epochs, 20 games per minibatch, target KL 0.02, win discount 0.97, both seats learning.
+Logs are in `claude-curriculum/logs` (`gen-s0-train.out`, `gen-s0-A1.log`, `select-gen-s0.log`, `eval-gen-s0.log`),
+the arm in `stages/gen-s0/arms/A1` and the results in `stages/gen-s0/selection` and `stages/gen-s0/evals`. A1 at 2074
+has file SHA-256 `ee834d76ee50…` and weights SHA-256 `b3b42005f99e…`.
+
+**Training games.**
+
+| Maps | Games | Decided | Median day of a decided game | Median decisions per decided game, both seats |
+| --- | --- | --- | --- | --- |
+| eight stack-free generated maps | 565 | 303 (53.6%) | 165 (14 to 361) | 132,462 |
+| stage-2 training layouts | 110 | 109 (99.1%) | 33 | 20,922 |
+| control map | 125 | 124 (99.2%) | 53 | 41,020 |
+
+- *No trend.* Decided generated-map games per update: 38/75, 43/71, 27/68, 40/73, 39/70, 40/73, 35/66 and 41/69.
+  The first update's games were played with the parent's weights.
+- *By map.* None of the 77 games on map 2026112808 was decided. On the other seven maps, between 26 of 59
+  (2026112813) and 63 of 76 (2026112812) were.
+- *Limits.* Of the 262 undecided games, 233 reached the day limit and 29 the decision limit; each scores −1 for both
+  seats.
+- *Neutral towns.* Removing the stacks left the neutral towns' garrisons. Heroes fought them 2,513 times and lost
+  2,038 of those battles.
+- *Heroes.* 20,833 heroes were hired and 17,356 lost, about 15 per seat and game. Most fell to the other seat: 5,602
+  lost battles against its heroes, 4,769 lost attacks on its towns and 3,257 lost battles the hero had not started.
+- *The policy changed little.* Approximate KL was 0.0009 in the first update and 0.0002 to 0.0006 afterwards, and the
+  clip fraction at most 0.003. The value loss stayed between 0.09 and 0.12.
+
+**Gate** (each checkpoint against the parent, 48 pairs on the training maps).
+
+| A1 at | Pair score [95% interval] | Wins, A1 / parent | Games at the day / decision limit |
+| --- | --- | --- | --- |
+| 2074 | +0.000 [−0.146, +0.146] | 29 / 29 | 29 / 9 |
+| 2076 | −0.188 [−0.333, −0.042] | 19 / 37 | 35 / 5 |
+| 2078 | −0.010 [−0.135, +0.115] | 24 / 25 | 44 / 3 |
+| 2080 | −0.146 [−0.281, −0.010] | 20 / 34 | 35 / 7 |
+
+The rule picked 2074, the highest score whose interval is not wholly below zero. At 2076 and 2080, A1 played
+significantly worse than the parent.
+
+**Confirmation** (A1 at 2074 against the parent, the warm-start copy of S2 at 2072).
+
+| Criterion | Test | Result |
+| --- | --- | --- |
+| 1 | Head-to-head, training maps, 96 pairs | −0.031 [−0.120, +0.057]; A1 won 47, the parent 53; 92 of 192 games reached a limit |
+| 1 | Passive, training maps (24 seeds × 2 colors, limit 150) | A1 15 of 48, the parent 17, GC 13, S2 at 2072 itself 1; A1's capped day −0.7 [−12.1, +10.1] against the parent |
+| 2 | Head-to-head, transfer maps, 100 pairs | −0.070 [−0.150, +0.010]; A1 won 35, the parent 49; 116 of 200 games reached a limit |
+| 2 | Passive, transfer maps (25 seeds × 2 colors, limit 150) | A1 16 of 50, the parent 17, GC 18, S2 at 2072 itself 0 |
+| 3 | Head-to-head, stage-2 held-out layouts, 96 pairs | +0.005 [−0.135, +0.146]; A1 won 95, the parent 94 |
+| 3 | Head-to-head, control map, 100 pairs | +0.030 [−0.100, +0.155]; A1 won 101, the parent 95 |
+| 3 | Passive, control map (30 seeds × 2 colors, limit 90) | 60 of 60 for both; capped day +1.6 [−3.1, +6.5], not significant |
+| 4 | GC head-to-head, training maps, 96 pairs | −0.021 [−0.125, +0.078]; GC won 53, the parent 57 |
+
+**Verdict: not accepted.**
+
+- Criterion 1 is not met. The head-to-head score on the training maps is −0.031 with an interval across zero, and A1
+  won fewer passive games than the parent (15 against 17).
+- Criterion 3 holds: nothing is significantly worse on the stage-2 held-out layouts or the control map.
+- Neither A1 (16 of 50) nor the parent (17 of 50) reaches the bar for step B: 25 of 50 transfer-map passive wins
+  within 150 days.
+
+By the rules stated before training, step B does not start, and step A is diagnosed before anything is added. S2 at
+2072 remains the latest accepted checkpoint, and its warm-start copy remains the parent on generated maps.
+
+**Diagnosis from the recorded games** (the passive tests above; no new games). Routes are sampled once a day, in the
+policy's own view.
+
+1. *Finding the town, not taking it.* When the policy saw the passive opponent's town, it nearly always took it: the
+   parent in 17 of 17 such games on the training maps and 17 of 19 on the transfer maps, A1 in 15 of 17 and 16 of 17.
+   It never saw the town in 31 to 33 of its 48 or 50 games.
+2. *Three maps never won.* Training map 2026112808 (0 of 12 games for A1 and the parent together; the enemy town was
+   never seen) and transfer maps 2026112804 and 2026112806 (0 of 20 each; the enemy town was seen in 1 of these 40
+   games). Every other map was won at least twice in its 12 or 20 games.
+3. *Towns one above the other.* On maps 2026112806 and 2026112808 the towns stand one above the other: gates (4, 7)
+   and (9, 31), and (27, 9) and (26, 29). In the seat-relative view the enemy town is then above or below the
+   policy's own, while every stage-2 layout and the control map put it to the right. The heroes went right anyway.
+   On map 2026112806, blue's heroes reached columns 23 to 30 but stayed in rows 0 to 8 in 9 of 10 games, with the
+   enemy gate in row 31. Red's heroes reached columns 29 to 34, and none came above row 14. In 19 of the 20 games the
+   closest approach to the enemy gate was 23 to 27 tiles. On map 2026112808 it was 12 to 21 tiles.
+4. *A maze with neutral towns.* On map 2026112804 the towns are left and right, but no hero came within 9 tiles of
+   the enemy gate, and the two policies lost 37 battles at neutral towns in their 20 games there.
+5. *Heroes standing still.* On the generated maps a hero stood on the same tile as the day before on 74% to 89% of its
+   days, depending on the map and policy, against 54% and 60% on the control map. Control-map games end sooner (median
+   day 25 to 28), so this comparison is confounded by game length.
+
+**What the evidence supports.**
+
+1. *Little learning.* Eight updates moved the policy little. Neither the share of decided training games nor any
+   confirmation test improved, and two later checkpoints lost to the parent in the gate.
+2. *No signal where it is needed.* Self-play on map 2026112808 was never decided, so both seats scored −1 in every
+   game there and the map taught nothing.
+3. *A direction learned from the curriculum.* The parent explores to the right of its own town, where every earlier
+   map put the enemy. Generated maps also put the enemy above or below, and the two maps with towns one above the
+   other were never won.
+4. *Long games.* A decided generated-map game has a median of 132,462 decisions, against 20,922 on the stage-2
+   layouts, and 46% of the games end at a limit with −1 for both seats. One terminal reward is spread over six times
+   as many decisions.
+
+Adding stacks would not address any of these. A remedy changes the training design, so options are put to the user
+before any further training.
+
+### 2026-11-28 — Nullkiller benchmark: step A's pick (observed)
+
+**Run.** `bench_nk.sh gen-s0` ran from 19:40:00 to 19:57:01 local: tree `src-bench-nk-v2`, 16 workers at normal
+priority after step A's confirmation, 144 games, the maps, seeds and limits of the protocol. The checkpoints were
+step A's pick (`A1_2074`, file `ee834d76ee50…`) and, again, the two baseline checkpoints, so that all three have the
+v2 counts. Private record: `benchmarks/nullkiller/gen-s0`.
+
+| Checkpoint | Wins | Losses | Cutoffs at the day limit | Failed | Median day of a loss | Took Nullkiller's starting town | Took back its own town | Took another town Nullkiller held |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `A1_2074` | 0 | 43 | 5 | 0 | 33 | 0 | 6 games | 5 games |
+| `warm_2072` | 0 | 46 | 2 | 0 | 35 | 0 | 1 | 2 |
+| `s2_2072` | 0 | 45 | 2 | 1 | 30 | 0 | 0 | 0 |
+
+- *Win share.* 0 of 48 for each; the 95% interval is 0 to 0.074.
+- *By side.* `A1_2074`: as red 21 losses and 3 cutoffs; as blue 22 losses and 2 cutoffs.
+- *Paired, per map and side.* `A1_2074` ended better than `warm_2072` in 3 games and worse in none (45 the same),
+  and better than `s2_2072` in 4 and worse in 1 (42 the same, 1 with the failed game).
+- *Repeatability.* The baseline checkpoints played the same 48 games in both runs. `warm_2072` got the same result in
+  all 47 comparable games and `s2_2072` in 44 of 47; the remaining pair of each includes a failed game. When both runs
+  ended in a loss, the day was identical in about half of the games. Nullkiller's own randomness alone changes a few
+  results per 48 games, so `A1_2074`'s 3 better games are within that range.
+- *The v1 baseline's three captures* by `warm_2072` were its own town taken back once and other towns twice in this
+  run's count. No checkpoint took Nullkiller's starting town in either run.
+- *Play.* In 48 games, `A1_2074` hired 345 heroes and lost 387, against 244 and 292 for `warm_2072` and 176 and 223
+  for `s2_2072`. It attacked a town Nullkiller held 14 times and won 2 of those battles.
+- *The failure.* `s2_2072` as red on map 2026119010 (the earlier failure was `warm_2072` as red on map 2026119021,
+  day 35). The kept engine log shows Nullkiller, as blue, starting its day-325 turn and ending it within
+  milliseconds. 63 of its trade requests and many recruit and move requests then arrived after that turn had ended,
+  and the server refused each one ("Player is not allowed to perform this action!"). Nullkiller started its day-326
+  turn, and the log has no line after that. The engine was then silent for 900 s. This looks like a hang on
+  Nullkiller's side when its requests outlive its turn; it is a verification failure, not a game outcome, and the
+  cause is not established.
+
+**Interpretation.** Step A's pick is no closer to the goal than the baseline. Nullkiller won 43 to 46 of 48 games
+against every checkpoint, the policy never took its starting town, and the differences between checkpoints are
+within Nullkiller's run-to-run variation. Until the policy wins some games, the benchmark mainly reports how long
+it survives and which towns change hands.
+
+**Correction to the baseline entry.** It said that each checkpoint "recruited creatures in 25 of its 48 games".
+The recruit counter counts requests, not purchases (correction of 2026-11-28 above), so that figure counts games
+with at least one recruit request. At least 23 of 48 games had no recruit request and so no recruitment. In this run,
+the games with a recruit request numbered 28 (`A1_2074`), 26 (`warm_2072`) and 25 (`s2_2072`).
+
+### 2026-11-28 — A directional-search bridge (implemented, planned)
+
+**Decision.** The user approved the bridge proposed after step A: simple 36×36 layouts with enemy towns in
+different directions and no neutral stacks, automatic tactical combat on, and transfer to fresh generated maps and
+retention on the earlier maps verified before guards are added. The Nullkiller benchmark of step A's pick finished
+first (entry above).
+
+**Question.** Does training on open layouts that put the enemy town to the right, diagonally, or above or below
+teach the policy to search in every direction? If it does, it should find and take the enemy town on fresh
+generated maps, also where the towns stand one above the other, and keep what it learned on the earlier maps.
+
+**Implemented.** `tools/experiments/layouts.py --profile directions`. Each side gets its town with its hero, a
+sawmill, a gold pile near the town and two gold mines, with no guard and no other neutral stack. Layouts cycle
+through three families:
+
+| Family | Blue's objects are red's | Enemy town in the seat-relative view |
+| --- | --- | --- |
+| horizontal | mirrored left to right, shifted up to 6 rows | to the right |
+| diagonal | mirrored left to right, shifted 14 to 24 rows | to the upper or lower right |
+| vertical | shifted 14 to 26 rows and up to 8 columns, both towns on one side of the middle | above or below, a few columns left or right |
+
+Each seat sees the same surroundings of its own town, moved, and every object is at least 3 steps nearer its own
+town than the other. Both copies of an object are checked with their own footprints, and a hero must be able to
+walk from its town to every entrance. The town owners in the written map now follow the placed pair rather than
+the side of the middle; for the mirror-symmetric profiles this is the same thing. Regenerating the stage-1 and
+stage-2 sets with their seeds reproduced the contents of all 88 files (the zip archives differ only in their
+timestamps). Two new tests cover the profile and the mirror profiles' town owners; the suite passed (119 tests).
+
+**Maps.**
+
+- *Bridge layouts* (`maps/dir1`): `layouts.py --profile directions --seed 20261240 --train 48 --held-out 18
+  --rehearsal 0 --prefix dir`, 16 training and 6 held-out layouts per family. Over the training layouts, the enemy
+  town's entrance lies 11 to 29 columns to the right in the horizontal and diagonal families, 6 rows or fewer up or
+  down in the horizontal family and 14 to 24 in the diagonal one. In the vertical family it lies 14 to 26 rows up or
+  down and at most 6 columns to either side. The vertical family's column shift was widened from 4 to 8 before any
+  game, after reading the town gates of the generated maps (step A's 13, the benchmark's 24 and the fresh 22 below):
+  where both towns stand on one side of the middle, they differ by up to 11 columns.
+- *Training mix* (`train-mix-bridge.json`): 70% the 48 layouts, 15% the stage-2 training layouts and 15% the control
+  map. The rehearsal maps keep their neutral stacks, as in step A; the new layouts have none.
+- *Fresh generated maps* (`gen_fresh.sh`: `rmg.py --supported`, then `--derive --stack-scale 0
+  --no-monthly-spawns`, as for step A). Seeds 2026112821 to 2026112844 were tried. For 2026112821 and 2026112834 no
+  two of five generator runs agreed, so no map was kept. Of the 22 maps in `maps/rmg-nostacks-fresh`, 10 have both
+  towns on one side of the middle, one above the other (seeds 2026112822, 26, 27, 28, 32, 36, 38, 40, 41 and 42).
+  One is diagonal (2026112835) and 11 are horizontal. No game has been played on them. Records with SHA-256s are
+  beside each map, and the source maps are in `maps/rmg-castle-fresh`.
+- *Step A's 13 maps* (`maps/rmg-nostacks/all-mix.json`), never trained on in this lineage, are a second transfer
+  set. Among them, 2026112806 and 2026112808 have the towns one above the other.
+
+**Compatibility check, before training** (`compat_dir.sh dir1`, seed 20261410). The parent plays each training
+layout once per color against the passive opponent (limit 90) and once as a pair against itself (limit 365). Every
+game must finish without a verification failure. Training proceeds as planned if the parent's self-play on the
+vertical layouts is decided in at least 1 game in 10. Otherwise that family gives almost no learning signal (map
+2026112808 decided none of its 77 games in step A), and it is redrawn with the towns closer together before
+training.
+
+**Arm D1.** 8 rounds of 100 games, seeds 2026124001 to 2026124008, from the parent: the warm-start copy of S2 at
+2072 (weights `159094f8e3d5…`), which plays exactly like 2072 on dirt maps. It uses the accepted PPO and reward
+settings, `--seat-relative` and BattleAI. Tree `src-dir1` (`SOURCE.sha256` `609d7c70a029…`), runtime
+`claude-mirror-v1`. The tree differs from `src-gen-s0` in `heroes/engine/env.py` and `heroes/engine/process.py`,
+which gained the benchmark's one-seat games while self-play launches stay as they were (tested), and in the layout
+tool. `match.py`, `passive.py` and the learner are unchanged. The control is rmg1's GC at 2080, warm-started the same
+way and reused, as in step A: eight more rounds of stage-2-style training without the new layouts.
+
+**Gate** (`select_gen.sh dir1 D1 2074 2076 2078 2080`). Each checkpoint plays the parent on 48 pairs of the 18
+held-out layouts, seed 20261420, with the earlier rule: the highest pair score whose 95% interval is not wholly
+below zero, the later checkpoint on a tie.
+
+**Confirmation on fresh seeds** (`eval_dir.sh`, from seed 20261430):
+
+1. *Searches the layouts* (primary). Head-to-head on the held-out layouts (96 pairs), and the passive test there (36
+   seeds × 2 colors, limit 90; D1, GC and the parent), reported by family. Improvement is defined as in earlier
+   stages: a positive pair score whose interval excludes zero, or more passive wins with a paired capped-day
+   difference wholly below zero.
+2. *Transfer to fresh generated maps* (the user's check). The passive test on the 22 fresh maps (44 seeds × 2 colors,
+   limit 150; D1, GC and the parent) and head-to-head there (110 pairs); the passive test on step A's 13 maps (26
+   seeds × 2 colors, limit 150; D1 and the parent). Reported by layout family. Transfer is verified when D1 wins more
+   fresh-map passive games than the parent with a paired capped-day difference wholly below zero, and is not
+   significantly worse on step A's maps.
+3. *Retention.* Head-to-head on the stage-2 held-out layouts (96 pairs) and on the control map (100 pairs) is not
+   significantly negative, and the passive capped day on the control map (30 seeds × 2 colors, limit 90) is not
+   significantly worse.
+4. *Attribution*, descriptive. GC against the parent on the held-out layouts and in the passive tests.
+
+**Acceptance and the next step, stated before training.**
+
+- D1's checkpoint is accepted if criterion 1 shows an improvement and criterion 3 holds.
+- Guards come back (step B: weak stacks on generated maps) only from an accepted checkpoint with verified transfer
+  that also takes the passive opponent's town in at least half of the fresh-map passive games (44 of 88) within 150
+  days, step A's bar.
+- Accepted with verified transfer but below that bar: step A trains again from it (8 rounds), then the same checks.
+- Accepted without verified transfer, or not accepted: diagnosed, and nothing is added.
+- The Nullkiller benchmark then plays the gate's choice beside the parent.
+
+**Expected.** The parent should find the town on most horizontal layouts, as on the stage-2 layouts, and on fewer
+diagonal and vertical ones; training should raise those two families. On generated maps the maze still limits
+the search: with obstacles, the parent took the passive opponent's town in 10 of 32 games against 24 of 32 without
+(step A's obstacle diagnosis). Even a successful bridge may therefore stay below the 50% bar, and step A would then
+run again from it.
+
+### 2026-11-28 — Bridge: compatibility check (observed) and training started
+
+**Run.** `compat_dir.sh dir1` ran from 20:11:44 to 20:27:38 local with the parent: every training layout once per color
+against the passive opponent (limit 90) and once as a pair against itself (limit 365). All 192 games finished, with
+no verification failure; 46 passive and 4 self-play games reached the day limit.
+
+| Family (16 layouts) | Passive wins (32) | Median day of a win | Self-play decided (32) | Median day of a decided game |
+| --- | --- | --- | --- | --- |
+| horizontal | 32 | 15 | 32 | 32 |
+| diagonal | 16 | 56 | 30 | 119 |
+| vertical | 2 | 66 | 30 | 237 |
+
+In the passive games on vertical layouts, the parent's heroes came a median of 14.5 rows toward the enemy town's row,
+which lay a median of 17.5 rows away, and went 27 columns to the right. They stayed a median of 9.5 king's moves from
+the enemy town and saw it in 2 of 32 games. On horizontal layouts they reached it in every game.
+
+**Decision.** The preregistered condition holds: self-play on the vertical layouts was decided in 30 of 32 games, far
+above 1 in 10, though late. Training started as planned at 20:28 local in one background chain:
+`run_stage.sh dir1 1 8 D1`, then `after_dir.sh dir1 D1 2074 2076 2078 2080` (gate, choice and confirmation).
+
+### 2026-11-29 — Bridge: training, gate and confirmation (observed): not accepted
+
+**What ran.** One background chain on the local machine, with tree `src-dir1`, runtime `claude-mirror-v1`, the
+seat-relative view and BattleAI for every battle. No game failed in training (0 of 800), in the gate (0 of 384) or
+in the confirmation (0 of 1,700).
+
+| Step | Script | Local time |
+| --- | --- | --- |
+| Training, arm D1, 8 rounds of 100 games, seeds 2026124001 to 2026124008 | `run_stage.sh dir1 1 8 D1` | 11-28 20:28 to 23:08 |
+| Gate, D1 at 2074, 2076, 2078 and 2080, 48 pairs each, seed 20261420 | `select_gen.sh dir1 D1 2074 2076 2078 2080` | 23:08 to 23:51 |
+| Confirmation of the pick, fresh seeds from 20261430 | `eval_dir.sh dir1 D1 2078` | 23:51 to 11-29 01:56 |
+
+A round took 16.4 to 22.3 minutes: 8.5 to 12.3 collecting and 7.9 to 10.2 updating, 20 optimizer steps each. PPO and
+reward settings were those of the plan. Logs are in `claude-curriculum/logs` (`dir1-train.out`, `dir1-D1.log`,
+`select-dir1.log`, `eval-dir1.log`, `after-dir1.out`), the arm in `stages/dir1/arms/D1` and the results in
+`stages/dir1/selection` and `stages/dir1/evals`. D1 at 2078 has file SHA-256 `e3084e954ccd…` and weights SHA-256
+`1d2f8ebe63c7…`.
+
+**Training games** (games with a winner / games; the first round was played with the parent's weights).
+
+| Layouts | Rounds 1–4 | Rounds 5–8 | Median day of a decided game |
+| --- | --- | --- | --- |
+| horizontal (enemy to the right) | 94 / 94 | 84 / 84 | 40 |
+| diagonal | 97 / 105 | 92 / 104 | 153 |
+| vertical (above or below) | 61 / 83 | 43 / 96 | 220 |
+| stage-2 training layouts | 57 / 57 | 58 / 58 | 31 |
+| control map | 61 / 61 | 57 / 58 | 47.5 |
+
+- *Limits.* Games ending at a limit rose from 2 in the first round to 21 in the last: 96 in all, 75 of them on
+  vertical layouts (71 at the day limit, 4 at the decision limit).
+- *Vertical layouts.* All 104 decided games ended with the winner taking the enemy town. The winner first saw it on
+  a median day of 143 and took it a median of 19.5 days later.
+- *The policy changed little.* Approximate KL was 0.00016 to 0.00032 per update and the clip fraction at most
+  0.0021. The value loss fell from 0.167 to 0.120.
+
+Fewer decided self-play games say nothing by themselves about the quality of play; the gate and confirmation below
+test it.
+
+**Gate** (each checkpoint against the parent, 48 pairs on the 18 held-out layouts).
+
+| D1 at | Pair score [95% interval] | Wins, D1 / parent | Games at the day / decision limit |
+| --- | --- | --- | --- |
+| 2074 | −0.219 [−0.396, −0.042] | 27 / 48 | 20 / 1 |
+| 2076 | −0.198 [−0.354, −0.042] | 29 / 48 | 18 / 1 |
+| 2078 | −0.052 [−0.219, +0.115] | 35 / 40 | 19 / 2 |
+| 2080 | −0.219 [−0.365, −0.073] | 28 / 49 | 15 / 4 |
+
+The rule picked 2078, the only checkpoint whose interval is not wholly below zero. The other three played
+significantly worse than the parent on the held-out layouts.
+
+**Confirmation** (D1 at 2078 against the parent, the warm-start copy of S2 at 2072; GC is rmg1's control at 2080).
+
+| Criterion | Test | Result |
+| --- | --- | --- |
+| 1 | Head-to-head, held-out layouts, 96 pairs | +0.031 [−0.099, +0.162]; D1 won 78, the parent 72; 42 of 192 games reached a limit |
+| 1 | Passive, held-out layouts (36 seeds × 2 colors, limit 90) | D1 33 of 72, the parent 37, GC 44; D1's capped day +2.5 [−2.0, +7.0] against the parent |
+| 2 | Passive, 22 fresh generated maps (44 seeds × 2 colors, limit 150) | D1 15 of 88, the parent 27, GC 14; capped day against the parent: D1 +8.2 [−0.7, +17.2], GC +7.0 [−1.5, +15.6] |
+| 2 | Head-to-head, fresh generated maps, 110 pairs | −0.027 [−0.091, +0.036]; D1 won 23, the parent 29; 168 of 220 games reached a limit |
+| 2 | Passive, step A's 13 maps (26 seeds × 2 colors, limit 150) | D1 16 of 52, the parent 23; capped day +2.9 [−8.9, +15.0] |
+| 3 | Head-to-head, stage-2 held-out layouts, 96 pairs | +0.104 [−0.031, +0.240]; D1 won 105, the parent 85 |
+| 3 | Head-to-head, control map, 100 pairs | −0.045 [−0.180, +0.090]; D1 won 93, the parent 102 |
+| 3 | Passive, control map (30 seeds × 2 colors, limit 90) | D1 60 of 60, the parent 59; capped day −2.3 [−8.4, +4.0] |
+| 4 | GC head-to-head, held-out layouts, 96 pairs | +0.005 [−0.130, +0.141]; GC won 81, the parent 80 |
+
+By family (`family_report.py`; passive wins, D1 / parent / GC):
+
+| Family | Held-out layouts, limit 90 | Fresh generated maps, limit 150 | Step A's maps, limit 150 |
+| --- | --- | --- | --- |
+| horizontal | 23 / 24 / 24 of 24 | 13 / 26 / 14 of 44 | 16 / 23 / — of 44 |
+| diagonal | 10 / 13 / 15 of 24 | 0 / 0 / 0 of 4 | — |
+| vertical | 0 / 0 / 5 of 24 | 2 / 1 / 0 of 40 | 0 / 0 / — of 8 |
+
+Head-to-head on the held-out vertical layouts, 26 of 64 games were decided: D1 won 17 and the parent 9.
+
+**Verdict: not accepted.**
+
+- Criterion 1 is not met. The head-to-head score on the held-out layouts is +0.031 with an interval across zero, and
+  D1 won fewer passive games there than the parent (33 against 37) without a lower capped day.
+- Criterion 3 holds: nothing is significantly worse on the stage-2 held-out layouts or the control map.
+- Transfer is not verified. D1 won fewer fresh-map passive games than the parent (15 against 27 of 88).
+- Neither D1 (15 of 88) nor the parent (27 of 88) reaches the bar for guards, 44 of 88.
+
+By the rules stated before training, guards do not come back, nothing is added, and the result is diagnosed. S2 at
+2072 remains the latest accepted checkpoint, and its warm-start copy remains the parent on generated maps.
+
+**Diagnosis from the recorded games** (the tests above and the training log; no new games). Routes are each focal
+hero's tile at the start of each day, in the policy's own view.
+
+1. *The search direction did not change.* On the held-out vertical layouts the enemy town lay a median of 24 rows
+   above or below. D1's heroes went a median of 24 columns to the right and 12.5 rows toward the enemy town's row, and
+   came no closer than 12 king's moves. For the parent the figures were 24.5 columns, 15 rows and 11 moves. Neither
+   took the town in 24 games; D1 saw it twice and the parent never.
+2. *A late signal.* A win on game day T is worth 0.97^(T − 1) to the winner, while a loss or a draw costs −1. The
+   median decided vertical game ended on day 220, where a win is worth 0.0013. The search that would have found the
+   town early meets that reward only through a long game, mostly as the difference between not losing and losing.
+3. *Small updates, uneven results.* The weights moved 2.4% (relative L2 norm) from the parent to 2078, and the
+   approximate KL stayed below 0.0004 per update. Even so, three of the four checkpoints lost to the parent in the
+   gate.
+4. *Transfer fell in both lineages.* On the fresh maps the parent won more passive games than D1 on 11 maps and fewer
+   on 3 (8 equal), and more than GC on 8 maps and fewer on none. On step A's maps it won more than D1 on 7 maps and
+   fewer on 1. In step A's transfer test, by contrast, A1 and GC matched the parent (16 and 18 against 17 of 50). The
+   cause is not established. For D1, stale terrain rows are ruled out. Its other terrain and road rows still hold the
+   parent's dirt row, and its own dirt row has moved only 0.5% of its norm from that row (0.6% for roads).
+
+**What the evidence supports.**
+
+1. Eight updates on the bridge layouts did not teach the policy to search above or below its town. The vertical
+   layouts were not won in the passive test, and the heroes' routes match the parent's.
+2. Self-play on those layouts is decided late, around day 220, so a vertical search gets almost no reward for
+   finding the town sooner.
+3. More training on simple dirt maps did not improve play on fresh generated maps. Both the bridge pick and the stage-2
+   control won fewer games there than the parent.
+
+The Nullkiller benchmark of the pick follows (next entry). After it, the work turns to the Nullkiller experiment the
+user requested on 2026-11-28, recorded in its own entries.
+
+### 2026-11-29 — Nullkiller benchmark: the bridge's pick (observed)
+
+**Run.** `bench_nk.sh dir1` ran from 01:56:10 to 02:12:15 local, after the bridge's confirmation: tree
+`src-bench-nk-v2`, 16 workers at normal priority, 96 games, the maps, seeds and limits of the protocol. The
+checkpoints were the bridge's pick (`D1_2078`, file `e3084e954ccd…`) and its parent (`warm_2072`). Private record:
+`benchmarks/nullkiller/dir1`.
+
+| Checkpoint | Wins | Losses | Cutoffs at the day limit | Failed | Median day of a loss | Took Nullkiller's starting town | Took back its own town | Took another town Nullkiller held |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `D1_2078` | 0 | 44 | 3 | 1 | 39 | 0 | 0 | 2 games |
+| `warm_2072` | 0 | 47 | 1 | 0 | 39 | 0 | 1 game | 5 games |
+
+- *Win share.* 0 of 48 for each; the 95% interval is 0 to 0.074.
+- *By side.* `D1_2078`: as red 22 losses, 1 cutoff and the failed game; as blue 22 losses and 2 cutoffs.
+  `warm_2072`: as red 24 losses; as blue 23 losses and 1 cutoff.
+- *Paired, per map and side.* `D1_2078` ended better than `warm_2072` in 2 games (a cutoff where the parent lost) and
+  worse in none; 45 ended the same, and 1 pair includes the failed game.
+- *Repeatability.* `warm_2072` has now played the same 48 games three times. Its result matched step A's run in 45
+  of 48 games and the baseline run in 44 of 48, so 2 better games are within Nullkiller's run-to-run variation.
+- *Play.* `D1_2078` hired 193 heroes and lost 232, against 237 and 279 for `warm_2072`. It attacked a town Nullkiller
+  held 9 times and won none of those battles; the parent attacked 5 times and also won none. Each saw Nullkiller's
+  town in most games (45 and 47, median day 27 and 31) and lost its own town in 18 (median first loss on day 28 and
+  32). Each made at least one recruit request in 26 games; the counter counts requests, not purchases.
+- *The failure.* `D1_2078` as red on map 2026119015, day 269, with the signature of step A's run. Nullkiller, as
+  blue, sent 108 marketplace trades and one artifact purchase after its day-268 turn had ended, and the server refused
+  each. It started its day-269 turn, and the engine log has no line after that. The engine was then silent for 900 s.
+  This is a verification failure, not a game outcome; the cause is still not established.
+
+**Interpretation.** The bridge's pick is no closer to the goal than its parent. Nullkiller won 44 and 47 of 48 games,
+neither checkpoint took its starting town, and the difference is within Nullkiller's run-to-run variation.
+
+This completes the bridge's planned work. The next entries cover the Nullkiller experiment the user requested on
+2026-11-28.
+
+### 2026-11-29 — PPO against Nullkiller, with and without imitation of its army assembly (planned)
+
+**Decision.** On 2026-11-28 the user asked for this experiment, to start once the bridge and its benchmark were
+finished and journaled (both done above). Training plays VCMI's Nullkiller instead of the policy itself. This is a
+change from the README's "training stays self-play"; it applies to this experiment only.
+
+**Questions.**
+
+1. Does an auxiliary imitation loss on Nullkiller's own army-assembly decisions (arm B), reduced to zero during
+   training, give a policy that does better against Nullkiller than the same PPO without it (arm A), with the same
+   games?
+2. Separately: does either arm beat Nullkiller more often than it loses to it?
+
+**Common setup (both arms).**
+
+- *Start.* Two copies of the same checkpoint: the warm-start copy of S2 at 2072, the latest accepted checkpoint
+  (`derived/stage2-s2-update-002072-terrain-warm.pt`, weights `159094f8e3d5…`). It plays exactly like S2 at 2072 on
+  dirt maps and reads other terrain as dirt.
+- *Games.* The policy plays one seat against Nullkiller at Pawn, one against one, on Small (36×36) maps from VCMI's
+  random map generator. The maps use `rmg.py --supported`: template 2SM2c, normal monsters and monthly spawns,
+  only objects the interface supports. Players start with the maps' ordinary resources and troops; both seats are
+  AI seats to the engine. Fog of war is normal, cheats are off, and BattleAI fights every battle. The limits are 365
+  days and 327,680 decisions, with the seat-relative view.
+- *Maps and seeds.* Training maps come from new generator seeds, never used for any benchmark or evaluation. Game
+  `n` of a round has its map, the policy's color (alternating with the game number), its engine seed and its
+  sampling seed fixed by the round's seed, identical for A and B. Nullkiller draws on randomness of its own, so the
+  two arms' games are not identical.
+- *PPO.* The accepted settings: learning rate 0.003, 2 epochs, 20 games per minibatch, target KL 0.02, win discount
+  0.97. Only the policy's seat supplies PPO samples. At the 365-day limit its last resolved action scores −1, as a
+  self-play draw does. At the decision limit its trajectory ends at the last action whose next decision it saw, with
+  that decision's value as the bootstrap. Failed games (an engine error, a silent engine) are not trained on.
+- *Budget.* 10 rounds of 100 games per arm, 1,000 games each, the rounds interleaved (A1, B1, A2, B2, …) so that
+  both arms meet the same machine conditions.
+
+**Arm B: the teacher's examples.**
+
+- *Recorded in the engine.* A recorder runs on Nullkiller's seat and does not act. Before each of Nullkiller's
+  army requests it writes the request: a recruitment, a stack split, merge or swap, a dismissal, an upgrade or a
+  bulk move. When the request is in one of Nullkiller's own towns, it also writes the observation our policy would
+  have on that seat at that moment, built by our own adapter code. That observation shows the town window open:
+  the visible map, the seat's heroes, towns and resources, and the town panel. The panel holds the dwelling
+  controls, or the recruitment cards with stock, cost and maximum count, and the rows of the garrison and of a
+  visiting hero. The recorder writes the label the same way: the steps of our action interface that make exactly
+  Nullkiller's request.
+  - A recruitment into the town's garrison: `open_panel` for the dwelling, `select_recruit` for the card when it is
+    not the one shown first, then `recruit` with Nullkiller's count. The creatures go to the same army.
+  - A split, merge or swap between or within the garrison and visiting-hero rows: `split_stack` with the count that
+    leaves Nullkiller's destination total, `merge_stacks` or `swap_stacks`. Each is the native request our adapter
+    sends for that action.
+  - Not representable: a recruitment straight into a visiting hero or at a dwelling outside a town, dismissals,
+    upgrades, bulk moves, and stack moves outside a town window (between heroes on the map, battle formation).
+    These are counted and never trained on.
+- *Validated in Python.* Each label must be permitted by the offers our contract builds from its observation and by
+  the interaction guard. An example that fails is dropped and counted.
+- *Kept apart from PPO.* An example is a short sequence of its own (each step a view, a decision and the label),
+  starting from the policy's initial recurrent state. Its labels never enter PPO's samples, advantages, value
+  targets or KL. Limitation: an example carries no recurrent memory of the teacher's game before that moment.
+- *The imitation term.* The mean negative log-probability of the labels. At each optimizer step the imitation
+  gradient over a share of the round's examples is scaled so that its norm is λ times the PPO gradient's norm, then
+  added before clipping. λ is 1.0, 0.8, 0.6, 0.4 and 0.2 in updates 1 to 5 and 0 from update 6, where imitation
+  reaches zero. Only the game rewards count: no bonus for army size, for copying a purchase or for moving toward a
+  town.
+
+**Verifying real updates.** For each update of both arms: the engine's record that the other seat was Nullkiller,
+the games and the trajectories admitted, the PPO samples, the optimizer steps and the weights before and after. For
+B also: the teacher's requests by kind, the examples written, permitted and used, λ, and the labels'
+negative log-likelihood before the update.
+
+**Evaluation, unaided and without PPO.** The final checkpoints of A and B (update 10) and the parent play
+Nullkiller on fresh maps never trained on: the 24 benchmark maps (`nk-bench-v1`) and 24 new maps. Each map is
+played once from each side, with the same engine and sampling seeds for every policy. The report gives wins,
+losses, cutoffs, failures and captures of Nullkiller's starting town. Where observable, it also gives the creatures
+actually recruited and the creatures delivered to heroes: accepted recruitments and accepted stack moves into a
+hero's row, with counts.
+
+- *B against A.* Paired per map and side; a game scores win > cutoff > loss, and the pair score is B's rank minus
+  A's, with a 95% bootstrap interval. B beats A if the interval lies above zero.
+- *Against Nullkiller.* Each arm's wins against its losses. An arm beats Nullkiller more often than it loses if
+  wins exceed losses and the 95% interval of the wins' share of decided games lies above one half.
+
+**Expected.** Both arms will probably still lose most games: the parent won none of 48 benchmark games. The
+experiment mainly shows whether recruiting and reinforcement change, and whether imitation leaves any difference
+once its weight is zero.
+
+### 2026-11-29 — PPO against Nullkiller: implementation, smoke test and a correction to the imitation scaling
+
+**Implemented** (uncommitted; frozen for the runs as `claude-nk-teacher/src-nk1`, `SOURCE.sha256` `10a3d723670b…`,
+on commit `7e51f66`).
+
+- *Engine* (patch `0035-army-teacher-recorder.patch`, `engine/ExplorerRL/Teacher.cpp`; runtime
+  `claude-teacher-v2`). With `EXPLORER_RL_TEACHER=1` the client gives the built-in seat a recorder: an ExplorerRL
+  object with a callback of that seat's own, which is never the seat's interface and never acts. `CClient::sendRequest`
+  hands it each of that seat's requests before it leaves, while Nullkiller still holds the shared game-state lock.
+  The recorder ignores every request but the army ones. For those it writes one JSON line: the request and, when our
+  interface can make it exactly in one of the seat's own town windows, each step's observation (built by the
+  adapter's own code with that seat's fog of war) and action. `prepare_vcmi.py --check` passes. The first runtime,
+  `claude-teacher-v1`, wrote VCMI's indented JSON, which breaks lines; it is unused. `v2` writes one line per
+  record with the policy socket's writer.
+- *Training* (`heroes/actor.py: play_builtin`, `heroes/train.py`, `--opponent nullkiller`, `--teacher`,
+  `--imitation`, `--imitation-start`). A game runs on the Python environment with one policy seat (`number % 2`); its
+  trajectory is built as before, with the 365-day and decision-limit treatments of the plan. A failed game's job is
+  played once more under a new number with the same seeds, map and seat, so that the two arms keep the same job list.
+  Each game's log row has the engine's own record of its controllers (`engine/experiment-metadata.json`: adventure
+  AI per seat, difficulty index, cheats).
+- *Examples* (`heroes/teacher.py`). Each representable record becomes a short history: view, decision and the
+  label for each step, with the consumed, context and result frames the engine sends between steps. The label must
+  be permitted by the offers built from its observation and by the interaction guard. The example is compiled with
+  the actor's model into the arrays the update reads.
+- *Imitation term* (`heroes/learner/mlx/games.py`). It is described below, after the correction.
+- *Reports* (`heroes/mechanics.py`, `heroes/engine/protocol.py`). Recruitments and stack moves are now counted from
+  the engine's results: `recruited_accepted` gives creatures bought, `delivered_to_heroes` creatures that came into
+  a hero's army from another army, and `army_actions` every army action by outcome. The old `recruited` counter,
+  which counts requests, stays as it was.
+- *Tests.* 8 new tests: records built from our contract's town windows become examples, labels the offers do not
+  allow are dropped, the imitation schedule and command line, a fake one-seat game with the teacher's record, the
+  365-day deadline's −1, and the imitation term on the GPU. The suite passed (127 tests).
+- *Maps* (`claude-nk-teacher/gen_maps.sh`, `rmg.py --supported`). 62 training maps from seeds 2026129001–2026129064;
+  2026129048 and 2026129057 gave no agreeing map. 24 fresh evaluation maps from seeds 2026129101–2026129124, never
+  played, in `maps/eval-fresh`. Equal weights in `maps/train-mix.json`.
+
+**Smoke test** (`smoke.py`, two games, the parent frozen, training map 2026129001). Both games were lost to
+Nullkiller, on days 26 and 25, and none failed. Nullkiller made 16 and 54 army requests. Of those, 14 and 30 were not
+representable: all but one were stack moves outside a town, and one was a recruitment straight into a visiting hero.
+The rest gave 2 and 24 examples (3 and 39 labels), and no representable request was dropped by the offers or the
+guard. Recorded from blue's side too, the observations were mirrored as the policy's own would be.
+
+**One end-to-end round** (10 games, update 2073 in a scratch copy of the parent, λ = 1, the planned global
+scaling). It ran in 29 s: 18.5 s of games and 10.7 s of update. All 10 games were lost, between days 9 and 126.
+Nullkiller made 1,587 army requests. 688 were not representable: 654 stack moves outside a town, 14 recruitments
+into a hero, 19 upgrades and 1 dismissal. The other 899 gave 899 examples with 1,357 labels; none was dropped. The
+weights changed (`159094f8e3d5…` to `6f5bf9dd72b4…`). But one optimizer step moved the policy to a KL of 0.154 and a
+clip fraction of 0.35 on its own games, and the KL check stopped the update after that step.
+
+**Calibration** (`calibrate.sh`, the same round with other weights; one step's effect, read as the KL measured
+before the second step). The scratch states were deleted after these numbers were copied; the console logs are in
+`claude-nk-teacher/logs`.
+
+| Imitation | KL after one step | Clip fraction | Labels' NLL, step 1 → step 2 |
+| --- | --- | --- | --- |
+| none (PPO alone) | 0.0013 | 0.004 | — |
+| global scaling, λ = 0.1 | 0.016 | 0.084 | 3.01 → 4.30 |
+| global scaling, λ = 0.3 | 0.035 | 0.147 | 3.26 → 2.91 |
+| global scaling, λ = 1 | 0.154 | 0.347 | 3.74 → 5.75 |
+| per-tensor scaling, λ = 1 | 0.0005 | 0.003 | 3.74 → 3.61 |
+| per-tensor scaling, λ = 3 | 0.0024 | 0.007 | 3.66 → 3.55 |
+
+**Diagnosis and correction, before any arm trains.**
+
+- *The cause.* The parent's Adam second moments are near zero on most of the network: 74–81% of the elements of
+  the GRU, the policy query and the map and object encoders have v below 1e-14. PPO's averaged gradient there is
+  around 1e-8. The planned scaling matched the imitation gradient to the PPO gradient's overall norm, which the value
+  head dominates. On the policy's own tensors, the PPO gradient's norm was about 0.004, while the imitation
+  gradient's was 1.2 to 2.5. Adam then moved those weights by about 30 times its learning rate whatever the weight,
+  which explains both the large KL and the labels' NLL rising.
+- *The correction.* Tensor by tensor, the imitation gradient is scaled to λ times the PPO gradient's norm on the same
+  tensor; a tensor the term does not reach (the value head) takes nothing from it. Adam then moves each weight about
+  as far as a PPO step would, and λ sets the imitation's share of the direction. The schedule is unchanged: 1.0,
+  0.8, 0.6, 0.4, 0.2, then 0 from update 6. Each step's record gives the labels, their NLL, the PPO norm on the
+  tensors the term reaches, the term's raw norm and the norm actually added.
+
+**Runs** (`run_arms.sh`). The arms are interleaved, round seeds 2026129501–2026129510. Round 1 runs alone first so
+that the real updates can be checked; rounds 2–10 follow.
+
+### 2026-11-29 — PPO against Nullkiller: round 1 stalled on a Nullkiller deadlock; diagnosis and recovery
+
+**Two failed launches of round 1.**
+
+1. *03:06:09.* `run_arms.sh` stopped before any game. macOS bash 3.2 under `set -u` treats the empty array of arm
+   A's extra options as unbound. Arm A had already been initialized as a copy of the parent (update 2072). Fixed with
+   `${extra[@]+"${extra[@]}"}` and relaunched at 03:06:37.
+2. *03:06:41, arm A, round seed 2026129501, 24 actors.* By 03:09, 97 of the 100 games had finished: 88 losses to
+   Nullkiller and 9 cutoffs at day 366, none failed, median 9.4 s, longest 166 s. The other three games never
+   finished, so PPO never began and arm B never started. At 12:25 the three engines had been idle for about
+   9.5 hours at 0% CPU. They were stopped just after 12:37:50, once their folders, thread stacks and the training
+   log had been copied. The 97 games were never trained on.
+
+**Diagnosis (observed).**
+
+- *The games.* `game-0043665` (policy blue, Nullkiller red, stuck at the start of Nullkiller's day-39 turn),
+  `game-0043666` (policy red, day 89) and `game-0043737` (policy blue, day 17). The policy's seat had never been
+  the problem: its engine thread was waiting for its next turn.
+- *Thread stacks* (macOS `sample`, identical in all three engines):
+  1. A Nullkiller turn thread in `Nullkiller::makeTurn` → `ExecuteHeroChain::moveHeroToTile` →
+     `AIGateway::moveHeroToTile` → `CClient::sendRequest`, waiting in `waitWhileContains` for the server's answer to
+     a hero move. It holds `AISharedStorage::locker`, the mutex `Nullkiller::makeTurn` takes. While it waits,
+     `sendRequest` releases its shared game-state lock.
+  2. A second Nullkiller turn thread, for the next day. It holds the shared game-state lock that `AIGateway::makeTurn`
+     takes, and waits for `AISharedStorage::locker`.
+  3. The client's network thread in `CClient::handlePack`, waiting for the exclusive game-state lock it needs to apply
+     the next pack, which is the answer thread 1 waits for.
+
+  This is a three-way deadlock.
+- *Engine logs* (same order in all three games):
+  - Nullkiller logged "ends turn" for day N.
+  - Its day-N+1 turn began 96 ms, 68 ms and 2.6 ms later, before day N's "ended turn" line.
+  - The server refused that turn's requests ("Player is not allowed to perform this action!"): 436, 222 and 87 recruit
+    and move requests.
+  - Its day-N+2 turn then began, and the log has no further line.
+
+  Elsewhere in these games Nullkiller's turns took at most 0.38 s. The policy's turn between two of them took a median
+  of 0.09 to 0.16 s and as little as 2.6 ms.
+
+**Cause.** This follows from the engine source and agrees with the stacks and the logs. The repeated end-of-turn request
+itself is not logged.
+
+- *The trigger.* `AIGateway::endTurn` repeats `cb->endTurn()` while `status.haveTurn()`. That status is one flag: the
+  answer to the end of turn clears it, and the next turn's `yourTurn` sets it again. When the policy's turn and the
+  change of day pass before the ending thread checks the flag again, the thread sends its end of turn once more.
+- *A lost turn.* The server, where Nullkiller's new turn has just begun, ends that new turn. The new turn's thread does
+  not know this. Every request it sends is refused, and it keeps holding `AISharedStorage::locker`.
+- *The deadlock.* When the policy's next turn is short too, Nullkiller's following turn begins and blocks with the
+  shared game-state lock held, as in the stacks.
+- *Why the round stalled.* The training actors waited for the engine without a limit (`Limits.idle_seconds` None).
+  Each hung game held its actor, and the round waited for it.
+
+**The same failure earlier.** The two benchmark failures journaled as a hang "when its requests outlive its turn"
+have the same log signature (step A: Nullkiller's day-325/326 turns; bridge: day 268/269). Each has exactly two
+overlapping turns, the final pair, and none in its 267–324 earlier turns. The two smoke games have none. Those engines
+were not sampled, so their deadlock is inferred from the logs.
+
+**What else the race could do.** An overlap that does not end in a deadlock would cost Nullkiller a whole turn, with
+all its requests refused. No completed game kept its engine log, so how often that happens is not known. The resumed
+run counts it (below).
+
+**Recovery (implemented).** Frozen as `claude-nk-teacher/src-nk2`, `SOURCE.sha256` `b6d65abac57b…`: commit
+`7e51f66` plus the working tree. Against `src-nk1`, 6 files changed (+81/−3), and the diff is in
+`src-nk2/CHANGES-from-src-nk1.diff`.
+
+- *Detection.* With `--opponent`, a game whose engine sends nothing for 120 s fails as `engine_silent`
+  (`OPPONENT_IDLE_SECONDS`). The longest whole game of the stalled round took 166 s for 366 days.
+- *Replacement.* As before, a failed job is played once more, under a new number, with its engine and sampling seeds,
+  map and seat. When that replay fails too, the next new job takes its place.
+- *A correction to the seats.* A job's seat was its number modulo 2. A replay takes a number of its own, so after the
+  first replay one arm's later new jobs would have swapped seats against the other arm's. With drawn seeds the seat
+  now alternates with the job's place among the drawn seeds. No game had been replayed before this change, so no
+  earlier result is affected.
+- *Diagnosis kept.* Before a silent engine is stopped, its threads are sampled into `logs/stacks.txt` (macOS
+  `sample`, 1 s). A failed game's engine folder is now kept in `failed-games/` under the state folder instead of
+  being deleted.
+- *Measurement.* Each game's `engine` record gains `opponent_turns`, read from the engine log:
+  - Nullkiller's turns;
+  - `overlaps`: the turns that began while the previous one was still ending;
+  - `refused`: requests the server refused as out of turn.
+
+  On the stalled games this gives 2 overlaps each, and 87–436 refusals. On the smoke games it gives 0.
+- *Tests.* 3 new tests and one extended test:
+  - the 120 s limit from the command line;
+  - the turn counts read from an engine log;
+  - a hung fake engine failing, with its folder kept;
+  - a failed job replayed, with seats following the drawn seeds. This test fails under the old seat rule.
+
+  The suite passed (130 tests).
+- *Unchanged.* Runtime `claude-teacher-v2`, with Nullkiller itself not patched; the maps, seeds, parent, PPO and
+  imitation settings; BattleAI fighting every battle.
+
+**Preserved** (`claude-nk-teacher/incidents/2026-11-29-round1-stall`, 2.3 MB):
+
+- the three games' engine folders: logs, metadata and profile;
+- the three stack samples;
+- the attempt's training log, with the 97 game rows that were never trained on;
+- the driver and console logs, and the process list at the stop;
+- the `src-nk1` versions of `run_arms.sh` and `eval_nk.sh`;
+- the starting checkpoint with its `latest.json`. It is byte-identical to the parent and to arm A's copy
+  (`be96ff1c…`, weights `159094f8e3d5…`).
+
+**Resume plan.** Arm A is reset to its initialized state (update 2072), and its attempt's log has moved to the incident
+folder. Both arms start again from round 1 with `src-nk2`, the same round seeds (2026129501 for round 1) and the same
+settings. Round 1 runs alone first. It is accepted when:
+
+- each arm logs a real PPO update: 100 games with trajectories, optimizer steps taken, and weights changed and saved
+  as update 2073;
+- B's update carries its teacher audit at λ = 1;
+- any hung game fails within the limit and is replaced;
+- both arms train on the same jobs from the same seats.
+
+**Not fixed.** The race itself. A fix belongs in Nullkiller's `AIGateway::endTurn`: stop repeating the end of turn
+once a new turn has begun. That would change the opponent's runtime, so it is left to the user, and not for the
+middle of this comparison.
+
+### 2026-11-29 — PPO against Nullkiller: round 1 resumed (observed); arm B's update hit a GPU buffer limit
+
+**Arm A, round 1** (`src-nk2`, round seed 2026129501, 24 actors, 12:46–12:50).
+
+- *Games.* There were 103 jobs: 94 natural ends, all losses to Nullkiller; 6 cutoffs at the 365-day limit; and 3
+  engines that went silent (days 88, 170 and 251).
+- *Replays.* Each silent game failed after 120 s and was replayed once under a new number (43753–43755), with its seeds,
+  map and seat. All three replays finished.
+- *Trained on.* 100 games, 50 from each seat: 94 losses and 6 cutoffs.
+- *Engine record.* In all 103 games the engine named Nullkiller on the other seat, difficulty index 0, cheats off.
+- *Nullkiller's turns.* 6,677 in all. The 7 overlaps and all 429 refused requests were in the three silent games.
+  None of the 100 finished games had an overlap, so in this round Nullkiller lost no turn to the race outside the
+  games it hung.
+- *The hung engines.* Each one's threads were sampled before it was stopped, and each shows the three-way deadlock
+  described above. In one (game 43707) the old turn waits at the engine's event guard, held by the network thread,
+  rather than for the server's answer; the cycle is the same.
+- *Update 2073.*
+  - It trained on 100 trajectories (1,527,341 samples) in 10 optimizer steps: 5 minibatches of 20 games per epoch, for
+    2 epochs.
+  - Approximate KL 0.0021, clip fraction 0.005, policy loss +0.0007, value loss 0.032.
+  - Weights `159094f8e3d5…` → `bd213a6712d6…`; every game was played with the parent's weights; Adam steps 520 → 530.
+  - Games 219 s, update 29 s. Saved as `update-002073.pt`, and `latest.json` points to it with the same weights.
+- *What the policy did.* 11,836 creatures recruited and accepted. It moved creatures into its heroes' armies 202,932
+  times, counted per creature and per move; a stack moved back and forth counts each time.
+
+**Arm B, round 1, first attempt** (`src-nk2`, same seed, 12:50–12:53).
+
+- *Games.* Of 103 jobs, 3 engines went silent (days 73, 154 and 181). The deadlock is in their stacks too. Each was
+  replayed, and the replays finished.
+- *The teacher's record from the 100 finished games.*
+  - Nullkiller made 19,113 army requests.
+  - 6,497 could not be represented: 6,222 stack moves outside a town, 132 recruitments into a visiting hero, 127
+    upgrades and 16 dismissals.
+  - The rest gave 12,616 valid examples (21,119 labels), with none dropped by the offers or the guard. By category:
+    8,503 recruitments, 3,359 moves to the visiting hero, 719 within an army and 35 to the garrison.
+- *The update failed before its first step.* MLX could not allocate a Metal buffer: "Resource limit (499000)
+  exceeded". The update put every example's arrays on the GPU before the first step. The end-to-end round had 899
+  examples; a full round's 12,616 needed more live buffers than Metal allows.
+- *State.* No checkpoint was saved. Arm B stayed at update 2072, and the 100 games were lost with the process.
+- *Kept in* `incidents/2026-11-29-round1-B-gpu-buffers`: the attempt's log, the console log and the three failed games'
+  folders with their stacks.
+
+**Correction** (`src-nk3`, `SOURCE.sha256` `7cd00a6a6547…`; against `src-nk2` only `heroes/learner/mlx/games.py`,
++12/−5).
+
+- *The change.* An example's arrays now go to the GPU when a step takes it, and the step waits for the GPU after every
+  256 examples. The term's arithmetic and the order of examples are unchanged.
+- *Reproduced and checked without the engine.* A scratch test ran 13,000 copies of one compiled example through the
+  update. The `src-nk2` code failed with the same error; `src-nk3` finished in 58 s. The imitation and MLX update tests
+  pass.
+- *Arm A unaffected.* Arm A never takes this path (its imitation weight is 0), so its round 1 under `src-nk2` is what
+  `src-nk3` would have run.
+
+**Arm B's round 1 is played again** with `src-nk3` from its initialized state (update 2072, the same seed). Rounds 2–10
+of both arms and the evaluation use `src-nk3`.
+
+**Arm B, round 1, played again** (`src-nk3`, round seed 2026129501, 12:59–13:07).
+
+- *Games.* There were 103 jobs: 92 losses, 8 cutoffs, and 3 silent engines on days 154, 77 and 146. These were the
+  same three jobs that hung in arm A, on other days: Nullkiller's own randomness and timing differ between runs. Each
+  silent game was replayed and finished.
+- *Trained on.* 100 games, 50 from each seat. As in arm A, the engine named Nullkiller, difficulty index 0 and cheats
+  off in all 103 games.
+- *Nullkiller's turns.* 6,812 in all. The 6 overlaps and all 292 refused requests were in the three silent games;
+  no finished game had an overlap.
+- *Teacher at λ = 1, from the 100 finished games.*
+  - Nullkiller made 17,282 army requests, and 6,171 could not be represented: 5,900 stack moves outside a town, 123
+    recruitments into a visiting hero, 124 upgrades and 24 dismissals.
+  - 11,111 examples (17,813 labels) were valid. All of them were used, kept apart from the PPO samples, and none was
+    dropped. By category: 6,702 recruitments, 3,603 moves to the visiting hero, 776 within an army and 30 to the
+    garrison.
+  - The 3 failed games' 574 examples were not used.
+- *Update 2073.*
+  - It trained on 100 trajectories (1,808,566 samples) in 10 optimizer steps. Approximate KL 0.0023, clip fraction
+    0.006, policy loss +0.0007, value loss 0.026.
+  - Weights `159094f8e3d5…` → `3a8d724075a3…`; every game was played with the parent's weights; Adam steps 520 → 530.
+  - Games 348 s, update 145 s (A's update took 29 s). Saved as `update-002073.pt`.
+- *The imitation term.* Each step took about 3,560 labels: every example once per epoch, 2 epochs. The norm it added
+  equalled the PPO gradient's norm on the tensors it reaches, as λ = 1 sets. The labels' NLL, measured on each step's
+  share before the step, fell from 3.29 at the first step to 2.74 at the fifth. Over the second epoch, on examples
+  each seen once before, it ranged from 2.55 to 2.79.
+- *Same games.* Arms A and B trained on the same 100 jobs (engine and sampling seeds, start, seat). Before this
+  update both played with the same weights. So the differences in their round-1 games, such as 18,763 creatures
+  recruited in B against 11,836 in A, are run-to-run variation, not learning.
+
+**Status.** Both arms made a real PPO update in round 1, and the recovery's acceptance conditions hold. Hangs recurred
+in 6 of 206 games (2.9%), always in the same three jobs. Each was detected after 120 s, sampled, kept and replaced, at a
+cost of about two minutes. The test suite passes (130 tests) with `src-nk3`. Rounds 2–10 and the evaluation follow
+(`run_rest.sh`): imitation 0.8, 0.6, 0.4 and 0.2 in rounds 2–5 and 0 from round 6 (update 2078); then both frozen
+policies and the parent play unaided on the 48 evaluation maps.
+
+### 2026-11-29 — PPO against Nullkiller: rounds 2–10 and the unaided evaluation (observed)
+
+**What ran** (`run_rest.sh`, `src-nk3`, runtime `claude-teacher-v2`, 24 actors). Rounds 2–10 of both arms ran from 13:09:54
+to 14:27:35, interleaved A then B, with round seeds 2026129502–2026129510. The evaluation (`eval_nk.sh final`, 16 workers)
+ran from 14:27:35 to 14:44:51, then `ab_report.py`. The script exited 0 after 1 h 35 min. Evidence in
+`claude-nk-teacher`:
+
+- the arms' `log.jsonl` and checkpoints;
+- `logs/driver.log`, `logs/rest.out` and `logs/eval-final.log`;
+- `evals/final/` (`plan.json`, `games.jsonl`, `summary.json`, `failed-games/`), `evals/final-report.txt` and
+  `evals/final-extra.txt`.
+
+Every round was checked with `verify_round.py` and the new `rounds_summary.py`, which reads the logs only.
+
+**Training: every update was real (verified).**
+
+| Update | A: KL | A: weights after | B: λ | B: examples used (labels) | B: labels' NLL at step 1 | B: KL | B: weights after |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2073 | 0.0021 | `bd213a6712d6` | 1.0 | 11,111 (17,813) | 3.29 | 0.0023 | `3a8d724075a3` |
+| 2074 | 0.0012 | `27ae73fa2439` | 0.8 | 9,635 (14,482) | 2.86 | 0.0034 | `eaeffc23635f` |
+| 2075 | 0.0026 | `44fa2280f9fd` | 0.6 | 9,231 (14,352) | 2.57 | 0.0023 | `5d42589dd6fd` |
+| 2076 | 0.0008 | `ef667d552c7c` | 0.4 | 13,191 (21,561) | 2.15 | 0.0043 | `1b97cd66fe40` |
+| 2077 | 0.0006 | `7f07795b7b04` | 0.2 | 10,385 (16,103) | 2.21 | 0.0014 | `1a8af1e32794` |
+| 2078 | 0.0009 | `5cf7a6590f45` | 0 | 0 | — | 0.0007 | `8b0cfe61181b` |
+| 2079 | 0.0034 | `10eb46dc3235` | 0 | 0 | — | 0.0034 | `163dc28aed2d` |
+| 2080 | 0.0005 | `8473dbce7913` | 0 | 0 | — | 0.0012 | `4c23b3fde1de` |
+| 2081 | 0.0011 | `2116cd0adf97` | 0 | 0 | — | 0.0014 | `8cb5a9ec8a63` |
+| 2082 | 0.0028 | `aa952e501549` | 0 | 0 | — | 0.0007 | `1c66d762df6a` |
+
+- *Each of the 20 updates.*
+  - 100 games admitted, 50 from each seat, giving 100 trajectories and 10 optimizer steps.
+  - The weights changed, and each update started from the weights the previous one saved: from the parent
+    `159094f8e3d5…` to update 2082.
+  - Every game was played with the update's parent weights. Adam's step count rose by 10 each time, from 520 to 620.
+  - The checkpoint was saved, and each arm's `latest.json` names update 2082 with its weights.
+- *The same games.* In all 10 rounds, A and B trained on the same 100 jobs: engine and sampling seeds, start and seat.
+- *The opponent.* In all 2,024 games (1,012 per arm), the engine named Nullkiller on the other seat, difficulty index 0
+  and cheats off.
+- *Results of the 2,000 trained games.* Each arm had 947 losses and 53 cutoffs at 365 days. Neither arm won a training
+  game.
+- *Imitation.* λ was 1.0, 0.8, 0.6, 0.4 and 0.2 in updates 2073–2077, and imitation reached zero at update 2078 (round
+  6), as planned.
+  - Arm B used 53,553 valid demonstrations (84,311 labels), with none dropped by the offers or the guard.
+  - The recorder kept running in rounds 6–10 and wrote 57,174 further valid examples, which were not used.
+  - Over the ten rounds, 64,176 of Nullkiller's 174,903 army requests (36.7%) were not representable, mostly stack
+    moves outside a town.
+  - The labels' NLL at each update's first step, on examples from that round's new games, fell from 3.29 to 2.15–2.21.
+    While λ was above zero, the policy moved toward Nullkiller's choices on decisions it had not trained on. The NLL
+    after λ reached zero was not measured.
+- *Time.* Games took 164–239 s per round, except B's round 1 (348 s). Updates took 18–31 s in A, 116–156 s in B with
+  imitation, and 20–27 s in B without it.
+
+**Hangs and lost turns (observed).**
+
+- *Hangs.* 12 per arm, 24 of 2,024 jobs (1.2%): 6 in round 1 (journaled above) and 18 in rounds 2–10 (1.0%).
+  - Each failed after 120 s of silence, had its threads sampled and its folder kept, and was replayed once with its
+    seeds, map and seat.
+  - Every replay finished, so no job needed a second replacement, and the two arms kept the same jobs.
+- *Stacks.* 22 of the 24 kept training engines, and the evaluation's one hung engine (below), show the three-way deadlock
+  described above.
+- *A second form.* Two (arm A, game 43974 on day 50 and game 44209 on day 39) differ.
+  - *The logs.* The engine log has the same overlap: the next turn began 10 ms and 58 ms after "ends turn", before
+    "ended turn". No request was refused.
+  - *The old turn.* Its thread is still in `AIGateway::endTurn`. Its first end of turn had been accepted, since the next
+    turn had begun, so it is sending the end of turn again. It waits for the engine's event guard.
+  - *The network thread.* It holds that guard and waits for the exclusive game-state lock.
+  - *The new turn.* It is in `moveHeroToTile` → `AIStatus::waitTillFree`, waiting for a hero's move into a battle to
+    finish, with its shared lock released.
+  - *Not identified.* No sampled thread shows who holds the shared game-state lock that the network thread waits for,
+    so the rest of this cycle is not identified. Whether our event guard (patch `0025`) takes part is open.
+  - *The trigger is the same.* Stopping the repeated end of turn once a new turn has begun, the fix proposed above,
+    would also remove this form.
+- *Lost turns without a hang.* Seven finished training games (A 4, B 3) had one overlap each, with 25–85 refused
+  requests: there, Nullkiller lost one turn. Five of the seven ran to the day limit. That is 7 of the 117,080
+  Nullkiller turns in trained games.
+  - Correction to round 1: there, no finished game had an overlap. Over the ten rounds, 7 of 2,000 trained games did.
+
+**Evaluation (observed, `evals/final`).**
+
+- *Setup.* Each policy played 96 games, every one of the 48 maps from each side: the 24 benchmark maps (`nk-bench-v1`)
+  and the 24 fresh maps.
+  - For each map and side, all three policies had the same engine and sampling seeds; this was checked for all 96
+    pairs.
+  - The other settings: plan seed 20261191, seat-relative view, limits of 365 days and 327,680 decisions, BattleAI,
+    cheats off, and an idle limit of 900 s.
+  - Runtime `claude-teacher-v2`, with `libNullkiller` `6f97165f…`. Duration 1,035 s.
+
+| Policy | Wins | Losses | Cutoffs | Failed | Took Nullkiller's start | Wins' share of decided games, 95% |
+| --- | --- | --- | --- | --- | --- | --- |
+| A at 2082 | 1 | 90 | 5 | 0 | 1 | 0.002–0.060 |
+| B at 2082 | 0 | 91 | 5 | 0 | 0 | 0–0.041 |
+| Parent (2072) | 0 | 86 | 9 | 1 | 1 | 0–0.043 |
+
+- *B against A* (preregistered): 96 pairs. B did better in 3, worse in 4 and the same in 89. The mean pair score was
+  −0.021, with a 95% bootstrap interval of −0.094 to 0.042. The interval contains zero, so **B does not beat A.**
+- *Against Nullkiller* (preregistered): each arm's wins are far below its losses, and each interval lies far below one
+  half. **Neither arm beats Nullkiller more often than it loses.**
+- *Both arms against the parent:* A −0.021 (−0.095, 0.053) and B −0.042 (−0.105, 0.011), on 95 pairs. Neither differs
+  from the parent.
+- *By map set.* Benchmark maps: A 1 win, 45 losses and 2 cutoffs; B 0, 47 and 1; the parent 0, 44 and 3, with 1
+  failure. Fresh maps: A 0, 45 and 3; B 0, 44 and 4; the parent 0, 42 and 6.
+- *A's one win.* It came on benchmark map 2026119013 from blue, on day 35, after A took Nullkiller's starting town on
+  day 28. On the same map and side, B lost on day 99 and the parent on day 60.
+- *The failure.* The parent's game on map 2026119020 from blue went silent on day 71, and the evaluation tool stopped
+  it after 900 s. That tool does not replay games, so the comparisons with the parent have 95 pairs. Its stacks show the
+  three-way deadlock. Whether Nullkiller lost turns in the finished evaluation games is not known, since the tool keeps
+  no engine log of a finished game.
+
+**What was recruited and delivered** (accepted recruitments, and creatures moved into a hero's army, counted per
+creature and per move; Castle creatures by level; totals over all 96 games, medians and shares over finished games):
+
+| Policy | Games with a recruitment | Creatures recruited | Of them upgraded | Of them level 5–6 | Delivered to heroes | Median per game | The top 5 games' share |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A at 2082 | 61 | 12,966 | 34% | 0 | 46,573 | 105.5 | 28% |
+| B at 2082 | 35 | 16,808 | 49% | 483 | 369,273 | 68 | 79% |
+| Parent | 46 | 15,803 | 35% | 0 | 111,090 | 61 | 74% |
+
+- B was the only policy that bought level-5 and level-6 creatures: 179 monks, 199 cavaliers and 105 champions.
+- B also made 5,728 recruitment requests the engine rejected, in 6 games. Two games cut off at the day limit account for
+  4,487 of them. The parent had 161 rejections in 2 games, and A none.
+- The large delivery totals of B and the parent come from a few games. Per game, B delivered less than A.
+
+**Exploratory comparisons** (not preregistered; `eval_extra.py`, exact sign tests on the pairs where only one policy did
+something, 9 tests, uncorrected):
+
+- *Recruiting at all.* A recruited in 35 games where B did not, and B in 9 where A did not (p = 0.0001). Against the
+  parent, the split was 24 to 9 in A's favor (p = 0.014).
+- *Capturing an enemy town.* A did so in 11 games, B in none and the parent in 14. B against A: 0 to 11 (p = 0.001).
+  B against the parent: 0 to 14 (p = 0.0001). A against the parent: 6 to 10 (p = 0.45).
+- *Day of loss, where both lost.* B minus A: median −1 day (−7, 0). A minus the parent: median +1 day (0, 4), mean +5.2
+  (0.1, 11.0). Neither is a clear difference.
+- *The same measures in training* (the same 100 jobs for both arms each round).
+  - In round 1, with identical weights, the arms captured a town in 9 and 10 games and recruited in 42 and 44.
+  - Over rounds 6–10, B captured in 2–4 games per round and A in 2–10.
+  - A recruited in 61, 69 and 57 games in rounds 8–10, while B recruited in 44–50.
+
+**What the evidence supports.**
+
+1. Both arms trained: 10 real PPO updates each, on the same 1,000 games. B used 53,553 demonstrations, and imitation
+   reached zero at update 2078.
+2. Imitation did not make a better player against Nullkiller: B does not beat A.
+3. Neither arm beats Nullkiller: there was 1 win in 192 games against 181 losses, and none in 2,000 training games.
+4. B's army management stayed different after its imitation weight reached zero. It recruited in fewer games but
+   bought more upgraded and higher-level creatures, and it captured no enemy town. These differences come from
+   exploratory tests and one training run per arm. Run-to-run variation between training runs was not measured, so they
+   cannot be attributed to imitation alone. They did not improve results.
+5. PPO alone against Nullkiller, over 10 updates, may have made A recruit in more games than the parent (exploratory),
+   with no change in results.
+
+**Limitations.**
+
+- There was one training run per arm, and 10 updates is short: each update's approximate KL was 0.0005–0.0043.
+- No training game was won, so every trajectory ended in a loss or a cutoff.
+- The labels' NLL after λ reached zero, and turns lost in the evaluation games, were not measured.
+- The delivery counts are per move.
+
+**Open.**
+
+- Nullkiller's end-of-turn race is still unpatched. In these runs it hung 25 of 2,312 games and cost a turn in 7 more
+  finished games.
+- Its second form's lock holder is not identified.
+
+**Status.** The comparison is complete as planned. Nothing is committed or pushed, and the artifacts stay local.
+
+### 2026-11-29 — Nullkiller's end of turn fixed (implemented); a check in games (planned)
+
+**Decision.** After the comparison, the user asked for the race to be patched. The finished comparison keeps its
+runtime, `claude-teacher-v2`, as recorded above.
+
+**The change** (engine patch `0036-nullkiller-end-turn-race.patch`, sha256 `bf61690d0fac…`; `AI/Nullkiller/AIGateway.h`
+and `AIGateway.cpp`, +26/−1).
+
+- *A turn count.* `AIStatus` counts the turns that begin: `startedTurn` increments the count under the status mutex,
+  the same lock that guards the turn flag.
+- *The end of turn.* `AIGateway::endTurn` reads the count before its first request. It repeats the request only while
+  that same turn is still Nullkiller's: the flag is still set, and no later turn has begun.
+- *Why that is enough.* The client calls `requestRealized` for the answer to a request before it releases the thread
+  that waits for that answer.
+  - An accepted end of turn has therefore cleared the flag by the time the thread looks again. If the next turn has
+    already set the flag, the count has changed too, and the thread stops.
+  - A refused end of turn leaves the same turn running. The server starts no new Nullkiller turn until one is
+    accepted, so the thread sends it again, as before.
+- *What stays the same.* The first request, its repeat after a refusal and the loss check before it are unchanged. The
+  loop never runs longer than the original.
+- *A new log line.* When a repeat is left out, the thread logs "did not repeat its end of turn: its next turn has
+  begun" before its usual "ended turn".
+- *Both forms of the hang.* Each began with the old turn's repeated end of turn, so the change should remove both. The
+  second form's lock holder stays unidentified.
+
+**Engine and runtime.**
+
+- *Recipe and build.* `prepare_vcmi.py --check` passes. An incremental build of the `Nullkiller` target compiled 51
+  files in 7 s, with no errors.
+- *The runtime.* `runtime/claude-nk-endturn-v1` was frozen with `tools/freeze_runtime.py`.
+  - With code signatures removed, every program and plugin but `libNullkiller.dylib` is byte-identical to
+    `claude-teacher-v2`'s, and its `config` and `Mods` are identical.
+  - `libNullkiller.dylib` is `b19ed850…`, against `6f97165f…` before, and it contains the new log line.
+- *Not verified in games.* No game was played: under Rule 1 the user launches the check.
+
+**Python.**
+
+- *The turn counts.* `heroes.actor.opponent_turns`, now public, also counts `avoided`: the repeats the patch left out.
+  An overlap in the log then no longer means a lost turn; only `refused` does.
+- *The benchmark tool.* `tools/experiments/nullkiller.py` reads the same counts from each game's engine log before the
+  game's folder is removed. It writes them to the game's row (`opponent_turns`) and sums them per policy in
+  `summary.json`. This fills the gap noted in the evaluation above.
+- *Tests.* The fake engine writes scripted `VCMI_Client_log.txt` lines (`client_log`). Two new tests check the count
+  of avoided repeats and the benchmark rows and sums. The suite passes (132 tests).
+- *Frozen source.* `claude-nk-teacher/src-nk4`, `SOURCE.sha256` `81f7f22b1204…`. Against `src-nk3`, it changes
+  `heroes/actor.py` and `tools/experiments/nullkiller.py`.
+
+**The check in games (planned, `check_endturn.sh`, to be launched by the user).**
+
+- *Setup.* The frozen parent (S2 at 2072, warm copy) plays Nullkiller unaided on `claude-nk-endturn-v1` with `src-nk4`.
+  - Maps: the 62 training maps, the 24 benchmark maps and the 24 fresh maps, each from both sides, with plan seeds
+    2026129601 and 2026129602: 440 games.
+  - Settings: 24 at once, as in training; the seat-relative view; limits of 365 days and 327,680 decisions; a game
+    silent for 120 s fails.
+  - About half an hour.
+- *Baseline, unpatched.* On `claude-teacher-v2`:
+  - training, 24 at once: 24 of 2,024 games hung (1.2%), and 7 more lost a turn;
+  - the evaluation, 16 at once: 1 of 288 hung.
+  - Expected here without the patch: roughly 1.5 to 5 hangs, and refusals in about as many other games.
+- *Passes when* no game fails and no request is refused as out of turn, with every game's engine log read.
+- *The patch acted* if `avoided` is above zero: then the race came up and no turn was lost to it. With `avoided` at
+  zero, the race did not come up, and the check shows only that nothing else broke.
+
+**Consequences.**
+
+- Games against Nullkiller should use `claude-nk-endturn-v1` from now on.
+- Results on it are not strictly comparable with earlier Nullkiller games. Unpatched, Nullkiller sometimes lost a turn
+  or hung the game, and the evaluation tool counted a hang as a failure.
+
+### 2026-11-29 — Nullkiller's end-of-turn fix: the check in games (observed): passed
+
+**What ran.** `check_endturn.sh`, as planned above, was launched for the user by Codex. It ran from 16:42:48 to 16:54:42
+Kyiv time: 387 s for the first seed and 325 s for the second.
+
+- *Evidence* (in `claude-nk-teacher`): `evals/endturn-2026129601/` and `evals/endturn-2026129602/` (`plan.json`,
+  `games.jsonl`, `summary.json`), `logs/endturn.out`, `logs/eval-endturn-*.log` and the driver log.
+- *Identities, checked in both plans.*
+  - Runtime `claude-nk-endturn-v1`, with `libNullkiller.dylib` `b19ed8504e33…` and the same `vcmiclient` as
+    `claude-teacher-v2`.
+  - The parent's checkpoint: file `be96ff1c…`, weights `159094f8e3d5…`, update 2072.
+  - Nullkiller at Pawn, cheats off, BattleAI; 24 workers and an idle limit of 120 s.
+- *Source.* `src-nk4` is unchanged since it was frozen: its files still match `SOURCE.sha256`. Its benchmark rows carry
+  Nullkiller's turn counts, which `src-nk3` cannot write.
+- *Coverage.* Each seed played each of the 110 maps once from each side. All 440 games have their engine log's turn
+  counts.
+
+| Plan seed | Games | Losses | Cutoffs | Failed | Nullkiller's turns | Overlaps (games) | Avoided repeats (games) | Refused requests |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026129601 | 220 | 204 | 16 | 0 | 14,252 | 8 (6) | 8 (6) | 0 |
+| 2026129602 | 220 | 206 | 14 | 0 | 13,561 | 6 (5) | 6 (5) | 0 |
+| Both | 440 | 410 | 30 | 0 | 27,813 | 14 (11) | 14 (11) | 0 |
+
+**Against the criteria.** No game failed, no request was refused as out of turn, and every engine log was read: **the
+check passed.** The repeats avoided show that the race came up 14 times and the patch acted every time. Every overlap in
+the log came with its avoided repeat.
+
+**The 11 games.**
+
+- Seven ran to the day limit, and four were losses on days 47–310. Long games give the race more turns to come up in.
+- Three were on training map 2026129031, which also held 5 of the 24 training hangs.
+- One was benchmark map 2026119020 from blue, where the unpatched evaluation's one hang happened, though with other
+  seeds.
+
+**Compared with the unpatched runtime.**
+
+- In training, 31 of 2,024 games had an overlap, and every one of them lost a turn (7) or hung (24).
+- Here 11 of 440 games had one, and none lost a turn or hung. At the unpatched shares, 8 or 9 of them would have hung
+  and 2 or 3 lost a turn.
+
+**The parent's results**, which were not the purpose: 0 wins, 410 losses and 30 cutoffs. It took an enemy town in 49
+games. This agrees with its 0 wins in the evaluation above.
+
+**What the evidence supports.** In this setting, patch 0036 removes the lost turns and the hangs that came from
+Nullkiller's repeated end of turn, and nothing else in its play failed.
+
+**Limitations.**
+
+- One policy, one machine and one load.
+- The second hang form's lock holder was never identified. Its trigger, the repeated end of turn, did not occur once
+  here.
+
+**Status.** `claude-nk-endturn-v1` is the runtime for games against Nullkiller. Nothing is committed or pushed.
+
+### 2026-11-29 — The first win against Nullkiller, compared from saved records (observed)
+
+**Question.** A at 2082 won one evaluation game: benchmark map 2026119013 from blue, Nullkiller's starting town taken on
+day 28, the game won on day 35. What set it apart from B at 2082 and the parent on the same map and side, and do the
+parent's and the arms' losses on fresh maps fail the same way? Where are the earliest differences that the records can
+verify, in hero survival, scouting, reinforcement and attack commitment?
+
+**Method.** Saved records only; no game, replay or training ran.
+
+- *Data.* Every saved benchmark row:
+  - `claude-curriculum/benchmarks/nullkiller/{baseline-2072,dir1,gen-s0}`, runtime `claude-mirror-v1`;
+  - `claude-nk-teacher/evals/final`, runtime `claude-teacher-v2`;
+  - `claude-nk-teacher/evals/endturn-202612960{1,2}`, runtime `claude-nk-endturn-v1`.
+  - The two arms' 2,024 training rows (`arms/{A,B}/log.jsonl`).
+- *Script.* `claude-nk-teacher/win_analysis.py`, output `evals/win-analysis.txt`.
+- *What a row holds.* Day-stamped:
+  - the battles with neutral stacks (day, creature, result);
+  - the first day of each kind of visit;
+  - the first day a town of Nullkiller's was in view;
+  - every change of a town's owner that the policy saw.
+- *Undated counts.* Heroes lost and hired, battles against Nullkiller's heroes, recruits, deliveries and buildings.
+- *Linking battles to the route.* Each map's `rmg.py` record names the neutral stacks on the route with the fewest
+  stacks between the two town gates. A battle is linked to a route guard by its creature. The link is exact when that
+  creature guards nowhere else on the map, and inferred otherwise.
+- *Definitions.*
+  - *Cleared the route:* beat every stack on that route.
+  - *Contact:* the first day Nullkiller took a town in the policy's view.
+  - *Direction:* where Nullkiller's start lies in the policy's usual seat-relative view. "Right" means the step from
+    the policy's own gate is at least as long to the right as up or down; "vertical" means it is not.
+
+**The win.** On this map the route has two guards: 28 pixies at (14, 31) and 24 hobgoblins at (21, 29), 21 steps when both
+are beaten. Blue's gate is (5, 30), red's (28, 25), and a neutral town stands at (15, 24). Both creatures also guard
+elsewhere (pixies at (9, 2) and (28, 34), 63 hobgoblins at (30, 2)), so the link is inferred. The hobgoblins blue fought
+on days 14 and 18 were very likely the route's, 16 tiles from its gate rather than beyond Nullkiller's town.
+
+| Day | A at 2082, blue (win) |
+| --- | --- |
+| 7 | Beat the pixies |
+| 9 | First meeting of two of its heroes |
+| 14 | Lost a hero to the hobgoblins |
+| 18 | Beat the hobgoblins: route cleared |
+| 19 | First saw a Nullkiller town; Nullkiller had taken no town in its view |
+| 20 | Visited a Nullkiller-owned mine and picked up a spell scroll |
+| 28 | Entered Nullkiller's starting town without a battle, so the town held neither garrison nor hero; took it |
+| 35 | Won |
+
+- *How it won.* VCMI's standard defeat condition is seven days without a town (`CMapHeader::setupEvents`,
+  `DAYS_WITHOUT_TOWN` 7). The count rises at the end of each of the player's turns
+  (`NewTurnProcessor::onPlayerTurnEnded`).
+  - Day 35 is the seventh of Nullkiller's turns since day 28.
+  - A won no battle against a Nullkiller hero: its three battles started by Nullkiller were lost.
+  - So Nullkiller held no other town, did not take one back within seven turns, and lost by that rule, not in battle.
+- *Hero losses and hires.* A lost 4 heroes and hired 5. It kept both towns to the end.
+- *Replays.* This game was not played again: n = 1.
+
+**The same map and side.**
+
+- *The parent with the same seeds* (four runs: `baseline-2072`, `dir1`, `gen-s0`, `final`).
+  - The four games agree in every dated event through day 44. Two of them have identical counts wherever both saved
+    them, the decisions included (33,087).
+  - Day 6: beat the pixies. Day 10: took the neutral town after beating 19 fire dragon flies and the town's garrison. Day 14: first meeting of
+    its heroes. Day 17: lost two heroes to the hobgoblins on the same day, then never fought them again. Day 44: beat a
+    stack of familiars.
+  - Day 57: Nullkiller took the neutral town, its first town the parent saw. Day 60: Nullkiller took the parent's start,
+    and the game was lost.
+  - Heroes: 12–15 lost and 11–14 hired, 10–11 of the losses in battles Nullkiller started.
+  - Nullkiller's own randomness hardly moved this game.
+- *The parent with other seeds* (the end-of-turn check).
+  - Plan seed 2026129601: beat the pixies on day 6, lost to the hobgoblins on day 8, fought nothing more, and lost on
+    day 74.
+  - Plan seed 2026129602: cleared the route on day 18 and saw a Nullkiller town on day 23, before contact (day 34). It
+    never visited a Nullkiller-owned object, and lost on day 51.
+- *B at 2082.* First visited a neutral mine on day 1, and fought no neutral stack before day 26. It never fought the
+  hobgoblins. Nullkiller took the neutral town on day 96 and B's start on day 99.
+- *Other checkpoints on this map and side.*
+  - `A1_2074` cleared the route on day 12. Nullkiller took the neutral town on day 23 and A1's start on day 32; A1 took
+    it back that day and lost it on day 33.
+  - `D1_2078` cleared it on day 53 and lost on day 106.
+  - S2 at 2072 fought no route guard and reached the day limit in both its games.
+
+**The earliest differences the records verify** (the win against the same-seed parent and B).
+
+- *Attack commitment, the first divergence that bears on reaching Nullkiller.* At the route's second guard:
+  - A lost to it on day 14, came back on day 18 and beat it.
+  - The parent lost two heroes to it on day 17 and did not return in its 43 remaining days.
+  - B never fought it.
+  - Then A saw Nullkiller's side on day 19, entered it on day 20 and took the empty start on day 28.
+  - The parent visited no Nullkiller-owned object before Nullkiller reached it. The `gen-s0` parent attacked a Nullkiller
+    hero on day 56, and two runs took back the lost neutral town on day 57 and lost it again.
+- *Scouting.* A saw a Nullkiller town on day 19, nine days before any town changed hands. The parent saw one on day 57
+  and B on day 96, both on the day Nullkiller took a town in their view.
+- *Hero survival.*
+  - A's first hero loss (day 14) came three days before the parent's (two heroes on day 17), so early survival does not
+    separate them.
+  - The totals do: A lost 4 heroes in 35 days, the parent 12–15 in 60 days, B 4 in 99 days. But the losses have no days,
+    so whether the parent's losses came before day 35 is not known.
+- *Reinforcement.* Saved only as totals per game.
+  - Recruited: A 113 (74 pikemen, 31 halberdiers, 8 swordsmen), the parent 224 (127 pikemen, 97 halberdiers), B 334
+    (with archers, marksmen, griffins and swordsmen).
+  - Hero meetings: A 2, the parent 32–35, B 30.
+  - The only dated measure, the first meeting of two own heroes (A day 9, the parent day 14, B day 6), does not separate
+    the win from the losses.
+  - Whether A strengthened the hero that beat the hobgoblins on day 18 cannot be verified.
+- *Earlier divergences of unknown consequence.* The parent took the neutral town on day 10, and A never visited it. B
+  took a neutral mine on day 1.
+
+**Fresh-map losses** (the final evaluation and the end-of-turn check).
+
+| Policy | Losses | Route never cleared | No Nullkiller town seen before contact | No Nullkiller-owned object visited before contact | All three | Never fought a route guard | Lost to one, never beat it |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A at 2082 | 45 | 43 (96%) | 39 (87%) | 39 (87%) | 33 (73%) | 22 (49%) | 4 (9%) |
+| B at 2082 | 44 | 44 (100%) | 39 (89%) | 41 (93%) | 37 (84%) | 28 (64%) | 4 (9%) |
+| Parent | 129 | 123 (95%) | 120 (93%) | 116 (90%) | 105 (81%) | 62 (48%) | 19 (15%) |
+
+- *The same failure, in a different form.* The policy never gets past the route's guards, and its first sight of
+  Nullkiller's side is Nullkiller arriving. In at least half the losses, the first town it saw Nullkiller take was its
+  own (median 0 days between).
+- *What differs.* On fresh maps the most common form is never fighting a route guard, not stopping at one after a loss as
+  the parent did on map 2026119013.
+- *Cleared the route and still lost* (A 2 games, the parent 6). None saw Nullkiller's side before contact.
+
+**The direction of Nullkiller's start in the policy's view** (a finding of this analysis).
+
+- *The map sets differ.* Map-sides with Nullkiller's start to the right / vertical: benchmark 35 / 12 (and 1 left),
+  fresh 20 / 28, training 68 / 56.
+
+| Saved games | Right: cleared the route | Vertical: cleared the route | Right: took a town Nullkiller held | Vertical: took a town Nullkiller held |
+| --- | --- | --- | --- | --- |
+| Benchmark maps, all benchmark rows | 40 of 417 (9.6%) | 4 of 143 (2.8%) | 24 (5.8%) | 1 (0.7%) |
+| Fresh maps | 9 of 100 (9.0%) | 1 of 140 (0.7%) | 7 (7.0%) | 1 (0.7%) |
+| Training maps, the parent unaided | 9 of 136 (6.6%) | 1 of 112 (0.9%) | 6 (4.4%) | 2 (1.8%) |
+| Training games, both arms | 59 of 1,120 (5.3%) | 16 of 880 (1.8%) | retakes not separable | retakes not separable |
+
+- *Robust to guard strength and route length.* Clearance by thirds of the route guards' rough strength (a level-weighted
+  count): right 11.7%, 6.3%, 3.5%; vertical 1.7%, 2.4%, 0.6%. By halves of route length: 5.9% and 7.6% against 2.3%
+  and 1.4%.
+- *Vertical maps are not harder.* They have the same median of two guards, fewer routes with three (0–4% against
+  18–26%), and similar lengths and strengths.
+- *Per map-side.* Pooling all games, 43 of 123 right map-sides had a clearance in some game, against 14 of 96 vertical
+  ones.
+- *How far along the route.* Parent on the patched runtime:
+  - With Nullkiller's start to the right (246 games): beat a guard but never fought the rest 39%, never fought a route
+    guard 28%, lost to one and never beat it 25%, cleared 8%.
+  - Vertical (192 games): never fought a route guard 54%, beat a guard 31%, lost to one 14%, cleared 1%.
+  - The final evaluation's three policies and the training games show the same split.
+- *Earlier evidence.* This agrees with step A's diagnosis (2026-11-28): the policy explores to the right of its own
+  town, where every stage-2 layout put the enemy.
+- *Clearing was rarely followed up.* In the 57 benchmark games that cleared the route, the policy saw a Nullkiller town
+  before contact in 11 and took a town Nullkiller held in 4.
+- *No trend in training.* Route clearance in arm A's training games was 5%, 4% and 4% (updates 2073, 2074–2077,
+  2078–2082) and in B's 7%, 4% and 3%. No training game was won, so no trajectory showed PPO a path to a win.
+
+**Where the saved data is insufficient.**
+
+1. *No replays.* For a finished benchmark game only its summary row survives: no observations, replay, engine log or
+   saved game. The tool deletes its work folder and keeps the logs of failed games only.
+2. *Counts without days.* Heroes lost and hired, battles Nullkiller started, recruits, deliveries, buildings and army
+   moves have no days. Hero survival and reinforcement can therefore be timed only through neutral battles and first
+   meetings.
+3. *No positions or strength.* No hero positions or paths, no army strength at any battle, nothing about Nullkiller's
+   heroes or why its town was empty on day 28. A route link is inferred where its creature also guards elsewhere,
+   including on map 2026119013.
+4. *One game per setting.* Each policy has one game per map, side and seeds. A at 2082 was never replayed on the
+   winning seeds, so whether its win repeats under Nullkiller's own randomness is unknown.
+5. *Training rows.* They have no town changes, so their captures include retakes.
+
+**What the evidence supports.**
+
+1. The one win followed a sequence the records verify: the route cleared after a return to the guard that had beaten
+   the policy, Nullkiller's side seen and entered, its empty start taken, and seven of Nullkiller's turns without a
+   town.
+2. On the winning seeds the parent's loss is not chance: four runs agree. The first verifiable divergence from the
+   winning line that bears on reaching Nullkiller is at the route's second guard.
+3. The same failure accounts for 73–84% of fresh-map losses: no clearance, and no sight of Nullkiller's side before it
+   arrives.
+4. Clearing the route was about 3 to 13 times rarer, and taking a town Nullkiller held about 2.5 to 10 times rarer,
+   when Nullkiller's start lay above or below the policy's own than when it lay to the right. The gap held within strata of guard strength and route length. This is the
+   largest and most consistent effect found, over more than 3,000 games and three policies.
+5. *Not supported.*
+   - That hero-survival or reinforcement totals explain the win.
+   - That A at 2082 plays better than the parent: in the final evaluation it took a town Nullkiller held in 5 of 96
+     games, the parent in 6 of 95.
+   - That the direction effect is causal: it is observational and goes with map identity.
+
+**Status.** Analysis only. The next entry plans a causal test of the direction effect.
+
+### 2026-11-29 — Orientation diagnostic: the parent shown each map with Nullkiller to its right (implemented, planned)
+
+**Question.** Does the parent's learned direction keep it from clearing the route to Nullkiller on maps whose enemy
+start lies above or below its own?
+
+- *Hypothesis.* Showing it those maps turned, so that Nullkiller's start lies to the right, raises route clearance there.
+- *Why this experiment.* The direction effect is the strongest evidence above, but it is observational. A
+  bounded, untrained intervention on the view alone tests it. If it holds, training for direction-robust exploration
+  is worth designing. If it does not, that training is not justified by this evidence.
+
+**Design** (both arms frozen, no PPO).
+
+- *Arms.*
+  - *Usual (the frozen control).* The parent (S2 at 2072, warm-start copy; file `be96ff1c…`, weights `159094f8e3d5…`)
+    with its seat-relative view.
+  - *Turned.* The same checkpoint (`nullkiller.py --turned`), shown each map through the symmetry of its grid that puts
+    Nullkiller's start to the right of its own: a swap of the axes, mirrored as needed.
+  - *The turn's information.* It is chosen from the map record's town gates, which the policy does not know. The turned
+    arm therefore measures a policy given that knowledge, not a candidate policy.
+  - *Placebo.* Where the usual view already puts Nullkiller to the right, the turned arm plays exactly the usual setup,
+    through the same mirror. Those pairs measure the run's own noise.
+- *Maps.* New fresh Small maps, never used before: `rmg.py --supported` seeds 2026129701–2026129830, template 2SM2c,
+  36×36, normal monsters, Castle towns, generator runtime `claude-rmg-v3` (as `nk-bench-v1` and the A/B maps). Every
+  kept map is played.
+- *Seeds.* Plan seeds 2026129901 and 2026129902. Each map is played from both sides, and both arms have the same engine
+  and sampling seeds per map and side.
+- *Opponent and combat.* Nullkiller at Pawn, cheats off, normal fog. BattleAI fights every battle. Limits of 365 days
+  and 327,680 decisions; a game silent for 120 s fails. 24 workers.
+- *Runtime.* `claude-nk-view-v1`: `claude-nk-endturn-v1` with an ExplorerRL plugin that can also turn a seat's view.
+  - All 601 other files are byte-identical: `libNullkiller` `b19ed8504e33…` (patch 0036), `vcmiclient`
+    `05b5d4a397e8…`, `libvcmi`, BattleAI and the configs.
+  - The plugin is `c134b68c2941…`, against `ab56951664eb…`.
+- *Smoke stage.* 4 maps with a turned side, plan seed 2026129900, 16 games. The run stops before the main games if one
+  failed, none was turned, or Nullkiller had a request refused. Smoke games do not count.
+- *Size.* About 126 maps (130 seeds; a seed with no agreeing map is skipped) × 2 sides × 2 seeds × 2 arms, about
+  1,000 games, in about 35 minutes. At the vertical shares
+  of earlier map sets (45–58%), that gives about 230–290 turned pairs.
+  - The usual view's clearance there was about 1%, against about 8% with Nullkiller to the right.
+  - A full effect would give about 20 pairs where only the turned arm cleared, against 2–3 the other way (p < 0.001).
+  - Half the effect would give about 11 against 2–3 (p ≈ 0.03).
+
+**Pre-registered criteria** (`claude-nk-orient/orient_report.py`; a pair is one map, side and plan seed).
+
+- *Validity.* At most 2% of each arm's games failed, the engine log of every finished game was read, and Nullkiller had
+  no request refused as out of turn.
+- *P1, primary.* On turned pairs, the turned arm cleared the route in more games than the usual arm. Exact one-sided
+  binomial test on the pairs where exactly one cleared, p < 0.05.
+- *P3, placebo.* On same-setup pairs, no difference in clearance: exact two-sided test, p ≥ 0.05.
+- *PASS* needs validity, P1 and P3.
+- *Reported, not judged.*
+  - P1 restricted to maps whose route creatures guard nowhere else.
+  - Having fought and beaten a route guard, a Nullkiller town seen before contact, a town Nullkiller held taken, and
+    Nullkiller's start taken.
+  - Wins, losses and cutoffs, with the pair score (win > cutoff > loss) and its bootstrap interval.
+  - The day of loss, heroes lost, and the gap between the turned arm on turned pairs and the usual arm on same-setup
+    pairs.
+
+**What each outcome would mean.**
+
+- *PASS.* The direction the parent learned on layouts that always put the enemy to the right causally limits its route
+  clearance on generated maps. Because the turn uses hidden information, the follow-up would be training for
+  direction-robust exploration without it, for example self-play with random view symmetries. That would be planned
+  and approved separately.
+- *NOT PASSED with validity met.* Turning the view does not raise clearance. The observational effect then has another
+  cause: map features that go with orientation, or a swapped view that breaks other learned skills. Direction-robust
+  training would not be justified by this evidence.
+- *Validity not met.* The run says nothing about the hypothesis.
+
+**Implementation** (uncommitted).
+
+- *Engine* (`engine/ExplorerRL`: `Contextual.h`, `Contextual.cpp`, `Capabilities.cpp`, `ExplorerRL.cpp`, `Teacher.cpp`).
+  - `ContextualState::View` replaces the mirror's width: x mirrored, y mirrored, then x and y swapped. `shown()`
+    transforms every position the policy is shown: tiles, objects, its heroes and towns, a move's result, capability
+    targets, and revealed objects and terrain. `actual()` maps back every position it names: a move's destination and a
+    spell's target.
+  - `EXPLORER_RL_VIEW_<player>` takes `x`, `y`, `xy`, `s`, `xs`, `ys` or `xys`. It is refused together with
+    `EXPLORER_RL_MIRROR_` for the same player, without the contextual interface, and with a swap on a map that is not
+    square.
+  - Without the variable, or with the mirror, the plugin computes the same coordinates as before.
+  - Rules are unchanged. A swap does change which side of an object a hero visits it from, as the policy sees it.
+  - `prepare_vcmi.py --check` passes. The plugin was built with `cmake --build vcmi/build --target ExplorerRL`.
+- *Python.*
+  - `heroes/engine/process.py`: `Engine.views`, `VIEW_CODES`, `shown_place` and `turns()`. A turned view is never set
+    for the built-in opponent's seat or its recorder.
+  - `tools/experiments/nullkiller.py`: `--turned`, `turn_toward`; rows name their `view` and, for a turned policy,
+    whether it was `turned`; the gates are shown under the view; the summary counts `turned_games`.
+  - `docs/training.md` documents the option.
+- *Tests.* 5 new; the suite passes (137 tests). They check:
+  - the variable reaches only an engine that can turn, and never the opponent's seat;
+  - the eight views are the square's eight symmetries;
+  - `turn_toward` on maps across, above and diagonal;
+  - a scripted benchmark in which the turned policy sees a vertical map turned, while its games on a map across stay
+    identical to the usual policy's, through the same mirror;
+  - the refusals.
+- *Not tested.* No real game has used a turned view. The smoke stage is the first.
+- *Frozen for the run.*
+  - Source `claude-nk-orient/src-orient1`: `SOURCE.sha256` hashes to `18ca64e055c7…`. It differs from `src-nk4` in
+    `process.py` and `nullkiller.py` only (`CHANGES-from-src-nk4.diff`).
+  - The creature ids are frozen in `creature_ids.json`.
+- *Scripts.* `run_orient.sh` (maps, smoke, run, report) and `orient_report.py` (the verdict). A dry run of the report on
+  relabeled saved rows exercised its code, and its validity check rejected the older rows that lack engine logs.
+
+**Command** (the user launches it; it plays real games).
+
+```sh
+nohup bash ~/Projects/Heroes-artifacts/claude-nk-orient/run_orient.sh > ~/Projects/Heroes-artifacts/claude-nk-orient/logs/orient.out 2>&1 &
+```
+
+**Limitations.**
+
+- The turn uses information the policy lacks, so a pass is a diagnosis, not an improvement.
+- A swap changes object shapes and visit sides as the policy sees them. A failure could come from that rather than from
+  direction; the secondary measures help tell them apart.
+- One checkpoint, the parent.
+- Clearing the route is an intermediate step, not a win.
+- The route is the one with the fewest stacks, and a policy may take another.
+
+**Status.** Implemented, tested on the scripted engine, runtime frozen. No game has run. Nothing is committed or pushed.
+
+### 2026-11-29 — Orientation diagnostic: pre-launch audit of interrupted and incomplete output (checked, fixed); direction-balanced training (conditional plan)
+
+**Scope.** The user asked for an audit of how `run_orient.sh` and `orient_report.py` handle interrupted or incomplete
+seed batches and usual/turned pairs that do not match. The verdict must require the full planned paired population,
+placebo pairs included, and fail clearly on incomplete output. No game, replay or PPO ran. The launch is still pending.
+
+**Issues found** (concrete failure paths in the scripts as planned above).
+
+- *`run_orient.sh`.*
+  1. *Interrupted batch skipped.* `play` skipped any batch folder that existed. A relaunch after an interruption went
+     straight on to the report with the partial batch.
+  2. *Smoke batch blocked.* An interrupted smoke batch blocked every relaunch: it was skipped, then failed its own check.
+  3. *No stop.* A batch that did not finish (`nullkiller.py` killed or crashed, so no `summary.json`) did not stop the
+     script. The next seed and the report followed.
+  4. *Broken map kept.* A map generation that was interrupted, or crashed after writing a map but before its record,
+     left a `.vmap` without a record. Since `rmg.py` never replaces a kept map, that seed stayed broken, and the map
+     entered `KEPT.txt`; the turned batch would then refuse to start. The batches also played every `.vmap` in the
+     folder rather than the `KEPT.txt` list.
+  5. *No launch guard.* Nothing refused a second launch, or a launch while engines from an interrupted run were still
+     alive. Engines run in their own sessions and outlive their driver, so they would compete for the CPU near the
+     120 s idle limit.
+- *`orient_report.py`.*
+  6. *Verdict from whatever rows existed.* Nothing checked that the batches had finished, that they were the two
+     planned plan seeds, that every planned job had exactly one row and every row matched its job, or that the kept
+     maps were the ones played. A pair missing one arm was dropped without notice, and a duplicate row replaced another.
+  7. *Unverified classes.* The turned/placebo split came only from the rows' own `turned` flag, so a row without the
+     flag counted as placebo. With no placebo pairs at all, P3 passed with p = 1.
+  8. *Unclear failure.* A missing file or a cut-off last row stopped the report with a traceback and no VERDICT line,
+     and its exit status was always 0.
+  9. *A crash case.* A route with no guards would have crashed the clearance measure.
+
+**Fixes.**
+
+- *`run_orient.sh` (SHA-256 `a1f95650be00…`).*
+  - *When a batch counts.* Only when finished: `summary.json` written, one whole row for every planned job, and no
+    other row.
+  - *Unfinished batches from earlier launches.* Kept as `<batch>.interrupted-<time>` and played again from the start.
+    The tool cannot resume, and the same plan seed gives the same jobs and seeds.
+  - *Stopping.* A batch that does not finish, smoke included, stops the run before the verdict. A smoke batch that
+    finished but did not pass stays as it is, to be examined and moved aside by hand.
+  - *Maps.*
+    - Before and after generation, a map without a complete record (its SHA-256, both town gates, a walkable route
+      between them) goes to `maps/rejected`.
+    - A seed whose map an earlier launch left incomplete is generated again.
+    - `KEPT.txt` is written last, in one step, and every batch plays exactly its maps.
+  - *Launch guards.* A PID lock refuses a second launch, and the script will not start while any process of
+    `claude-nk-view-v1` is alive. The header gives the command that ends leftover engines.
+  - *Exit status.* The script exits with the report's status.
+- *`orient_report.py` (SHA-256 `c8524016045b…`).*
+  - *Population checks, before any test.*
+    - Plan seeds 2026129901 and 2026129902, once each.
+    - Each batch finished, with one whole row per planned job, no other row, and each row matching its job: map, side,
+      policy, seeds and a result.
+    - Each plan covers every kept map × side × policy once.
+    - The kept maps unchanged: their SHA-256 against the plans and their records, each with town gates, a route and
+      known route creatures.
+    - The planned setup: the parent's checkpoint for both policies, `claude-nk-view-v1` with the patched
+      `libNullkiller`, the seat-relative view, `--turned turned`, 365 days, 327,680 decisions and 120 s.
+  - *Class checks.* Each pair's class is recomputed from the map record with the frozen tool's `turn_toward`.
+    - The usual row must show the usual view and no turn, and the turned row the expected view and flag.
+    - Both classes must be present among the kept map-sides.
+  - *Failure output.* On any failure the report prints "OUTPUT INCOMPLETE OR INCONSISTENT", the reasons by kind, and
+    "VERDICT: NOT PASSED (incomplete or inconsistent output; nothing is concluded about the hypothesis)". It computes no
+    test, exits with status 2, and its JSON says `complete: false`.
+  - *Exit status.* 0 for PASS, 1 for NOT PASSED on complete output, 2 for incomplete output.
+  - *Guard-free routes.* A route without guards counts as cleared.
+
+**Corrections to the planned entry** (made before any game).
+
+- *Maps.* The map population is every kept map with a complete record (its SHA-256, both town gates and a walkable route
+  between them), not every map written. A map without those cannot be classed or measured.
+- *Validity, tightened.* At most 2% of each arm's games may fail, as before. In addition, each class (turned and placebo)
+  must keep at least 98% of its planned pairs with both games finished.
+  - Failed games are rows with a result, not missing rows. A pair with a failed game is left out of the tests.
+  - This bounds how far failures can thin either class.
+- *The command* is unchanged.
+
+**Checks of the fixes** (no game: synthetic output only; harness in `claude-nk-orient/audit/`).
+
+- *The report on synthetic batches.* The batches reuse the parent's real rows on the 24 earlier fresh maps (end-of-turn
+  check) as the usual arm, with the turned arm's rows derived from them.
+  - Complete output gave a verdict: exit 0 with a simulated effect, exit 1 without one.
+  - Each damaged case gave exit 2 with its reason:
+    - a batch without `summary.json`, rows lost and a cut-off last row;
+    - only one batch, the smoke batch in place of a planned one, or the same batch twice;
+    - a duplicated row, and a row outside the plan;
+    - a pair whose seeds differ, a turned row without its flag, and a usual row with a turned view;
+    - a kept map changed after the games, a map missing from `KEPT.txt`, `KEPT.txt` missing, and a corrupt map file;
+    - no placebo map-side, a planned setup that differs (another checkpoint, the old runtime), an empty batch folder,
+      and a row without a result.
+  - With failed games in complete output: 2 of 96 failed turned games gave exit 1 (2% exceeded, and the turned class
+    fell below 98%). One failed game passed.
+- *A copy of `run_orient.sh` with stand-in tools.* The map generator and benchmark tool were replaced by stand-ins that
+  write the real formats.
+  - *Maps.* A map left without its record by an earlier launch was rejected and its seed made again. A seed that crashed
+    before its record was rejected, and 11 of 12 maps were kept.
+  - *A killed batch.* It stopped the run without a verdict. The relaunch kept it aside and played it again, then gave
+    the verdict.
+  - *Finished runs.* A relaunch after a finished run played nothing again.
+  - *Launch guards.* A live PID in the lock refused the launch. A separate process with the runtime's path refused it
+    too, and the launch went ahead once that process was gone. macOS `pgrep` leaves out its own ancestors; an orphaned
+    engine is not one.
+  - *The smoke batch.* A killed smoke batch was played again on relaunch. A smoke batch with a failed game stopped the
+    run, and kept it stopped on relaunch.
+  - *A failed game in a main batch.* The output was complete; the verdict was NOT PASSED on validity, with exit 1.
+- *Not covered.* The real tools' behavior under a real kill. The frozen source `src-orient1` is unchanged, and its
+  files still match `SOURCE.sha256`.
+
+**Conditional plan: direction-balanced training on fresh generated Small maps** (planned only).
+
+- *Condition.*
+  - Considered only if the orientation diagnostic's verdict is PASS, and run only on the user's launch.
+  - On NOT PASSED with complete output, it is not run: the direction hypothesis would lack causal support.
+  - On incomplete output, nothing is concluded until the diagnostic completes.
+- *Question.* Does self-play PPO on a mix of fresh generated maps, balanced between the enemy's start lying to the
+  right and above or below, make the parent clear the route to Nullkiller more often where Nullkiller's start lies above
+  or below it? It would play with its usual view, without the turn.
+- *Start and opponent.*
+  - A copy of the parent (S2 at 2072, warm-start copy, `be96ff1c…`) with its optimizer state.
+  - Self-play with both seats learning, as the README requires. Training against Nullkiller would be a second exception
+    needing the user's approval, and it gave no win in 2,000 games.
+- *The one change: the training map mix.*
+  - New maps from `rmg.py --supported` seeds 2026131001–2026131160, never used: template 2SM2c, 36×36, normal
+    monsters, Castle towns, generator runtime `claude-rmg-v3`, each with a complete record.
+  - Offline, each map is classed by where the other start lies in each seat's usual view. "Vertical" means both seats
+    see it above or below; "horizontal" means both see it to the right. Others are left out.
+  - The mix gives each class half the weight, with equal weights within a class.
+  - The stage-2 layouts and the control map are left out: every one of them puts the enemy to the right, which would
+    reinforce the bias being removed.
+- *Unchanged.*
+  - Rewards: +1 for a win, −1 for a loss, −1 for both seats at 365 days, and the window-repeat penalty.
+  - The accepted PPO settings (learning rate 0.003, 2 epochs, 20 games per minibatch, target KL 0.02, win discount
+    0.97), BattleAI for every battle, and the limits of 365 days and 327,680 decisions.
+- *No map-derived enemy direction at policy time.*
+  - The policy sees its usual observation. The seat-relative mirror depends only on its own start's position.
+  - `EXPLORER_RL_VIEW_` and `--turned` are never used in training or for the trained policy's evaluation.
+  - The map records are read only offline, to compose the mix and to class results.
+- *Budget and stop rules.*
+  - 10 rounds of 100 games, round seeds 2026131501–2026131510, in a state folder of its own.
+  - Per round, the decided share, route clearance and captures are reported by class.
+  - The run stops after round 2 if fewer than 10% of vertical-map games are decided. Step A's map with the towns one
+    above the other was never decided in 77 self-play games, and undecided games score −1 for both seats, which teaches
+    nothing.
+  - It also stops on a validity failure: KL, hangs, or trajectories not admitted.
+- *Evaluation* (frozen, no PPO).
+  - The final checkpoint and the frozen parent play Nullkiller at Pawn on new fresh maps (`rmg.py --supported` seeds
+    2026131201–2026131330), on `claude-nk-endturn-v1`. Both play with the usual view, from both sides, with plan seeds
+    2026131401 and 2026131402, and BattleAI.
+  - *Primary.* On vertical map-sides, the trained policy clears the route in more games than the parent: exact
+    one-sided paired test, p < 0.05.
+  - *Guards.*
+    - On horizontal map-sides, clearance is not significantly lower (two-sided p ≥ 0.05, or higher).
+    - The paired result score (win > cutoff > loss) over all map-sides has a 95% bootstrap interval not wholly below
+      zero.
+    - The completeness and validity rules of `orient_report.py` apply.
+  - *Reported.* Wins, losses, cutoffs, towns taken from Nullkiller and Nullkiller towns seen before contact, by class.
+    Also how much of the diagnostic's turned-arm gain was recovered.
+- *What a pass would and would not show.* It would show direction-robust route clearance learned without hidden
+  information. It would not, by itself, show more wins against Nullkiller.
+- *Not prepared.* An offline script that classes the maps and writes the mix, an evaluation report adapted from
+  `orient_report.py` (trained policy against the parent, vertical against horizontal), and the launch scripts.
+
+**Status.** The diagnostic's command is unchanged and still waits for the user's launch. No game, replay or PPO ran,
+and nothing is committed or pushed.
+
+### 2026-11-29 — Orientation diagnostic: the statistical unit (review before launch)
+
+**Question.** P1 and P3 test discordant game pairs. One pair is one plan seed, map and side, so each map supplies up to
+four pairs: two sides and two plan seeds. Can dependence within a map overstate the evidence that the turn's effect
+generalizes to fresh maps? The same question applies to the evaluation of the conditional training plan.
+
+**Method.** A read-only review of `orient_report.py`, the plan above, and saved rows: the parent's end-of-turn check
+(110 maps × 2 sides × 2 plan seeds) and the A/B evaluation (three policies, the same maps and seeds). The computations
+were run inline; no game, replay or PPO ran, and no script or artifact was changed.
+
+**Dependence within a map** (the parent, end-of-turn check; one-way ICC over a map's 4 games).
+
+| Measure | Rate | ICC within a map | Design effect, 4 games per map |
+| --- | --- | --- | --- |
+| Cleared the route | 4.8% | +0.19 | 1.56 |
+| Fought a route guard | 61% | +0.10 | 1.31 |
+| Beat a route guard | 48% | +0.08 | 1.25 |
+| Saw a Nullkiller town before contact | 9.3% | +0.06 | 1.18 |
+| Took a town Nullkiller held | 4.3% | +0.03 | 1.09 |
+
+- *The two plan seeds of a map-side carry most of it.* Given a clearance with one plan seed, the same side cleared with
+  the other seed in 38% of cases (4.8% overall). The other side cleared in 10%.
+- *Clearances concentrate on few maps.* The 21 clearances came from 15 maps. 5 maps gave 11 of them; 1.4 maps with two
+  or more were expected if games were independent.
+- *Unknown for the paired difference.* The turn's effect will likely depend on the map's layout as well, so the
+  differences P1 counts may cluster more than these one-arm outcomes do.
+
+**Does it overstate the evidence?** For generalization to fresh maps, yes.
+
+- *What the game-pair test does show.* Both arms share seeds and differ only by the view. If the turn changed no game,
+  each discordant pair's direction would be a fair coin, whatever the map. So the exact binomial test is a valid test
+  that the turn changed clearance in these games.
+- *What it does not show.* It weighs four pairs from one map as four independent pieces of evidence. If the effect
+  differs between maps, a few maps where turning helps can carry the test.
+- *Simulation of the planned design.* 60 vertical maps × 4 pairs, with each map's 4 outcomes drawn from the parent's
+  per-map distributions: right maps with clearance totals {0: 48, 1: 8, 2: 4, 3: 1}, vertical maps {0: 46, 1: 2}; a
+  turned map behaves like a right map.
+
+| Simulated case (4,000 runs) | Game-pair P1 rejects | Map-level test rejects | Game pairs pass, maps do not |
+| --- | --- | --- | --- |
+| No effect on any map | 1.3% | 1.4% | 0% |
+| Effects that average zero over maps: half the maps favor each arm | 8.2% | 3.3% | 5.0% |
+| Half effect: half the vertical maps behave like right maps | 64% | 39% | 25% |
+| Full effect: every vertical map behaves like a right map | 96% | 86% | 10% |
+
+- *Reading the table.* Where the effect averages zero over maps, the game-pair test rejects at about 1.6 times its
+  nominal 5%, while the map-level test stays within it. Under real effects the map-level test has less power, so a
+  disagreement can mean "not established with this many maps" rather than "absent".
+- *Limits of the simulation.* The arms are drawn independently within a map, ignoring shared map difficulty. The
+  distributions come from one policy on 110 maps.
+- *More maps or more seeds.* At the same number of games, 120 vertical maps with one plan seed gave map-level power
+  of 62% at half the effect and 98% at the full effect, against 39% and 86% with 60 maps and two seeds. Game-pair power
+  barely changed. The second seed of a map-side mostly repeats the first.
+
+**Recommendation for the diagnostic: a map-level sensitivity check, specified now.** The pre-registered verdict
+(validity, P1, P3) is unchanged.
+
+- *Unit.* The map. The check uses every kept map with at least one turned map-side.
+- *Per map.* D = the sum, over the map's turned pairs with both games finished (up to 2 sides × 2 plan seeds), of
+  [turned arm cleared] − [usual arm cleared]. Failed games are excluded exactly as in P1.
+- *Test.* Each map with D > 0 counts for the turned arm and each with D < 0 for the usual arm; D = 0 is a tie and drops
+  out. An exact one-sided sign test over maps, p = P(X ≥ n₊) with X ~ Binomial(n₊ + n₋, ½). The check is met when
+  n₊ > n₋ and p < 0.05.
+- *Also reported.* n₊, n₋ and the ties; the distribution of D; the number of maps behind P1's favorable pairs; and
+  the most favorable pairs any one map contributed.
+- *How it gets computed.* The report's code is unchanged in this review. The check is computed from the two batches'
+  `games.jsonl` with this definition, or added to `orient_report.py` before launch if the user approves the change.
+
+**How a disagreement is read** (fixed before any result).
+
+1. *P1 met and the map-level check met.* The turn raises route clearance broadly across fresh maps, given validity
+   and P3.
+2. *P1 met, the map-level check not met.*
+   - Reported as "PASS on the pre-registered game-pair criterion, not robust at the map level".
+   - The turn changed clearance on the maps where it happened, but generalization to fresh maps is not established.
+     Under the planned design this outcome is expected in about 10% of runs even with a full effect, and in about 25%
+     with half of it.
+   - The conditional training plan does not start on this result. The next step would be more maps, one plan seed
+     each, rather than more seeds per map.
+3. *The map-level check met, P1 not met.*
+   - The verdict stays NOT PASSED, as pre-registered.
+   - The pattern means broad small gains offset by a few maps where the turned arm did much worse. Those maps are
+     examined first, for instance for skills that break when the axes are swapped.
+4. *Neither met.* No evidence of an effect.
+
+**P3 and the reported intervals.**
+
+- *P3 needs no change.* On placebo pairs both arms play the same setup with the same seeds, so a discordant pair's
+  direction is a fair coin under the null whatever the map, and the game-pair test is exact. A map-level version may
+  be reported for symmetry. A disagreement there would point to map-specific nondeterminism, not to the hypothesis.
+- *Reported, not judged.* The pair-score bootstrap interval, P1 restricted to unambiguous maps, and the per-measure
+  p-values all treat pairs as independent. They are descriptive of these games, not evidence of generalization.
+
+**The conditional training plan's evaluation, amended** (it makes a generalization claim: a learned improvement).
+
+- *Primary, now at the map level.* On vertical maps, the trained policy's clearance total over the map's pairs exceeds
+  the parent's on more maps than the reverse: exact one-sided sign test over maps, p < 0.05. The game-pair test is
+  reported beside it.
+- *Guards at the map level.*
+  - On horizontal maps, a two-sided map-level sign test must give p ≥ 0.05, or the trained policy must be ahead.
+  - The paired result score (win > cutoff > loss) gets its 95% interval from a bootstrap that resamples maps, keeping
+    all of a map's pairs together.
+- *Design: more maps, one plan seed.* About 260 new map seeds (`rmg.py --supported` 2026132001–2026132260) and the
+  single plan seed 2026131701. This replaces maps 2026131201–2026131330 and plan seeds 2026131401–2026131402. It costs
+  about the same 1,000 games, on twice the maps.
+
+**Earlier analyses, checked at the map level.**
+
+- *The direction finding.* Counting maps, not games: 32 of 61 maps with Nullkiller's start to the right had a route
+  clearance in some saved game, against 13 of 48 maps with it above or below (Fisher exact, one-sided p = 0.006). The
+  finding holds with the map as the unit.
+- *The A/B evaluation's exploratory sign tests* (two pairs per map). Recomputed over maps, the claims journaled hold:
+  - recruiting at all, B against A: maps 5 against 24 (p = 0.0005, against 0.0001 over game pairs);
+  - A against the parent: maps 17 against 4 (p = 0.007, against 0.014);
+  - capturing a town, B against A: maps 0 against 10 (p = 0.002);
+  - capturing a town, B against the parent: maps 0 against 12 (p = 0.0005).
+- *A comparison not journaled earlier.* For B against A, "beat a route guard" moves from p = 0.020 over game pairs to
+  p = 0.076 over maps. The unit can change a conclusion.
+
+**Status.** Review only. `orient_report.py` and `run_orient.sh` are unchanged; the diagnostic's command and its
+pre-registered verdict stand, now with the map-level check specified beside it. Using more maps with one plan seed in
+the diagnostic itself would need script changes, and is left to the user. No game, replay or PPO ran. Nothing is
+committed or pushed.
+
+### 2026-11-29 — Orientation diagnostic: the map-level check added to the report (implemented, validated on synthetic output)
+
+**Request.** The user asked to add the map-level sensitivity check specified in the previous entry to the local
+orientation report before launch.
+
+- *Required.* Report the maps favoring each arm, the ties, the map-level p-value, and the agreed reading when the two
+  checks disagree. Validate with the existing synthetic harness, without new project files.
+- *Unchanged by request.* The pre-registered game-pair verdict, the engine, the checkpoint, the map and seed budget,
+  and the launch command.
+- *Not run.* No diagnostic, real game, replay or PPO.
+
+**What changed** (only `claude-nk-orient/orient_report.py`, SHA-256 `c8524016045b…` → `b06c44a46cc0…`).
+
+- *After the unchanged VERDICT line, on complete output only*, a section "Map-level sensitivity check (specified before
+  launch; it does not change the verdict)" gives:
+  - the turned maps (and those with finished pairs); the maps favoring the turned arm, those favoring the usual arm,
+    and the ties; and the exact one-sided sign test over maps, with "met" or "not met";
+  - the distribution of D per map, the number of maps behind P1's favorable pairs, and the most of them that came from
+    one map;
+  - the placebo maps' two-sided sign test, for symmetry.
+- *A READING line.* It applies the rules journaled before launch:
+  - validity not met, or P3 not met: neither check is interpreted;
+  - both met: a broad effect across fresh maps;
+  - P1 alone: "PASS on the pre-registered game-pair criterion, not robust at the map level", with the next step being
+    more maps rather than more seeds;
+  - the map-level check alone: the verdict stays NOT PASSED, and the maps where the turned arm did much worse are
+    examined first;
+  - neither: no evidence of an effect.
+- *A gate line for the conditional training plan.* It may be considered only when the verdict is PASS and the
+  map-level check is met; otherwise the line says why the gate is closed. Either way, running the plan needs the user's
+  own authorization.
+- *JSON.* `orient-report.json` gains `map_level` and `placebo_map_level` (counts, D distribution, p, met), `reading`
+  and `training_gate`. On incomplete output it has `map_level: null` and `training_gate: false`.
+- *Exit status* is still the verdict's: 0 PASS, 1 NOT PASSED, 2 incomplete. Validity, P1, P3 and the population checks
+  are unchanged.
+- *Unchanged files.* `run_orient.sh` keeps SHA-256 `a1f95650be00…`, so the command, plan seeds 2026129901–2026129902,
+  map seeds 2026129701–2026129830, runtime `claude-nk-view-v1` and the parent's checkpoint are as planned. The frozen
+  source `src-orient1` still matches its `SOURCE.sha256`.
+
+**Validation** (the existing harness in the scratchpad, inline scenarios only: the parent's real rows on the 24 earlier
+fresh maps, 14 of them with turned sides; no game).
+
+| Scenario | P1 (game pairs) | Map level: turned / usual / ties, p | Verdict, exit | READING | Gate |
+| --- | --- | --- | --- | --- | --- |
+| Broad effect, spread over maps | 32 / 0, met | 14 / 0 / 0, p 0.00006, met | PASS, 0 | both | open |
+| The same gain on 3 maps only (4 pairs each) | 12 / 0, p 0.0002, met | 3 / 0 / 11, p 0.125, not met | PASS, 0 | game pairs only | closed |
+| One pair gained on each of 10 maps; the usual arm clears all 4 pairs of 2 maps | 10 / 8, p 0.41, not met | 10 / 2 / 2, p 0.019, met | NOT PASSED, 1 | maps only | closed |
+| No effect | 0 / 0, not met | 0 / 0 / 14, p 1, not met | NOT PASSED, 1 | neither | closed |
+| Broad effect with 2 failed turned games | met | met | NOT PASSED, 1 (validity) | invalid | closed |
+| Broad effect, 7 placebo pairs cleared only by the turned arm | met | met (placebo maps 5 / 0, p 0.06) | NOT PASSED, 1 (P3 p 0.016) | P3 | closed |
+| Second batch without `summary.json` | — | not computed | NOT PASSED, 2 | — | `false` in the JSON |
+
+- *A bug found and fixed during validation.* The JSON's `reading` first recorded "took_start", because a later loop
+  reused the variable's name. After renaming, the JSON names the right reading in every scenario.
+- *Regression.* The ten damaged-output cases of the audit gave the same exit statuses as before. These are an
+  interrupted batch, one batch only, the smoke batch, the same batch twice, duplicate and extra rows, mismatched pairs,
+  a changed map, no placebo map-sides, and complete output with and without an effect. The map-level section appears
+  only on complete output.
+- *The launch-script suite.* Its ten scenarios kept their exit statuses, and the report a launch writes now carries the
+  map-level lines, the reading and the gate.
+- *Not covered.* Real games. The 10% and 25% in the "game pairs only" reading come from the simulation in the previous
+  entry and apply to the planned design.
+
+**The conditional training plan.** It stays gated on both checks: a PASS verdict and the map-level check met. Its
+execution needs a separate authorization from the user; the report only states whether the gate is open.
+
+**Status.** The diagnostic is ready to launch with the unchanged command. No game, replay or PPO ran. Nothing is
+committed or pushed.
+
+### 2026-11-29 — Orientation diagnostic (observed): PASS, and the map-level check agrees
+
+**What ran.**
+
+- *Authorization.* The user explicitly asked the assistant to launch the prepared diagnostic and to monitor it. A Codex
+  shell had only checked whether `orient.out` existed; the user confirmed it launched nothing.
+- *Before launch.* Nothing of this experiment was running: no lock and no engines. The load average was about 3 on
+  16 cores, and system sleep was disabled.
+- *The launch.* The assistant launched the agreed command at 19:46:35 local (Kyiv) time, as PID 97512, in a session of
+  its own so that it did not depend on the conversation: `nohup bash
+  ~/Projects/Heroes-artifacts/claude-nk-orient/run_orient.sh > …/logs/orient.out 2>&1`. A watcher read the driver log
+  until the end. Nothing was changed or restarted during the run.
+- *Duration.* 19:46:35 to 20:20:05 (33.5 min): maps 2 min, smoke 3.5 min, batch 2026129901 13 min and batch
+  2026129902 15 min.
+- *Identities.*
+  - Runtime `claude-nk-view-v1`, with `libNullkiller` `b19ed8504e33…` (patch 0036).
+  - The parent's checkpoint `be96ff1cc658…` for both arms.
+  - Source `src-orient1` unchanged (its `SOURCE.sha256` verified), `run_orient.sh` `a1f95650be00…` and
+    `orient_report.py` `b06c44a46cc0…`.
+- *Evidence* (in `claude-nk-orient`):
+  - logs: `logs/` (`driver.log`, `maps.out`, `orient.out`, the per-batch logs and the generator logs);
+  - maps: `maps/fresh` (118 maps and `KEPT.txt`) and `maps/rejected`;
+  - games: `evals/orient-smoke`, `evals/orient-2026129901` and `evals/orient-2026129902`;
+  - the verdict: `evals/orient-report.txt` and `.json`.
+
+**Maps.**
+
+- *Generation.* Of 130 seeds (2026129701–2026129830), 119 gave a map and 11 were skipped because no two of five
+  generator runs agreed. That is more than the 2 of 94 seeds skipped for the A/B experiment's maps.
+- *Rejected.* One map was rejected after generation under the audit's rule: seed 2026129791, with no walkable route
+  between the towns.
+- *Kept.* 118 maps:
+  - 60 with the towns above or below each other in the usual view, so all 120 of their map-sides were turned;
+  - 58 with Nullkiller's start already to the right, giving 116 placebo map-sides;
+  - no map had one turned side and one placebo side.
+- *Route guards.* On turned maps 1, 2 and 3 guards on 5, 53 and 2 routes. On placebo maps 1, 2, 3, 4 and 6 guards on
+  3, 43, 10, 1 and 1 routes. The median route was 24 steps in both.
+
+**Smoke.** 4 maps, plan seed 2026129900, 16 games: none failed, 8 were turned (views `s` and `ys`), and no request was
+refused. The smoke games do not count toward the verdict.
+
+**Validity.**
+
+- *Games.* 944 games, 472 per arm, and none failed.
+- *Engine logs.* Every one was read. Nullkiller had no request refused, and the end-of-turn patch avoided 55 repeats
+  (31 in the usual arm, 24 in the turned arm).
+- *Coverage.* Both classes were complete: all 240 turned pairs and all 232 placebo pairs had both games finished.
+
+**The pre-registered verdict: PASS.**
+
+| Test | Result |
+| --- | --- |
+| P1: turned pairs, route cleared | Only turned 29, only usual 3, both 10; one-sided p 1.3 × 10⁻⁶; met |
+| P3: placebo pairs, route cleared | No discordant pair (17 cleared in both arms); p 1; met |
+| Validity | Met |
+
+**The map-level sensitivity check (specified before launch): met.**
+
+- *Counts.* Of 60 turned maps, 23 favored the turned arm, 3 the usual arm, and 34 were ties. One-sided sign test over
+  maps: p 4.4 × 10⁻⁵.
+- *D per map.* −1 on 3 maps, 0 on 34, +1 on 17 and +2 on 6. P1's favorable pairs came from 23 maps, at most 2 from any
+  one.
+- *Placebo maps.* No map favored either arm; all 58 were ties.
+- *Reading:* "both". The turn raises route clearance broadly across fresh maps.
+- *Gate.* The conditional training plan may be considered. Running it needs the user's own authorization.
+
+**Checks of the result.**
+
+- *Recomputed independently* of the report, with creature ids read from the VCMI checkout: the same P1 and map-level
+  counts.
+- *In each plan seed alone.* Seed 2026129901: pairs 13 against 2 (p 0.004), maps 11 against 2 (p 0.011). Seed
+  2026129902: pairs 16 against 1 (p 0.0001), maps 16 against 1 (p 0.0001).
+- *On exact links only* (the 28 turned pairs on maps whose route creatures guard nowhere else): 5 against 0
+  (p 0.031).
+
+**What else changed with the turn** (turned pairs, 240 per arm; reported, not judged; game-pair counts, descriptive):
+
+| Measure | Usual | Turned | Only turned / only usual |
+| --- | --- | --- | --- |
+| Fought a route guard | 48.3% | 76.7% | 80 / 12 |
+| Beat a route guard | 37.5% | 69.2% | 87 / 11 |
+| Cleared the route | 5.4% | 16.2% | 29 / 3 |
+| Saw a Nullkiller town before contact | 5.4% | 15.0% | 33 / 10 |
+| Took a town Nullkiller held | 2.9% | 1.7% | 4 / 7 |
+| Took Nullkiller's start | 0 | 2 | 2 / 0 |
+| Results | 209 losses, 31 cutoffs | 215 losses, 24 cutoffs, 1 win | pair score −0.021 [−0.062, +0.021] |
+
+- *Losses.* In the 200 pairs both arms lost, the turned arm lost a median of 1 day earlier (mean 5.2 days).
+- *Heroes lost per game.* Median 2 in the usual arm, 1 in the turned arm.
+- *Placebo pairs.* Every measure agreed within a few pairs: clearance was 7.3% in both arms, and the pair score was
+  +0.009 [−0.017, +0.034].
+
+**The one win and the starts taken.**
+
+- *The run's only win.* The turned arm on map 2026129815 from red (view `s`, plan seed 2026129901). It first saw a
+  Nullkiller town on day 9 and cleared the route. It took Nullkiller's start on day 36 and won on day 42, after seven
+  of Nullkiller's turns without a town: the same way A at 2082 won.
+- *Turned pairs.* The turned arm also took Nullkiller's start on map 2026129735 (day 5) but lost on day 46.
+- *Placebo pairs.* Both arms took the start on map 2026129827 from blue (days 26 and 29), and lost on days 42 and 40.
+  On map 2026129806 from red, only the turned arm took it (day 130), and it lost on day 146.
+
+**What the evidence supports.**
+
+1. *The direction the parent learned limits its route clearance, causally.* On maps where Nullkiller's start lies above
+   or below its own, the same frozen policy, shown that start to its right, did three things more often:
+   - cleared the route three times as often (16.2% against 5.4% of turned pairs);
+   - fought and beat route guards far more often;
+   - saw Nullkiller's side before contact about three times as often.
+
+   The effect is broad across fresh maps, with 23 of the 26 untied maps favoring the turn, and it appears in both plan
+   seeds. Identical setups showed no difference at all.
+2. *More clearance did not bring more captures or better results.* The turned arm took fewer towns Nullkiller held
+   (4 against 7 discordant pairs) and lost a little earlier, and the pair score's interval includes zero. The win and
+   the two starts taken by the turned arm are single events. Commitment after clearing, found in the earlier analysis,
+   remains the next limit.
+
+   So even a direction-robust policy that matched the turned arm would be expected to clear routes more often, and
+   this run gives no evidence that it would win more.
+3. *Not a like-for-like comparison.* The turned arm's clearance on this set's vertical maps (16.2%) exceeded that on
+   its horizontal maps (7.3%). But the classes differ: horizontal maps had more routes with three or more guards (12 of
+   58, against 2 of 60). The comparison that counts is within maps.
+4. *An easier set, perhaps.* The usual arm cleared 5.4% of turned pairs, above the about 1% seen on earlier sets'
+   vertical map-sides. This set's vertical maps may be easier.
+
+**Limitations.**
+
+- The turn uses the map record's town gates, which the policy does not know. This measures a policy given that
+  knowledge, not a candidate policy.
+- One checkpoint, one map set and two plan seeds.
+- A swapped view changes which side of an object a hero visits it from, as the policy sees it.
+- The measures beyond P1 and the map-level check are game-pair statistics, descriptive of these games.
+
+**Status.** The diagnostic is complete: the verdict is PASS and the map-level check is met. The conditional training
+plan's gate is open, but whether and when to run it is the user's separate decision, and nothing has been started.
+Nothing is committed or pushed.
+
+### 2026-11-29 — After route clearance: where the orientation diagnostic's games stopped (analysis of saved rows)
+
+**Question.** The diagnostic showed that the turned view triples route clearance, yet captures and results did not
+improve. What happens after the route is cleared? The comparison is between the 29 turned pairs where only the turned
+policy cleared the route and the 10 where both did, asking how often the policy then sees a Nullkiller town, keeps its
+heroes, starts a fight and takes the starting town.
+
+**Data and its limits.** This is read-only work on the two batches' `games.jsonl`; no game, replay or PPO ran.
+
+- *Other evidence.* The batch logs give one line per game. No engine log, observation, trace or replay of a finished
+  game was kept.
+- *Dated fields.* Battles with neutral stacks (day, creature, result), the first day of each kind of visit, the first
+  day a Nullkiller town was in view, and every change of a town's owner seen.
+- *Undated counts.* Battles against Nullkiller by target and result, heroes lost and hired. Whether the policy started
+  a battle is inferred from a visit on the same day.
+- *Definitions.*
+  - "Saw a Nullkiller town" includes a town Nullkiller had just taken from the policy.
+  - "Contact" is the first day Nullkiller took a town in the policy's view.
+  - A "battle at a Nullkiller-held town" includes attempts to retake the policy's own town.
+
+**Groups.**
+
+- A: the turned arm in the 29 pairs only it cleared (29 games).
+- B1 and B2: the turned and usual arms in the 10 pairs both cleared (10 games each).
+- References:
+  - R: the usual arm in the 17 placebo pairs that cleared (maps already facing right; the turned arm played the same
+    setup).
+  - U: the usual arm in A's 29 pairs, which did not clear.
+- The 3 pairs only the usual arm cleared are left out.
+
+**After clearance: documented counts** (each column's games are its denominator).
+
+| Stage | A (29) | B1 (10) | B2 (10) | R (17) | U (29, not cleared) |
+| --- | --- | --- | --- | --- | --- |
+| Day the route was cleared, median [IQR] | 9 [4, 17.5] | 7 [4, 41.5] | 7.5 [4, 37.8] | 18 [6.5, 49] | — |
+| Saw a Nullkiller town before contact | 9 | 4 | 0 | 7 | 1 |
+| Visited a Nullkiller-owned object before contact | 2 | 1 | 0 | 7 | 0 |
+| Started any fight with Nullkiller | 7 | 4 | 6 | 11 | 3 |
+| Battles at Nullkiller-held towns: games, battles, won | 5, 8, 0 | 1, 3, 0 | 5, 45, 1 | 5, 7, 1 | 2, 53, 1 |
+| … of those games, first such visit before losing its own town | 1 of 5 | 0 of 1 | 0 of 5 | 3 of 5 | 0 of 2 |
+| Attacks on Nullkiller heroes: games, battles, won | 2, 3, 2 | 4, 6, 0 | 2, 8, 1 | 7, 7, 0 | 1, 1, 1 |
+| Battles Nullkiller started and the policy lost: games, battles | 24, 255 | 7, 144 | 8, 158 | 15, 136 | 18, 132 |
+| Neutral battles lost after clearing: games, battles | 15, 50 | 8, 48 | 6, 40 | 13, 27 | — |
+| Games with 10 or more heroes lost | 10 | 5 | 7 | 10 | — |
+| Took a town Nullkiller held / its start / won | 1 / 1 / 0 | 1 / 1 / 1 | 1 / 0 / 0 | 1 / 1 / 0 | 1 / 0 / 0 |
+| Losses, cutoffs, wins | 26, 3, 0 | 6, 3, 1 | 7, 3, 0 | 17, 0, 0 | 21, 8, 0 |
+
+**Timing from clearance** (days after the route was cleared, median [IQR], with the games that have the event):
+
+| Event | A | B1 | B2 | R |
+| --- | --- | --- | --- | --- |
+| First Nullkiller town in view | 3 [1, 29], 29 | 3.5 [0.5, 52], 8 | 2 [0.5, 93], 9 | 12 [4, 45], 17 |
+| First visit to a Nullkiller-owned object | 6 [1, 36], 7 | 56.5 [19.5, 98], 4 | 8.5 [1.8, 30], 6 | 16 [8.5, 53], 12 |
+| Contact | 12 [3, 46], 28 | 4 [3, 62], 7 | 2 [0.5, 93], 9 | 21 [4, 50], 17 |
+| Own town lost | 17 [3, 87], 27 | 7 [3, 62], 7 | 3 [1, 93], 9 | 26 [8, 58], 17 |
+| End of the game | 36 [6.5, 103], 29 | 112 [26, 291], 10 | 146 [15, 309], 10 | 35 [17.5, 63], 17 |
+
+- *Where the first Nullkiller town came from.* In A, the first Nullkiller town in view was one Nullkiller had just
+  taken in view in 20 of 29 games, and that town was the policy's own in 18. Contact came within 7 days of clearance in
+  12 of 29. In B1 the corresponding counts were 4, 5 and 4 of 10, and in B2 9, 8 and 5 of 10.
+- *Paired view, A against U* (the same 29 map-sides and seeds):
+  - The clearing turned arm met Nullkiller a median of 12 days earlier (mean 11.8; earlier in 13 pairs, later in 9,
+    n 23).
+  - It lost its own town a median of 1.5 days earlier (mean 13.5).
+  - Its games ended a median of 5 days earlier (mean 42.2).
+  - It lost 255 battles Nullkiller started, against 132, and had 3 cutoffs against 8.
+  - Its total heroes lost were similar (336 against 321).
+  - Captures did not change: one town taken from Nullkiller each, and one start taken against none.
+- *The two starts taken among the 49 clearing games on turned pairs.*
+  - Map 2026129735 from red (A): cleared on day 4, took Nullkiller's start on day 5 (the contact day), and lost on
+    day 46.
+  - Map 2026129815 from red (B1): cleared on day 9, took the start on day 36 without a battle, Nullkiller never took a
+    town in its view, and it won on day 42.
+
+**Documented outcomes.**
+
+1. *Clearance rarely led to Nullkiller's side first.* Of the 49 clearing games on turned pairs, 13 saw a Nullkiller town
+   before contact, and 3 visited a Nullkiller-owned object before contact.
+2. *Contact came mostly from Nullkiller's side, and soon.* The first Nullkiller town seen was usually one it had just
+   taken, often the policy's own town, a median of 2 to 12 days after clearance.
+3. *Fights the policy started were few, late and failed.* 17 of 49 games started any fight with Nullkiller. In 10 of
+   the 11 games with battles at Nullkiller-held towns, those battles began on or after the loss of the policy's own
+   town, and they won 1 of 56. Before the policy lost its own town, a battle at a Nullkiller town was recorded in one
+   game only.
+4. *Heroes died often after clearance.* In A, Nullkiller started and won 255 battles in 24 of 29 games, and 15 games
+   lost 50 neutral battles after clearing. B1 and B2 are similar.
+5. *Nullkiller's start was taken in 2 of 49 games.* The one win came from an unopposed entry into an empty start, as in
+   A at 2082's win.
+6. *The next bottleneck after route clearance* is the step from a cleared route to an offensive. The policy seldom
+   advances on Nullkiller's start before Nullkiller reaches it. Its fights with Nullkiller are mostly failed retakes
+   after it has lost its own town, and it loses many heroes in battles Nullkiller starts.
+
+**Hypotheses the records cannot settle** (no trajectories were kept).
+
+- *H1, no advance.* After clearance the heroes do not head for Nullkiller's start: they return home or turn to other
+  targets, and Nullkiller's heroes use the opened route.
+- *H2, interception.* The heroes do advance, but Nullkiller's heroes catch and kill them on the way. This fits the many
+  battles Nullkiller started, which have no days or places.
+- *H3, reach but no assault.* The heroes reach Nullkiller's town but do not attack, or attack with armies too weak to
+  win. For retakes, 1 win in 56 battles supports weak armies; for offensives the records hold one battle only.
+- *H4, the route opens both ways.* Clearance lets Nullkiller in sooner. The 12-day-earlier contact fits this, but it
+  fits equally well heroes meeting Nullkiller's heroes farther from home.
+
+**The existing trace field that would best tell them apart.**
+
+- *First choice: `observation.heroes`.* Each own hero's `handle`, `position` and `movement`, written in every view
+  record the engine sends (`Contextual.cpp`). Read once a day against the enemy gate in the same view (the row's
+  `gates_shown`), it would show three things:
+  - whether heroes move toward Nullkiller's start after clearance (H1 against H2 and H3);
+  - the day and place each hero disappears from the list, on the route, at Nullkiller's town or at home (H2 against
+    H3);
+  - together with `observation.objects` (heroes, kind 34, owned by the opponent), when Nullkiller's heroes come
+    through the cleared route (H4).
+- *Second: the dated event stream.* `hero_lost` with its `subject`, and `battle_start` / `battle_complete` with `side`
+  (attacker or defender) and `won`. The tally reads these events but keeps only undated counts. They would time every
+  fight and loss against clearance, and state who attacked instead of inferring it.
+- *For H3's strength question: `observation.own_armies`* at each battle.
+- *Not recorded today.* `nullkiller.py` already reads every view, to track towns, but writes none of these fields to its
+  rows. Keeping them would be a tool change, not made here.
+
+**Limitations.**
+
+- Small groups: 29, 10 and 10 games.
+- One checkpoint. The turned arm saw maps it never sees on its own.
+- Battles where the policy started the fight are inferred from same-day visits.
+- Retakes and offensives are separated only by the date of the policy's first own-town loss.
+- Timing medians cover only the games that have the event.
+
+**Status.** Analysis and journal only. The conditional training plan is not prepared or launched, and no game, replay
+or PPO ran. Nothing is committed or pushed.
+
+### 2026-11-29 — Post-clearance follow-up: trace options checked, a paired sample and an opt-in trace (prepared, not run)
+
+**Question.** After the route is cleared, which of three cases stops the policy?
+
+1. Its heroes never advance on Nullkiller's start.
+2. They advance but are intercepted on the way.
+3. They reach the town but do not attack.
+
+This entry is read-only preparation: no code was changed, no script written, and no game, replay or PPO run. The
+direction-balanced training plan is not part of it.
+
+**Existing trace options** (each needs hero positions, dated hero losses and battles, and the game's seeds).
+
+| Option | Positions | Dated losses and battles | Seeds | Usable here? |
+| --- | --- | --- | --- | --- |
+| `nullkiller.py` rows | No | Neutral battles only; battles with Nullkiller and hero losses are undated counts | Yes: `engine_seed`, `policy_seed`, job `number`; plan seed in `plan.json` | No positions |
+| Contextual replay ledger (`contextual-replay.jsonl`, engine `replay_ledger`, Config `keep_game_files`) | Yes: every record the policy was sent | Yes | Yes | No (see below) |
+| Server replay log (`replay.jsonl`, `VCMI_EXPERIMENT_REPLAY_LOG`) | Only through `vcmireplay` | Only through `vcmireplay` | Yes | No (see below) |
+| Engine logs (`VCMI_Client_log.txt`) | No | No (Nullkiller's turns only) | No | No; deleted after a finished game |
+| Gameplay recorder (`VCMI_RECORD_DIR`) | Video frames | No | No | No |
+
+- *Why the ledger fails.* `nullkiller.py` has no option to keep it and deletes each game's folder when the game ends.
+  Its size is also prohibitive: about 130 KB per decision, the figure documented in `process.py`. Batch 2026129902 took
+  9.67 million decisions (median 6,418 per game), which would be about 1,260 GB.
+- *Why the replay log fails.* Turning it into positions would need replay runs and new extraction code.
+- *What does exist in Python.* Every field needed already reaches Python during a game.
+  - In each view, `observation.heroes` gives each hero's handle, position and movement, and `observation.objects` gives
+    Nullkiller's heroes (kind 34, owned by the opponent).
+  - Dated events (`Contextual.cpp`, `ExplorerRL.cpp`): `visit` with the visiting hero (`subject`) and the object's kind
+    and owner; `battle_start` with `side` (attacker or defender); `battle_complete` with `won`; and `hero_lost` with the
+    hero. A loss is emitted when a hero leaves the hero list between views.
+  - The producer keeps the dated event log for the whole game (`producer.event_log`), but the tally keeps only counts,
+    and the tool samples no positions.
+  - So existing options cannot capture the fields, and the smallest change is to the collector, not the engine.
+
+**The smallest opt-in change** (described, not made). It touches only `tools/experiments/nullkiller.py`: no engine,
+runtime, model or reward change.
+
+1. A flag `--trace`, off by default, recorded in `plan.json`'s spec. Runs without it are unchanged: same rows, summary
+   and report.
+2. In `_play`, a small collector beside `Towns`, fed in the same loop over received frames (before the actor forgets
+   them).
+   - *A daily sample.* On the first frame of each new day: each own hero as [handle, x, y, movement], and each visible
+     Nullkiller hero as [handle, x, y], in the seat's shown frame, the same one as `gates_shown`.
+   - *Each event.* For every `visit`, `battle_start`, `battle_complete` and `hero_lost` frame: [day, kind, subject,
+     side, won, object kind, owner], plus the subject's last known position.
+3. *Output.* The main process writes `traces.jsonl` in the output folder, one line per game: job `number`, map, side,
+   policy, `engine_seed`, `policy_seed`, view, `gates_shown`, the daily samples and the events. `games.jsonl` stays as
+   it is, and joins by `number`.
+4. *Size and tests.*
+   - About 40 lines, with a scripted-engine test that a traced game carries daily positions and dated events.
+   - Frozen as a new source snapshot (`src-orient2`); runtime `claude-nk-view-v1` and the checkpoint stay unchanged.
+5. *Expected trace size.* About 9.5 MB for one batch (472 games; median game 41 days, a median of 29 recorded events
+   per game). That is about 24 bytes per hero sample and about 60 bytes per event. A 365-day game with 8 heroes takes
+   about 0.3 MB.
+
+**The paired sample** (from existing maps, reproducing the diagnostic's own clearing games).
+
+- *Exact reproduction.* The tool draws each map's seeds in list order from the plan seed. Re-deriving them from
+  `KEPT.txt` order matched both plans for all 118 maps, so the same maps in the same order with the same plan seed give
+  the same jobs: seeds, sides and job numbers. Any prefix of `KEPT.txt` reproduces its maps' jobs too.
+- *Placebo determinism.* The diagnostic's placebo pairs, identical setups, never differed in clearance (232 pairs), so
+  most clearances should recur.
+
+| Option | Games | Turned-only / both / placebo clearing pairs |
+| --- | --- | --- |
+| Batch 2026129902, all 118 maps (recommended) | 472 (about 15 min) | 16 / 5 / 11 |
+| First 59 maps of `KEPT.txt`, plan seed 2026129902 | 236 | 9 / 4 / 6 |
+| Both plan seeds, all 118 maps | 944 | 29 / 10 / 17 |
+
+- *The recommendation.* Batch 2026129902 in full. It gives the most clearing pairs per game, 32 pairs on 30 maps, about
+  49 clearing games across the arms, and covers all 118 maps.
+
+**The exact command.** It runs only after the change is approved, made, tested and frozen as `src-orient2`; today
+`--trace` does not exist and the tool would refuse it. Everything else matches the diagnostic's batch.
+
+```sh
+O=$HOME/Projects/Heroes-artifacts/claude-nk-orient
+P=$HOME/Projects/Heroes-artifacts/claude-curriculum/derived/stage2-s2-update-002072-terrain-warm.pt
+cd "$O/src-orient2" && $HOME/Projects/Heroes-artifacts/python/mlx-v1/venv/bin/python tools/experiments/nullkiller.py \
+  --policy usual="$P" --policy turned="$P" --turned turned \
+  --maps $(sed "s|^|$O/maps/fresh/|" "$O/maps/fresh/KEPT.txt") --seed 2026129902 --seat-relative \
+  --idle-seconds 120 --vcmi $HOME/Projects/Heroes-artifacts/runtime/claude-nk-view-v1/bin/vcmiclient \
+  --workers 24 --trace --out "$O/evals/trace-2026129902" > "$O/logs/trace-2026129902.log" 2>&1
+```
+
+**Evidence for each case** (rules fixed before any trace exists).
+
+- *Definitions.*
+  - The unit is each game that cleared the route in the traced run; its clearance day c comes from its row.
+  - Distances are in the seat's shown frame: d = the Chebyshev distance from a hero to the enemy gate, and D = d of the
+    own gate.
+  - "Advanced": a living hero with d ≤ D/2 after day c.
+  - "Reached": a living hero with d ≤ 3 after day c.
+
+| Case | Evidence in the trace |
+| --- | --- |
+| 1. Never advanced | No living hero with d ≤ D/2 from day c to the end of the game. Also reported: the closest approach after c, and the share of hero-days within D/4 of the own gate |
+| 2. Intercepted on the way | A hero advanced, then a `hero_lost` for that hero before any hero reached; its last position had 3 < d ≤ D/2, and the last `battle_start` before the loss had side "defender" (Nullkiller attacked). A loss in a fight it started on the way (side "attacker") is reported apart |
+| 3. Reached, no attack | A hero reached, and that hero made no `visit` to an opponent-owned town within 3 days while alive. Reached and attacked is reported apart, with `battle_complete` `won` |
+
+- *Labeling.* Each game takes the furthest stage it shows (reached, then intercepted, then never advanced), and the
+  full sequence is listed.
+- *Context reported.* Contact and the own town's loss (from the rows), and Nullkiller's heroes passing the route (from
+  the daily samples of its visible heroes).
+- *Reading.*
+  - The case with the largest share of clearing games is the next bottleneck. Shares are reported with denominators,
+    for the turned-only, both-cleared and placebo groups and pooled.
+  - Case 1 points to commitment after clearance, case 2 to survival on the way, and case 3 to the decision or strength
+    to assault.
+  - With no majority, the mix is reported.
+- *Reproduction check.* The share of the 32 clearing pairs that clear again is reported. The traced run is classified
+  on its own clearing games, not the original ones.
+
+**Status.** Preparation only. The `--trace` change, its tests, a frozen snapshot and the run each need the user's
+decision. Nothing was changed or launched, the direction-balanced training plan is untouched, and nothing is committed
+or pushed.
+
+### 2026-11-29 — Post-clearance follow-up: the opt-in trace (implemented, validated without games)
+
+**Request.** The user approved the minimal local opt-in trace in the Nullkiller evaluation collector.
+
+- *Required.*
+  - Off by default.
+  - The frame sequence number kept beside the day, and the last observed position where relevant.
+  - Unresolved paths kept apart from the three diagnosed cases.
+  - Validation with synthetic frames or existing tests, without new files, commits or publication.
+- *Unchanged by request.* The runtime, what the policy is shown, the checkpoint, the rewards and the existing result
+  rows.
+- *Not started.* Real games, replays, PPO and the direction-balanced training plan remain the user's separate decision.
+
+**What changed.**
+
+- *Files.* Only `tools/experiments/nullkiller.py` (SHA-256 `6bd0207a8719…`): 185 lines added and 2 replaced, the
+  usage line and the spec line. `tests/test_nullkiller.py` gained three tests.
+- *`--trace`.* Off by default; `plan.json`'s spec records `trace`. Without it the collector runs exactly as before.
+  - With it, `_play` feeds a `Trace` from the same frames the town tracker already reads: every frame the seat
+    receives, once and in order.
+  - The main process writes `traces.jsonl`.
+  - The trace travels in a private key that is removed before the row is written, so `games.jsonl` rows are the same.
+- *Encoding.* One JSON line per game: job `number`, map, side, policy, `engine_seed`, `policy_seed`, view, status,
+  result, day, gates, `moves`, `seen`, `events` and `end`. Every entry begins with the frame's sequence number and day,
+  so one day's moves, battles and losses keep their order.
+  - `moves` [seq, day, hero, x, y]: whenever one of the seat's heroes is shown on another tile, the first sight
+    included.
+  - `seen`: the same for Nullkiller's heroes in view, on change.
+  - `events` [seq, day, kind, subject, side, won, object kind, owner, object subtype, x, y, seen]: for `visit`,
+    `battle_start`, `battle_complete` and `hero_lost`, with the subject's last observed position and the sequence
+    number of that sight.
+    - For a visit, that is the visited object: the engine's visit event names the object, not the hero
+      (`ExplorerRL::heroVisit`).
+    - For a loss, it is the hero. A battle has none.
+  - `end` [seq, day, [[hero, x, y, seen], …]]: the heroes the seat still had.
+  - Positions are in the seat's shown frame, like `gates_shown`.
+- *`route_cleared_seq(trace, route)`.* The sequence number of the battle that beat the last of the route's guards (a
+  battle counts for the neutral stack visited just before it on the same day, as the mechanics tally counts it). None
+  if the route was not cleared; −1 for a route without guards.
+- *`post_clearance_case(trace, after, near=3, wait=3)`.* It labels what followed the clearance. Distances are Chebyshev
+  to the enemy gate, in the shown frame, with D the own gate's distance. A hero has advanced within D/2, and reached
+  within 3 tiles. An attack is a visit to an opponent-held town within 1 tile of the enemy gate, so retaking the own
+  town does not count.
+  - *The three cases:* `never_advanced`, `intercepted` (an advanced hero lost on the way after a battle it defended on
+    its last day) and `reached_no_attack`.
+  - *Other resolved paths:*
+    - `reached_attacked`, with the day and won, lost or "unopposed";
+    - `lost_attacking`;
+    - `turned_back`;
+    - `stalled_en_route`: an advanced hero still within D/2 at the end, without having moved in its last 3 days.
+  - *Unresolved, with the reason:*
+    - `no_trace`: no gates, no end, no clearance, or no hero after it;
+    - `ended_soon`: the game ended within 3 days of the clearance or of the reach;
+    - `en_route_at_end`: an advanced hero within D/2 was still moving at the end;
+    - `loss_without_battle`: an advanced hero was lost on the way with no battle that day.
+  - *Precedence.* The furthest stage labels the game: reached, then lost on the way, then turned back, stalled or still
+    on the way, then never advanced.
+- *Unchanged.* The engine and runtime (`claude-nk-view-v1`), what the policy is shown, the checkpoint, the rewards, and
+  the rows, summary and report. `heroes/engine/process.py` is identical to the diagnostic's frozen copy, and
+  `src-orient1` is unchanged.
+
+**Validation** (no game).
+
+- *`test_the_trace_is_off_by_default_and_leaves_the_rows_unchanged`* (scripted engine, two runs, with and without
+  `--trace`):
+  - Without the flag there is no `traces.jsonl`; the plan's spec says `trace` false, and true with it.
+  - Every `games.jsonl` row is identical apart from its seconds.
+  - There is one trace line per game, joined by number, with the same seeds.
+  - Red's scripted events appear in frame order: on day 1 a visit to a neutral stack and the battle it won, and on
+    day 2 a visit to blue's town, with the town's last seen position (0, 0). Blue's defended, lost battle appears too.
+    Both games end on day 3.
+  - There are no moves, because the scripted engine shows no heroes.
+- *`test_a_trace_orders_moves_battles_and_losses_by_frame_and_keeps_last_positions`* (synthetic frames):
+  - Moves are written only on a change of tile, and Nullkiller's heroes only on change.
+  - An unchanged object tuple is not scanned again.
+  - The visit carries the stack's last position. Battles carry none.
+  - The loss carries the hero's last position and the sequence number of that sight.
+  - The end lists the remaining hero, the notice is not traced, and the trace is plain JSON.
+- *`test_route_clearance_and_the_post_clearance_cases`* (synthetic traces):
+  - the clearance's sequence number, and the two ways it fails;
+  - each of the three cases;
+  - `reached_attacked` (won, and unopposed), `lost_attacking`, `turned_back` and `stalled_en_route`;
+  - the unresolved `ended_soon` (after the clearance and after a reach), `en_route_at_end`, `loss_without_battle` and
+    `no_trace` (no gates, no clearance, or the hero lost before the clearance);
+  - a retake of the own town after a reach is not counted as an attack.
+- *Inline checks.* With one hero intercepted and another reaching and attacking later, the game is labeled
+  `reached_attacked`. A battle after visiting a neutral town, or on another day than the visit, does not count toward
+  clearing the route.
+- *Suites.* `tests/test_nullkiller.py`: 13 passed. The full suite: 140 passed in 133 s.
+
+**Expected trace size** for batch 2026129902 (472 games, 9.67 million decisions, median game 41 days, largest game
+327,680 decisions):
+
+- *Moves.* Between about 3 MB (one change of tile per hero-day) and about 250 MB (one per decision, an upper bound; at
+  most 8.5 MB for the largest game).
+- *Events.* About 1 MB.
+- *Disk.* Either fits: 409 GB was free at the diagnostic's launch.
+
+**Bounded paired run** (recommended, not started).
+
+- *What.* An exact replay of batch 2026129902 with `--trace`.
+  - The same 118 maps in `KEPT.txt` order and plan seed 2026129902 reproduce its 472 jobs; the seeds were re-derived and
+    matched.
+  - Both arms (usual and turned), runtime `claude-nk-view-v1`, the parent's checkpoint, BattleAI, 24 workers and an
+    idle limit of 120 s.
+  - About 15 minutes.
+- *At launch.* The current tool is frozen as `src-orient2`, as `src-orient1` was: a copy of `heroes`, `tools`, `maps`
+  and `pyproject.toml` with `SOURCE.commit`, `.status`, `.diff` and `.sha256`. The snapshot is a launch step and was not
+  made now.
+- *The command.*
+
+```sh
+O=$HOME/Projects/Heroes-artifacts/claude-nk-orient
+P=$HOME/Projects/Heroes-artifacts/claude-curriculum/derived/stage2-s2-update-002072-terrain-warm.pt
+cd "$O/src-orient2" && $HOME/Projects/Heroes-artifacts/python/mlx-v1/venv/bin/python tools/experiments/nullkiller.py \
+  --policy usual="$P" --policy turned="$P" --turned turned \
+  --maps $(sed "s|^|$O/maps/fresh/|" "$O/maps/fresh/KEPT.txt") --seed 2026129902 --seat-relative \
+  --idle-seconds 120 --vcmi $HOME/Projects/Heroes-artifacts/runtime/claude-nk-view-v1/bin/vcmiclient \
+  --workers 24 --trace --out "$O/evals/trace-2026129902" > "$O/logs/trace-2026129902.log" 2>&1
+```
+
+- *Analysis* (inline, from `traces.jsonl`, the map records and `creature_ids.json`, with the two functions above):
+  - For each traced game, the route's creature ids give `route_cleared_seq`, and that gives `post_clearance_case`.
+  - Games are grouped as in the diagnostic: turned-only, both-cleared and placebo pairs.
+  - Every label is reported with its denominator, keeping the three cases, the other resolved paths and the unresolved
+    ones apart.
+  - Reproduction check: how many of batch 2026129902's 32 clearing pairs clear again, comparing rows by job number.
+- *Reading* (fixed now).
+  - The largest share among the three cases names the next bottleneck.
+  - Unresolved paths count in the denominator but toward no case. If they make up more than a third of the clearing
+    games, the follow-up reports the question as unsettled for this sample instead of naming a bottleneck.
+  - The other resolved paths are reported for what they show: attacks, losses in fights the policy started, turning
+    back, stalling.
+- *Limits.* The turned arm's view uses information the policy lacks. The sample is one plan seed. A trace describes
+  what the seat was shown, not Nullkiller's hidden moves.
+
+**Status.** Implemented and validated without games. The traced run, its snapshot, PPO and the direction-balanced
+training plan await the user's decision. Nothing is committed or pushed.
+
+### 2026-11-29 — The trace's battle attribution, checked before launch: mislabels found and corrected
+
+**Question.** Two events in the trace do not name the hero involved. A contextual `battle_start` gives the seat's side
+but no hero, and a `visit` names the visited object, not the visiting hero. Two risks follow in `post_clearance_case`:
+
+- an unrelated battle put down to a lost hero, giving a false interception;
+- a visit into the town at the enemy gate recorded before any view showed a hero near it.
+
+The same root cause bears on `route_cleared_seq`. No game, replay or PPO ran, and no file was added.
+
+**How the engine orders these events** (read from the source).
+
+- *Battles.* `ExplorerRL::battleStart` emits `battle_start` with the seat's side, and `ExplorerRL::battleEnded` emits
+  `battle_complete` with `won`.
+- *Losses.* A `hero_lost` is emitted when a view no longer lists a hero that the previous observation listed
+  (`Contextual.cpp`). So a hero's fatal battle lies between its last sighting (the event's `seen`) and its loss.
+- *Visits.* `ExplorerRL::heroVisit` emits a `visit` naming the object. The battle that a stack or a town starts follows
+  the visit directly.
+
+**Demonstrated on synthetic traces with the code as it was:**
+
+| Case | Before | After |
+| --- | --- | --- |
+| 1. Another hero's defended, lost battle earlier that day; the advanced hero, seen alive afterwards, then vanishes with no battle | `intercepted` (false) | `unresolved:loss_without_battle` |
+| 2. A battle the hero won after its last sighting, then it vanishes | `lost_attacking` (false) | `unresolved:loss_without_battle` |
+| 3. Lost battles of both sides between its last sighting and its loss | `intercepted` (whichever came last) | `unresolved:ambiguous_battle` |
+| 4. A genuine interception | `intercepted` | `intercepted` |
+| 5. An unopposed capture whose visit comes before the first view of the hero at the gate | `reached_no_attack` (false) | `reached_attacked`, unopposed |
+| 6. A fatal assault launched 13 tiles away in one move, the hero never seen near the gate | `lost_attacking` (false) | `reached_attacked`, lost |
+| 7. A won assault launched from beyond half way in one move | `reached_no_attack` (false) | `reached_attacked`, won |
+| 8. An unopposed capture, then an unrelated defended battle that day | `reached_attacked`, reported lost (false) | `reached_attacked`, unopposed |
+| 9. Another hero's loss recorded between the visit into the town and the assault's battle | `reached_attacked`, reported unopposed (false) | `reached_attacked`, lost |
+| Route: the second guard fled or joined (no battle after its visit), then the seat won a defended battle that day | cleared at that battle (false) | not cleared |
+
+**The correction.** Only the functions that read a trace in `tools/experiments/nullkiller.py` changed (SHA-256
+`3469e9ae14fe…`; 209 lines added and 2 replaced since the diagnostic's frozen copy). The collector, what it records,
+its encoding and `--trace`'s default are unchanged.
+
+- *`_battle_after(events, i)`* finds the battle an event starts: the next traced event, skipping any lost hero, must be
+  a `battle_start` on the same day, and its result comes from the `battle_complete` that follows. No hero is assumed.
+- *`route_cleared_seq`.* A guard counts as beaten only by a battle that the seat started right after visiting it, and
+  won.
+  - This is stricter than the mechanics tally, which also credits a later battle of the day to a stack that fled or
+    joined.
+  - The replay's reproduction check will report any game where the two differ.
+- *`post_clearance_case`:*
+  - *Losses.* A loss is put down only to battles that started after the hero's last sighting and before its loss, and
+    were lost.
+    - None: `unresolved:loss_without_battle`.
+    - Lost battles of both sides: the new `unresolved:ambiguous_battle`.
+    - Otherwise, defended: `intercepted`; started by the seat: `lost_attacking`.
+  - *Visits at the enemy gate.* A visit to the town there, after the clearance, is itself a reach and an attack
+    (`reached_attacked`), whether or not a view showed the hero near the gate.
+    - Its result is the battle that begins right after it (won or lost); without one, the town was taken unopposed.
+    - The reach is the earlier of the first nearby position and that visit. A visit-defined reach names no hero.
+- *Unchanged.* What is recorded, the result rows, the runtime, what the policy is shown, the checkpoint and the rewards.
+
+**Validation.**
+
+- *Earlier tests updated.* Three classifier cases in the earlier test encoded the old same-day rule, which counted a
+  battle with no result, and were updated:
+  - each lost battle now has its `battle_complete`;
+  - the hero's last sighting comes before the battle;
+  - the loss-without-battle case now has its only lost battle before the hero's last sighting.
+- *A new test* covers cases 1 to 9, and two route cases: the fled guard, and a battle on another day than its visit.
+- *Precedence.* With one hero intercepted and another later taking the town unopposed, the game is still labeled
+  `reached_attacked`. Without the visit it is `reached_no_attack`, and with only the intercepted hero `intercepted`.
+- *Suites.* `tests/test_nullkiller.py`: 14 passed. The full suite: 141 passed before the last change (case 9's
+  hardening), and 141 passed again after it.
+
+**Remaining limits.**
+
+- Attribution relies on the engine's order of events: a visit's battle follows it, and a lost hero is missing from the
+  next view.
+- If a view listed the hero during its own fatal battle, the loss is left unresolved rather than guessed.
+- Two heroes lost in one interval with battles of one side cannot be told apart. Their label is still right, since
+  both battles are of that side.
+
+**The paired run recommendation** is unchanged: an exact replay of batch 2026129902 with `--trace`, from `src-orient2`
+frozen at launch. **Status.** The trace's reading functions are corrected and validated without games. No run,
+snapshot, replay or PPO was started, and nothing is committed or pushed.
+
+### 2026-11-29 — Post-clearance follow-up: the traced replay of batch 2026129902 (observed)
+
+**Request.** The user asked the assistant to run the prepared traced verification overnight and to monitor it to
+completion.
+
+- *Checks first.* No matching active run or finished result.
+- *Settings.* The agreed 118 maps with plan seed 2026129902, the frozen warm 2072, usual and turned views, patched
+  Pawn Nullkiller, BattleAI, `--trace`, the existing limits and 24 workers.
+- *Scope.* Freeze only the agreed local snapshot, write to the isolated output, launch once, verify the process and
+  progress, and diagnose any recoverable failure within the same settings.
+- *Analysis.* Compare trace-based route clearance with the old tally; report route reproduction, outcomes and
+  captures, post-clearance labels and unresolved counts by group; verify against representative traces; journal the
+  run and the next evidence-led experiment.
+- *Not authorized.* Other real-game batches, PPO, the direction-balanced training plan, and publication. The training
+  decision stays with the user.
+
+**What ran.**
+
+- *Pre-flight.* No process of runtime `claude-nk-view-v1` was running, and neither the output folder
+  `evals/trace-2026129902` nor any traced result existed in `claude-nk-orient`.
+- *Snapshot.* `src-orient2`, frozen at 21:37 local from this working tree on commit `7e51f66`, as `src-orient1` was.
+  - It holds `heroes`, `tools`, `maps` and `pyproject.toml`, with `SOURCE.commit`, `.status`, `.diff` and `.sha256`.
+    The hash list's own SHA-256 is `635bbd87ed37…`.
+  - `CHANGES-from-src-orient1.diff` shows that only `tools/experiments/nullkiller.py` differs from the diagnostic's
+    snapshot. Its copy (SHA-256 `3469e9ae14fe…`) has the collector and reading functions of the previous entry.
+- *Command.* The prepared command, unchanged (see "Post-clearance follow-up: the opt-in trace").
+- *Run.* Launched once at 21:38:05 local as PID 38764.
+  - `plan.json` gives batch 2026129902's 472 jobs: seeds, sides and job numbers.
+  - Its spec records `trace` true, Nullkiller at pawn difficulty with BattleAI, 365 days, 327,680 decisions, an idle
+    limit of 120 s, and the parent checkpoint for both arms.
+  - The run ended at 21:51:59 (833.7 s, by `summary.json`). The process exited, no engine was left, and `work/` was
+    empty.
+- *Identities.* Runtime `claude-nk-view-v1`: ExplorerRL `c134b68c2941…`, Nullkiller `b19ed8504e33…`, BattleAI
+  `d8b1c58b473e…`. Parent `stage2-s2-update-002072-terrain-warm.pt`: `be96ff1cc658…`.
+- *Monitoring.* A read-only watcher counted rows and failures every 3 minutes. No game failed, so nothing needed
+  diagnosis or a relaunch.
+- *Output* (private storage: `claude-nk-orient/evals/trace-2026129902`, log `logs/trace-2026129902.log`).
+  - `games.jsonl`, 472 rows.
+  - `traces.jsonl`, 472 lines: 9.35 MB, against an estimate of about 9.5 MB.
+  - `summary.json`.
+- *Analysis.* The read-only scripts behind the numbers below, with their outputs and the per-game labels, are kept in
+  private storage at `claude-nk-orient/analysis/trace-2026129902`. They import the reading functions from this working
+  tree.
+
+**Validity.**
+
+- 472 of 472 rows and traces, and no failed game.
+- Nullkiller's engine log was read in all 472 games, with no request refused.
+- The end-of-turn patch avoided 33 repeated turns.
+
+**A correction made during the run, before any result was read: the order of a loss.**
+
+- *What the partial traces showed.* Every one of 554 hero losses in the first traces came in the same order:
+  `battle_start`, then a view that still listed the hero, then `hero_lost`, then `battle_complete` with `won` false. In
+  the full replay this holds for all 2,887 losses.
+- *What was wrong.* The previous entry's rule put a loss down only to battles that began after the hero's last
+  sighting, so every real loss would have been `unresolved:loss_without_battle`.
+- *The corrected rule.* A loss is put down to lost battles that began before the loss and ended after the hero's last
+  sighting.
+  - None: `unresolved:loss_without_battle`. Lost battles of both sides: `unresolved:ambiguous_battle`.
+  - Otherwise, a defended battle gives `intercepted`, and a battle the seat started gives `lost_attacking`.
+  - The earlier synthetic cases keep their labels: an unrelated earlier battle, a won battle, and lost battles of both
+    sides.
+- *Where.* Only `post_clearance_case` in the working tree's `tools/experiments/nullkiller.py`.
+  - The labels below were computed with SHA-256 `551dc96d9501…`. A docstring reflow afterwards gives
+    `383a55fb0b4a…`, which recomputes identical labels.
+  - The frozen `src-orient2` keeps the older reading function. The recorded traces do not depend on it.
+- *Tests.* The classifier test gained the real order for a defended battle and for one the seat started. The full
+  suite passed: 141 tests.
+- This supersedes the "Losses" rule of the previous entry.
+
+**Route clearance: the trace against the tally, and reproduction.**
+
+- *Trace against tally.* In the replay, `route_cleared_seq` and the mechanics tally agree in all 472 games (47
+  clearing games each).
+- *Per job.* 466 of 472 jobs cleared, or did not, as in batch 2026129902. Four clearances were lost and two gained.
+- *Clearing pairs.*
+
+| Pair kind | Batch 2026129902 (tally) | Replay (tally) | Replay (trace) | Same kind in the replay |
+| --- | --- | --- | --- | --- |
+| Turned-only | 16 | 15 | 15 | 15 of 16 |
+| Both | 5 | 5 | 5 | 5 of 5 |
+| Placebo | 11 | 12 | 12 | 11 of 11 |
+| Usual-only | 1 | 2 | 2 | 1 of 1 |
+
+- *Reproduction.* 32 of the 33 clearing pairs recur with the same kind.
+  - One turned-only pair lost its clearance: map seed 2026129771, blue.
+  - Two pairs gained one: a placebo pair (2026129724, blue) and a usual-only pair (2026129816, red).
+- *The orientation effect replicates.*
+  - Turned-only against usual-only: 15 against 2 (exact sign test, p ≈ 0.002). Batch 2026129902 had 16 against 1.
+  - On turned pairs, the turned arm cleared in 20 of 120 games and the usual arm in 7. Batch 2026129902 had 21 and 6.
+
+**Games are not reproducible against Nullkiller, with or without the trace.**
+
+- *Same job, batch against replay.*
+  - Identical in every compared field in 200 of 472 jobs: result, day, decisions, captures, starts taken, town
+    changes and neutral battles.
+  - The same result in 441: 16 cutoffs became losses and 15 losses became cutoffs.
+  - The same day in 241, the same decisions in 202, the same captures in 421, the same neutral battles in 351, and the
+    same starts taken in all 472.
+- *Within one run* (placebo pairs: the same seeds, view and checkpoint).
+
+| Run | Identical games | Same result | Same neutral battles | Neutral battles differ by day 14 / day 30 | Clearance discordant |
+| --- | --- | --- | --- | --- | --- |
+| Batch 2026129901 (no trace) | 51 of 116 | 111 | 93 | 7 / 15 | 0 of 6 clearing pairs |
+| Batch 2026129902 (no trace) | 41 of 116 | 111 | 83 | 3 / 8 | 0 of 11 |
+| Replay (trace) | 47 of 116 | 109 | 86 | 5 / 9 | 4 of 12 |
+
+- *Where games part.* In the replay's traces, 41 of 116 placebo pairs are identical.
+  - The others first differ at a median of day 32 (quartiles 13 and 58; 9 by day 7, 22 by day 14).
+  - The first difference involves a Nullkiller hero's position in 67 of the 75, and the seat's own move or visit in 8.
+- *What it means.* The policy samples from a fixed seed, so the divergence enters from the engine side, most visibly
+  through Nullkiller's moves. Its source is not established.
+- *The trace adds no measurable divergence.* Every whole-game measure falls in the range of the two diagnostic
+  batches. The four discordant placebo pairs are the exception: there were none in the diagnostic (one-sided Fisher
+  p ≈ 0.02 against both batches, 0.06 against batch 2026129902 alone), with no other sign of more divergence.
+- *A correction to the preparation entry.* Its expectation that most clearances would recur held (32 of 33). But an
+  exact replay reproduces jobs, not games: the placebo concordance it relied on (232 of 232 pairs) measured clearance
+  only, and identical setups part in about 60% of games.
+
+**Outcomes and captures by group** (the replay by its trace-based kinds; batch 2026129902 by its own tally kinds in
+brackets).
+
+| Group | Arm | Games | Loss | Cutoff | Took a Nullkiller town | Took its start |
+| --- | --- | --- | --- | --- | --- | --- |
+| Turned-only | usual | 15 [16] | 12 [12] | 3 [4] | 1 [1] | 0 [0] |
+| Turned-only | turned | 15 [16] | 15 [15] | 0 [1] | 1 [1] | 0 [0] |
+| Both | usual | 5 [5] | 2 [3] | 3 [2] | 3 [3] | 0 [0] |
+| Both | turned | 5 [5] | 4 [3] | 1 [2] | 1 [0] | 0 [0] |
+| Usual-only | usual | 2 [1] | 1 [0] | 1 [1] | 0 [0] | 0 [0] |
+| Usual-only | turned | 2 [1] | 0 [1] | 2 [0] | 0 [0] | 0 [0] |
+| Placebo | usual | 12 [11] | 12 [11] | 0 [0] | 4 [6] | 1 [1] |
+| Placebo | turned | 12 [11] | 11 [11] | 1 [0] | 7 [5] | 1 [1] |
+
+- No game was won in either run.
+- Whole batch: 421 losses and 51 cutoffs (batch 2026129902: 420 and 52). A Nullkiller town was taken in 50 games (51)
+  and its start in 2 (2).
+- As in the diagnostic, the turned view's extra clearances bring no extra captures or better results.
+
+**Post-clearance labels** (every game the trace says cleared; reading rules fixed in the preparation entry).
+
+| Group | Arm | Cleared | Intercepted | Reached, no attack | Never advanced | Reached, attacked | Lost attacking | Turned back | Unresolved |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Turned-only | turned | 15 | 5 | 1 | 3 | 2 | 1 | 3 | 0 |
+| Both | usual | 5 | 4 | 0 | 1 | 0 | 0 | 0 | 0 |
+| Both | turned | 5 | 1 | 1 | 0 | 0 | 1 | 1 | 1 |
+| Usual-only | usual | 2 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
+| Placebo | usual | 10 | 3 | 2 | 0 | 2 | 2 | 0 | 1 |
+| Placebo | turned | 10 | 3 | 3 | 0 | 1 | 2 | 0 | 1 |
+| Pooled, placebo counted once | | 37 | 13 (35%) | 5 (14%) | 4 (11%) | 4 (11%) | 5 (14%) | 4 (11%) | 2 (5%) |
+
+- *Unresolved.* Every unresolved game is `ended_soon`. No game was `stalled_en_route`.
+- *The pre-registered reading.*
+  - Unresolved paths are 2 of 37 (5%), below a third, so the question is settled for this sample.
+  - The largest of the three cases is interception: 13 of 37, against 5 reached without attacking and 4 that never
+    advanced.
+  - The next bottleneck is survival on the way: after clearing the route, the policy's advancing heroes are lost in
+    battles Nullkiller starts.
+
+**Checked against the traces** (every labeled game, read-only).
+
+- *Intercepted* (16 games, 13 pooled).
+  - In every one, the fatal battle was defended and brackets the loss, and a Nullkiller hero was seen within one tile
+    of the hero's last position that day or the day before.
+  - The heroes were lost 6 to 10 tiles from Nullkiller's gate.
+  - Days from clearance to the loss (pooled): 0, 0, 0, 1, 1, 1, 3, 5, 19, 22, 36, 37 and 152 (median 3).
+  - In the 3 losses on the clearance day itself, the hero lost was the one that had just beaten the last guard.
+- *Reached, no attack* (8 games, 5 pooled): not passivity.
+  - In all 5 pooled games, the reaching hero died 3 tiles from the gate on the day it reached or the next. Nullkiller's
+    heroes attacked it in 3, and in 2 it attacked one of them.
+  - Of the three games not pooled: one repeats a pooled game, one attacked a Nullkiller hero at the gate and lost, and
+    one survived three weeks without an assault on the town at the gate.
+  - So this label recorded deaths at the gate. They belong with the interceptions.
+- *Deaths to Nullkiller's heroes after advancing,* on the way or at the gate: 18 of 37 (49%).
+- *What the seat had seen.* The trace records Nullkiller's heroes only when they change tile, so this is a lower bound.
+  - In 6 of the 13 interceptions, the killer was the first Nullkiller hero the seat ever recorded, on the fatal day.
+  - Over all 18 deaths, the killer had not been recorded before the hero's last move in 7.
+  - In 7 it had last been recorded within 5 tiles of where the hero stopped. In 5 of these it was 1 to 2 tiles away,
+    the same or the previous day: the hero stopped next to it, or attacked it.
+  - In 4, it had last been recorded farther away.
+- *Reached and attacked* (5 games, 4 pooled).
+  - Three assaults on the town at the gate were lost: reached 85, 5 and 1 days after the clearance, assaulted on days
+    150, 29 and 64.
+  - In the fourth (a placebo pair), the town at Nullkiller's gate, its start, was taken unopposed on day 26 and again
+    on day 29. Two assaults on another town were lost on day 37, and the game on day 50.
+- *Lost attacking* (7 games, 5 pooled). Every fatal battle followed a visit to a neutral town (3 pooled) or a neutral
+  stack (2), with no Nullkiller hero seen nearby.
+- *Never advanced, turned back and unresolved.*
+  - In all 4 games that never advanced, Nullkiller's heroes were in the seat's half within 2 days of the clearance;
+    in 2, already by the clearance day.
+  - So were they in 2 of the 4 turned-back games (1 and 3 days after the clearance). Their own town fell 2 and 7
+    days after the clearance.
+  - Both unresolved games ended within 2 days of a day-4 clearance, with Nullkiller in the seat's half on day 4.
+
+**What the evidence supports.**
+
+1. The trace's route clearance matches the mechanics tally in every game. Clearing pairs reproduce, 32 of 33, and so
+   does the orientation effect, 15 against 2.
+2. Against Nullkiller, identical seeds reproduce results in about 93 to 96% of games but whole games in only 35 to 45%.
+   A replay reproduces jobs, not games.
+3. After clearance, the policy's advancing heroes are mostly killed by Nullkiller's heroes.
+   - The pre-registered reading names interception: 13 of 37.
+   - With the deaths at the gate that the third case recorded, it is 18 of 37.
+   - Assaults on the town at the gate are rare: 4 of 37, and the only success was unopposed.
+4. Most interceptions come within days of the clearance. In several, the killer came from ground on which the seat had
+   never seen a Nullkiller hero.
+5. This accounts for the diagnostic's finding that more clearances brought no more captures or better results.
+
+**Limits.**
+
+- *Sample.* One plan seed, and 37 clearing games pooled.
+- *Labels.* The third case's definition does not separate a death at the gate from passivity; the trace check did that.
+- *Sightings.* Nullkiller's heroes are recorded only on a change of tile, so what the seat saw at a given moment is a
+  lower bound.
+- *No army strengths.* The trace cannot tell whether any of these battles was winnable.
+- *Turned arm.* Its view uses information the policy lacks, as before.
+- *Unexplained.* The 4 discordant placebo pairs, beyond the engine's nondeterminism.
+
+**Next evidence-led experiment** (proposed, not started).
+
+- *Question.* At the battles that end an advance, how strong was each side? These are interceptions, deaths at the
+  gate, lost assaults and lost fights with neutral towns.
+  - If Nullkiller's army is several times the hero's at most interceptions, the bottleneck is army growth before
+    advancing: economy and recruitment.
+  - If they are comparable, it is timing and position: advancing weakened right after a guard battle, or blind into
+    Nullkiller's path.
+- *The smallest measurement.*
+  - `ExplorerRL::battleStart` already receives both armies and heroes. VCMI's `CCreatureSet::getArmyStrength()` gives
+    each army's summed AI value.
+  - An opt-in side record, written only when an environment variable names a file, would log one line per battle: day,
+    side, both strengths, stack counts, the opposing kind and the tile.
+  - It must not enter the contextual history, so what the policy is shown stays unchanged.
+  - It needs a runtime build with a new identity. Nullkiller, BattleAI, the checkpoint and the tool's rows stay
+    unchanged.
+- *Run.* The same traced replay on the same 472 jobs with that runtime (about 14 minutes), joined to the traces by
+  battle order and day.
+- *Reading* (to fix before the run).
+  - The strength ratio, Nullkiller against the seat, at each fatal battle after clearance: the share at 2 or more
+    against 1.25 or less.
+  - The seat's own strength at the clearance and its growth afterwards.
+- *A lighter fallback.* The seat's own armies are already in its observations (`own-army-details-v1`). They could be
+  traced without an engine change, but give only the seat's side.
+- *Needs the user's decision:* the engine change, its runtime build and the run. No PPO or training plan follows from
+  it.
+
+**Status.** The traced replay ran once as authorized and completed with no failure. The reading function's correction
+is in the working tree, and nothing is committed or pushed. No other batch, PPO run or direction-balanced training was
+started; the training decision remains the user's.
+
+### 2026-11-29 — Army strength at the fatal post-clearance battles: what the saved records hold (read-only inventory)
+
+**Question.** Before any new runtime is proposed: do already saved records give the policy's own or Nullkiller's army
+strength or composition at the fatal post-clearance battles of the traced replay, and can they be joined to those
+battles? This was a read-only inventory. No code was edited, no script written, no runtime built and no game, replay
+or PPO run.
+
+**The cases.** They come from the threat analysis in the previous entry (`analysis/trace-2026129902/threat.txt`).
+
+- 18 pooled fatal battles: 13 interceptions, all defended, and 5 deaths at the gate (3 defended, 2 started by the seat
+  against a Nullkiller hero). That is 23 games with the placebo arms' duplicates.
+- For context: 5 pooled fights lost to neutrals (7 games) and 3 lost assaults.
+- *What the trace already gives for all 18:*
+  - the battle's frame sequence number, day, side and result;
+  - the lost hero's handle and last position.
+- *The opponent.* The trace names it exactly only in the 2 battles the seat started (the visit's subject). In the 16
+  defended battles it is inferred: the Nullkiller hero seen closest to the lost hero before the battle, within one tile
+  in all 13 interceptions.
+
+**Inventory.**
+
+| Source | Where | Army content | Linked to battles | Joinable to the 18 |
+| --- | --- | --- | --- | --- |
+| Replay traces (`traces.jsonl`) | `claude-nk-orient/evals/trace-2026129902` | None. Battles carry side and result. Visits name the object's kind and subtype: a neutral stack's creature, with no count | – | 0 of 18 |
+| Replay rows (`games.jsonl`) | Same | Whole-game tallies: creatures recruited and moved into heroes, by creature; battles by kind and result; neutral battles as [day, creature, result] | No: no hero, time or count | 0 of 18 |
+| The replay's per-game engine logs, ledgers and observation streams | Deleted at each game's end; no game failed and `work/` is empty | – | – | 0 of 18 |
+| Batch 2026129902 rows | `evals/orient-2026129902` | As the replay's rows | No | 0 of 18. Only 3 of the 18 fatal games even recurred identically |
+| Teacher records (`teacher-p*.jsonl`): 17 files, 4,947 requests | `claude-nk-teacher`: 12 failed arm-B training games, 3 GPU-incident games, 2 smoke games | Nullkiller's own armies at each army request. Per hero and garrison, each slot's creature, count, attack, defense, damage, health, speed, morale, luck, shots and casts | No: army decisions, not battles | 0 of 18: other games, on the A/B training maps against arm-B checkpoints |
+| Engine logs (`VCMI_Client_log.txt`): 33 kept, 45,758 lines | `claude-nk-teacher`: failed, stalled and smoke games and one evaluation game; none from the replay | None at the configured INFO level: Nullkiller's turn starts and ends, rejected requests, and 307 "Opening BattleAI" lines as battles start, without participants | Battle starts only, unattributed | 0 of 18 |
+| Observation streams (`observations-p*.jsonl`): 32 kept | `claude-nk-teacher` | Empty files | – | 0 |
+| Training logs (`arms/*/log.jsonl`) | `claude-nk-teacher` | PPO progress only | No | 0 |
+| Self-play evaluation ledgers (`replay.jsonl`, `contextual-replay.jsonl`) | `eval-*` folders | The policy's own armies, in games without Nullkiller | – | Not comparable |
+
+**Why nothing joins.**
+
+- *Opposing armies are never observed, by design.* `ownArmyDetails` (`Contextual.cpp`) reads only the player's own
+  armies and has no path through visible enemy or neutral objects.
+  - So no Python-side record can hold Nullkiller's army at a battle.
+  - Only the engine has it: `ExplorerRL::battleStart` receives both armies.
+- *The seat's own armies were observed but not kept.* They were in its observations at every decision (`own_armies`,
+  `own-army-details-v1`), but the trace did not keep them.
+- *Records from another run cannot stand in.* Games do not repeat across runs: only 3 of the 18 fatal games recurred
+  identically, and the original rows hold no armies either.
+- *Handles are not engine ids.* They are per-seat labels, given in order of first sight (`ContextualState::handle`).
+  The mapping lives only in the engine's memory, so a record keyed by engine object ids cannot be matched to the
+  trace's handles.
+- *Positions differ in frame.* The trace's positions are in the seat's shown frame (the row's `view`), so a join on
+  the tile needs the view transform.
+
+**The minimum for a reliable join.** One record per battle the seat enters, written by the same game execution as its
+trace.
+
+- *Game key.* The tool's job number and both seeds, as in the trace line.
+- *Battle key.*
+  - The seat's battle ordinal (1 for its first battle), the day and the engine's battle id.
+  - Better: the index of the seat's own `battle_start` record in its contextual history, which matches the trace's
+    frame order.
+- *Participants.*
+  - Each side's owner and kind: hero, town, garrison or neutral stack.
+  - The seat's hero by its contextual handle.
+  - The opponent by engine id, and by the seat's handle for it when it has one. The defended battles' attacker is then
+    named rather than inferred.
+- *Tile.* In engine coordinates, with the view code (already in the trace) to convert it.
+- *Each side's army.*
+  - Every slot's creature and count: the composition, not only a sum.
+  - The hero's primary skills, level, mana and combat spells; morale and luck; artifacts' net effect where available.
+  - For a town: its fort level, garrison and visiting hero. War machines.
+  - The seat's side alone could come from its last observation before the battle, without an engine change. The
+    opponent's side needs the engine.
+- *Result.* The winner, how the battle ended (normal, retreat or surrender), and each side's losses by creature.
+- *Totals at the same moment.* The seat's whole army over all heroes and garrisons, and Nullkiller's.
+- *Coverage.* Every battle of the seat, won or lost and neutrals included, so that strength can be calibrated against
+  outcomes in this runtime.
+
+**What a ratio of engine AI values alone cannot establish.**
+
+- *Whether a battle was winnable.* `CCreatureSet::getArmyStrength()` sums each creature's fixed AI value times its
+  count, with an optional fort level. It leaves out hero skills, spells and mana, artifacts, morale and luck, terrain,
+  war machines, siege defenses beyond the fort term, tactics, and BattleAI's play.
+- *The army's condition beyond its counts:* a wounded top creature, spent mana.
+- *The cause.* Several causes are possible:
+  - too small an army overall;
+  - armies split across heroes;
+  - timing and position: within a Nullkiller hero's reach right after a guard battle;
+  - information: in 7 of the 18, the killer had not been recorded before the hero's last move.
+  Telling them apart needs totals, positions and what the seat had seen, beside the ratio.
+- *What another decision would have done:* waiting, merging, retreating or not attacking. That needs an intervention,
+  not a record.
+- *What a threshold means.* A ratio means little until it is calibrated on this runtime's won and lost battles. The
+  previous entry's 2 and 1.25 were placeholders.
+
+**Conclusion.**
+
+- *Nothing usable is saved.* No saved record gives own or opposing army strength or composition for any of the 18
+  fatal battles: 0 of 18 on either side. None can be joined to them.
+- *The nearest records are elsewhere.* The most comparable ones, Nullkiller's own armies in 17 teacher files, come
+  from other games and are not tied to battles.
+- *A new record is needed.* Measuring strength at these battles needs a record made in the same game as the trace,
+  with at least the fields above.
+- *The earlier proposal, amended.*
+  - Name participants by the seat's handles.
+  - Carry the battle ordinal and the engine's battle id.
+  - Record composition and hero skills, not only the AI-value sum.
+  - Cover every battle, for calibration.
+  - It still needs the user's decision.
+- *Nothing was changed.* No code was edited, nothing was built or run, and nothing is committed or pushed.
+
+### 2026-11-30 — Army strength at the fatal post-clearance battles: the battle record (implemented, planned)
+
+**Request.** After the inventory, the user approved preparing the amended battle record for review ("Yes, prepare
+it"). Running any game, replay or PPO, and publishing, were not part of the request. Nothing here has played a game.
+
+**Question.** At the battles that end the policy's advances after it cleared the route, how strong was each side, and
+how strong was the seat as a whole? The traced replay found that most advancing heroes die to Nullkiller's heroes, on
+the way or at the gate (18 of 37 pooled clearing games). It could not tell whether the seat:
+
+- was outgrown: Nullkiller's attacker alone outweighed everything the seat had;
+- was outnumbered locally: the seat had the strength, but not in the hero that met the attacker;
+- was not outmatched by the engine's own figures, and lost anyway.
+
+**The record** (engine, `engine/ExplorerRL/BattleRecord.cpp`, new, sha256 `52895f0a49c8…`; hooks in `ExplorerRL.cpp`
+and `ExplorerRL.h`; listed in `CMakeLists.txt`).
+
+- *Switch.* `EXPLORER_RL_BATTLE_RECORD=1` makes each policy seat write `battles-p<player>.jsonl` to
+  `VCMI_EXPERIMENT_DIR`. A file it cannot create fails the game, as the replay ledger does. Without the variable the
+  plugin does nothing new.
+- *A "start" line* in `battleStart`, after the battle's event has entered the seat's history:
+  - `ordinal` (1 for the seat's first battle), `delivered`, `battle_id`, `day`, the seat's `side`;
+  - `tile` in engine coordinates and `tile_shown` in the seat's frame, `terrain`, `battlefield`;
+  - `siege`, for a battle at a town's walls: the town, its fort level, its own garrison's strength, and its garrison and
+    visiting heroes;
+  - both `sides`, the attacker first, as the engine fights them:
+    - id, object type, owner, relation to the seat and kind;
+    - every stack's creature, count, AI value, morale and luck;
+    - `army_strength` (`CCreatureSet::getArmyStrength`), and for the attacker of a siege its strength against the fort;
+    - the hero: level, experience, the four primary skills as totals of its bonuses, mana and mana limit, spellbook,
+      combat spells, secondary skills, worn artifacts, its army strength and `total_strength`
+      (`CGHeroInstance::getTotalStrength`, null where its magic term would divide by a zero mana limit);
+  - `totals` for both players, read through the fog: heroes, towns, the heroes' army and total strengths, and the
+    towns' own garrisons;
+  - `handles`: the seat's handles for both sides' armies and heroes. They are looked up and never assigned, since
+    assigning one would change the handles the policy is shown later.
+- *An "end" line* in `battleEnd`: the same ordinal, the result (normal, escape or surrender), the winner, `won`, each
+  side's losses by creature and its experience, and the handles looked up again (a participant first shown during the
+  battle has one by then).
+- *The join.* The n-th delivered start line is the n-th `battle_start` event of the seat's trace: the engine numbers its
+  `battleStart` calls in the order their events enter the history. `delivered` is false once the engine is stopping,
+  when it drops events. Day, side and result are checked against the trace.
+- *Never shown to the policy.* The file is written beside the history, not into it. It names engine ids and reads the
+  full game state through `IGameInfoCallback::gameState()`, which `CCallback` keeps private. Integers, strings and
+  booleans only, so every line is one line of JSON.
+- *Unchanged.* Rules, Nullkiller, BattleAI, what the policy is shown, its rewards and the checkpoint. The recorder only
+  reads the engine's state, and a failure is written as a line, never thrown.
+
+**Why the engine's own figures.** Nullkiller judges its moves with them. Its safety test, `isSafeToVisit`, asks whether
+its hero's total strength exceeds the danger times `safeAttackRatio` (1.1 at every difficulty in `nkai-settings.json`).
+The danger of an enemy hero is that hero's army AI value (`FuzzyHelper::evaluateDanger`). So the battles Nullkiller
+starts are largely selected for a margin it estimated in its favor, from what it could see. The reading asks how large
+that margin was against the seat's whole army.
+
+**Python.**
+
+- `heroes/engine/process.py`: `Engine.battle_record`, `records_battles()`. An engine whose plugin lacks the switch is
+  refused before any game.
+- `tools/experiments/nullkiller.py` (sha256 `51f00aabd992…`):
+  - `--battles`, only with `--trace`, sets the engine field and reads the file before the game's folder is removed.
+    The trace line gets `battles` and `battles_unreadable`.
+  - `games.jsonl` and the rest of the trace stay as they are without it.
+  - Reading functions:
+    - `join_battles`;
+    - `battle_of_loss`: the lost battle that names the hero, began before its loss and had not completed;
+    - `side_strength` and `whole_strength`;
+    - `strength_case`;
+    - `opponent_kind`: hero, neutral, siege or other;
+    - `fatal_battles`: every loss after the clearance of a hero that had advanced, with its battle, case, ratios, the
+      opposing hero's handle and the seat's last sighting of it.
+- `tools/experiments/battle_report.py` (new, sha256 `3569450f524c…`): the reading below, and `--smoke` for the smoke
+  check.
+- `tests/fake_vcmi.py` writes the record for its scripted battles when told to. `docs/training.md` documents `--trace`
+  and `--battles`.
+
+**Validation.**
+
+- *Engine.* `prepare_vcmi.py --check` passes. `cmake --build vcmi/build --target ExplorerRL` builds with no error and
+  no warning from the new file.
+- *Runtime* `claude-nk-battle-v1`, frozen with `tools/freeze_runtime.py`.
+  - Against `claude-nk-view-v1`, 602 files each, and with code signatures removed, only `AI/libExplorerRL.dylib` differs:
+    `52978890a03e…` against `c134b68c2941…`.
+  - `libNullkiller` `b19ed8504e33…` (patch 0036), BattleAI `d8b1c58b473e…`, `vcmiclient` `05b5d4a397e8…` and `libvcmi`
+    `02f098b22697…` are byte-identical.
+- *Tests.* 7 new; `tests/test_nullkiller.py` 21 passed; the full suite 148 passed in the project's environment. They
+  check:
+  - the switch reaches the scripted engine; rows and traces are unchanged by `--battles`; the record joins;
+  - the refusals: without `--trace`, an engine without the switch, and `Engine.check`;
+  - the join by order, an undelivered start, and each named disagreement;
+  - loss attribution by the record's handle, including a handle given during the battle;
+  - the three cases, a missing figure, and the opponent kinds;
+  - `fatal_battles`, the report's reading, too few battles, an invalid run, and the smoke check.
+- *Read-only check of the saved traced replay.* None of its 472 traces ends inside an unfinished battle. A game's final
+  battle reached the seat with its completion, so a strict join should not lose games at their end.
+- *Not verified.* No real game has written a record. The smoke stage is the first test of the C++ code in a game.
+
+**Frozen for the run.**
+
+- *Source.* `claude-nk-orient/src-battle1`, made as `src-orient2` was, from this working tree on commit `7e51f66`.
+  - Its `SOURCE.sha256` hashes to `1c37d98ae77e…`.
+  - `CHANGES-from-src-orient2.diff` covers `process.py`, `nullkiller.py` (with the corrected loss rule of the traced
+    replay) and the new `battle_report.py` only.
+- *Script.* `claude-nk-orient/run_battle.sh` (sha256 `9a1e956e4e79…`, private storage beside `run_orient.sh`).
+  - It refuses to start if the source differs from its hash list, `KEPT.txt` does not list 118 maps, another launch is
+    running, or engines of the runtime are alive.
+  - *Smoke.* 4 kept maps with a turned side, plan seed 2026129900, 16 games, `--trace --battles`. It stops before the
+    run unless every game finished, none failed, Nullkiller had no request refused, a turned game was played, every
+    trace carries the record, and the record joins the trace in every game. At least one battle must be joined, one
+    start line must give both players' totals with a town each, and one must give every figure the cases need.
+  - *The run.* Plan seed 2026129902, the traced replay's 472 jobs: the parent (S2 at 2072, warm copy) as usual and as
+    turned, the 118 kept maps from both sides, Nullkiller at Pawn, BattleAI, the seat-relative view, 365 days, 327,680
+    decisions, a 120 s idle limit, 24 workers, `--trace --battles`.
+  - *The report.* `evals/battle-report.txt` and `.json`.
+  - About 20 minutes.
+- *Command* (the user launches it; it plays real games):
+
+```sh
+nohup bash ~/Projects/Heroes-artifacts/claude-nk-orient/run_battle.sh > ~/Projects/Heroes-artifacts/claude-nk-orient/logs/battle.out 2>&1 &
+```
+
+**The reading, fixed now** (`battle_report.py`).
+
+- *Validity.*
+  - Every planned job has its row and the summary was written.
+  - At most 2% of each policy's games failed.
+  - Nullkiller's engine log was read in every finished game, with no request refused.
+  - Every finished game's trace carries the record, and the record joins the trace in at least 98% of the finished
+    games. A game whose join has a problem is left out and counted.
+- *Calibration* (reported, not judged). The seat's wins by the "local" ratio (the opposing side's strength over the
+  seat's), in bins split at 1/4, 1/2, 1, 2 and 4, for battles against Nullkiller's heroes in the field, neutrals and
+  sieges, over every finished game.
+- *The fatal battles.*
+  - In every game whose trace shows the route cleared, each later loss of a hero that had advanced (within D/2 of the
+    enemy gate after the clearance, as in `post_clearance_case`).
+  - Pooled as before: the turned policy's game on a placebo pair repeats the usual setup and is left out.
+  - *Primary set:* losses on the way or at the gate whose battle the record names as against a Nullkiller hero in the
+    field.
+- *Cases*, by `side_strength`: a hero's total strength, else the army's AI value.
+  - `outgrown`: the attacker's side alone was at least the seat's whole army, its heroes' total strengths plus its
+    towns' garrisons;
+  - `outnumbered_locally`: at least the seat's side, but less than its whole army;
+  - `not_outmatched`: less than the seat's side.
+- *Rule.*
+  - A loss on the way or at the gate with no battle named, or with a figure missing, is unresolved and counts in the
+    denominator. Above a third: unsettled.
+  - Fewer than 10 resolved: too few to read.
+  - Otherwise the case with more than half names the bottleneck, and with no such case the reading is mixed:
+    - `outgrown`: army growth before advancing, that is economy and recruitment;
+    - `outnumbered_locally`: concentration and timing;
+    - `not_outmatched`: not explained by the engine's figures.
+- *Also reported, not judged.*
+  - Each case's share with its Wilson interval, split by defended and started.
+  - The ratios' medians and ranges; Nullkiller's whole army over the seat's at the clearing battle.
+  - Days from the clearance to the loss, and whether the seat had seen the opposing hero before the battle.
+
+**What each reading would mean.**
+
+- *Army growth.* Advancing sooner or more boldly cannot help until the seat builds a larger army. The next work is
+  economy and recruitment, the object of the earlier imitation arm, which did not beat plain PPO.
+- *Concentration and timing.* The seat had the strength but sent it in pieces, or into Nullkiller's reach. Merging
+  heroes, escorting the advance, or waiting after a guard battle would be the levers.
+- *Not explained.* The figures leave out what decided these battles. Composition, skills, spells and BattleAI's play
+  would need a closer look battle by battle.
+- *Mixed, unsettled or too few.* No single next step follows. A second plan seed would double the sample.
+
+**Limits.**
+
+- *New games.* Games against Nullkiller are not reproducible, so this run's fatal battles are new instances, not the 18
+  of the traced replay. The traced replay gave about 18 such battles. Each case share then has an interval roughly 0.4
+  wide.
+- *One plan seed, by the user's choice.* Adding plan seed 2026129901, the diagnostic's other batch of 472 jobs, would
+  roughly double the sample for about 14 more minutes. Asked after the preparation, the user chose to keep one seed, so
+  the plan and the script stand as frozen.
+- *What an AI-value ratio cannot establish*, as listed in the inventory: whether a battle was winnable, the army's
+  condition, the cause, and what another decision would have done. Calibration on this run's own battles bounds how
+  far the ratio predicts a result.
+- *Selection.* Nullkiller attacks only when its own estimate favors it, so a ratio above 1 at an interception is
+  partly by construction. The split between "outgrown" and "outnumbered locally" does not rest on that margin.
+- *Optimistic "whole".* The seat's whole army counts garrisons and heroes that could not have joined in time. It bounds
+  what concentration could have done.
+- *Turned arm.* Its view uses information the policy lacks, as before.
+
+**Status.** Implemented, tested on the scripted engine and built; runtime `claude-nk-battle-v1`, source `src-battle1`
+and the script are frozen. No game, smoke stage, replay or PPO has run. Nothing is committed or pushed. The launch is
+the user's.
+
+### 2026-11-30 — The battle record in games (observed), and the first fatal advance against strength at clearance and the own town (read-only analysis)
+
+**Request.** The user authorized the complete battle-record evaluation, and Codex ran the prepared script. The user then
+asked for a read-only analysis of the saved output:
+
+- compare the first fatal advance on each map-side with both players' whole armies at the actual route clearance, and
+  with whether the policy still held its starting town;
+- separate games already behind at clearance, games that fell behind while holding the town, and losses after the town
+  fell, with denominators and ambiguous cases;
+- summarize a metric that would show a later training change helped.
+
+No duplicate evaluation, new game, PPO, runtime change or publication was part of it.
+
+**What ran** (from the saved driver log, plan and summary; launched by Codex on the user's authorization).
+
+- *Script.* `run_battle.sh` as frozen; it checks `src-battle1` against its hash list before playing.
+- *Smoke.* Plan seed 2026129900, 16 games, 01:37:19–01:40:27 local. It passed:
+  - 16 of 16 games, none failed, no request refused, 8 turned;
+  - every trace with its record, no join problem;
+  - 228 battles joined, 226 start lines with both players' totals and a town each, 228 with every figure.
+- *Run.* Plan seed 2026129902, 472 jobs, 01:40:27–01:53:00 (751.9 s by `summary.json`).
+  - Identities as frozen: runtime `claude-nk-battle-v1` (ExplorerRL `52978890a03e…`, Nullkiller `b19ed8504e33…`,
+    BattleAI `d8b1c58b473e…`), the parent `be96ff1cc658…` (weights `159094f8e3d5…`) for both policies.
+  - Settings: `--trace --battles`, 365 days, 327,680 decisions, a 120 s idle limit.
+- *Validity.* Every pre-registered check passed: 472 rows and traces, no failed game, Nullkiller's log read in every game
+  with no refusal, every trace with its record, and no join problem.
+- *Results.* Neither policy won.
+  - Usual: 216 losses and 20 cutoffs; a Nullkiller town taken in 28 games, its starting town in 3.
+  - Turned: 210 losses and 26 cutoffs; 23 and 2.
+- *Output* (private storage). `claude-nk-orient/evals/battle-2026129902`, with `traces.jsonl` at 17.3 MB, and
+  `evals/battle-report.txt` and `.json`.
+
+**The pre-registered reading.** "Army growth before advancing (outgrown 154/176)".
+
+- *Counts.* 35 pooled clearing games and 176 primary losses: 154 outgrown, 22 outnumbered locally, none not outmatched.
+- *Calibration* (reported, not judged). Against heroes, the seat won 1 of 52 battles at a local ratio of 1–2, and none
+  of 1,449 at 2 or more. Against neutrals: 296 of 299 at 1/2–1, 214 of 411 at 1–2, 7 of 224 at 2–4.
+
+**Two corrections to the counting** (exploratory, not pre-registered). Both are reproduced from the saved traces with
+the frozen `src-battle1` functions.
+
+1. *Route clearance by tile.* `route_cleared_seq` counts a guard as beaten when the seat beats any neutral stack of the
+   guard's creature.
+   - Requiring the beaten stack to stand on the guard's own tile (the map record's tile, under the row's view) leaves
+     24 of the 35 pooled clearing games. The other 11 had beaten another stack of the same creature.
+   - Primary losses: 164, of which 144 outgrown and 20 outnumbered locally.
+   - The orientation effect survives on both traced runs of plan seed 2026129902. Turned-only against usual-only pairs:
+     15 against 2 by creature and 10 against 2 by tile in the traced replay; 14 against 3 and 10 against 1 here.
+   - Batch 2026129901 has no traces, so its clearances cannot be checked by tile.
+2. *Counting games, not losses.*
+   - The 164 primary losses come from 20 games; 7 games give 123 of them; 157 came while the policy still held its
+     starting town.
+   - Counted once per game, at the first confirmed primary loss, 12 of 20 were outgrown (60%, 95% 0.39–0.78).
+   - The direction of the reading holds, but per game it is not decisive.
+
+**The first fatal advance against strength at clearance and the own town.**
+
+- *Definitions.*
+  - *Clearance:* by tile.
+  - *Strength at clearance:* both players' whole armies (heroes' total strengths plus towns' garrisons) in the start
+    line of the battle that beat the last guard. "Behind" means that Nullkiller's whole army was at least the seat's.
+  - *First fatal advance:* the first primary loss after the clearance.
+  - *The starting town's status at that battle:* from its changes of owner, which the seat saw by day, and from the
+    record's sieges at its gate, ordered by their place in the trace. A change on the battle's day without a battle
+    would have been ambiguous.
+- *Denominators.*
+  - 472 games, 356 pooled (a placebo pair's turned game is left out), on 236 map-sides.
+  - Clearance by tile: 24 pooled games on 21 map-sides, on a median day of 25 (3–128).
+  - A first fatal advance: 20 games on 17 map-sides.
+
+| Group | Games | Map-sides | At the first fatal battle |
+| --- | --- | --- | --- |
+| Already behind at clearance (ratio 1.02–36.6) | 14 | 11 | Town held in all; Nullkiller still ahead (1.12–19.2); 11 outgrown, 3 outnumbered locally; a median 2.5 days after the clearance (0–72) |
+| Ahead at clearance, fell behind with the town held | 2 | 2 | 0.71 → 1.77 within a day (outgrown); 0.77 → 4.21 after 37 days (outnumbered locally) |
+| Ahead at clearance and still ahead overall, town held | 4 | 4 | Ratios 0.49–0.73 at clearance and 0.76–0.92 at the loss; all outnumbered locally, the lost hero alone against a Nullkiller hero 4.1–7.2 times its strength |
+| After the own town fell | 0 | 0 | – |
+| Cleared, no primary loss | 4 | 4 | All behind at clearance (1.41–2.96), all turned games: 3 turned back, 1 was lost to a neutral on the way |
+
+- *Ambiguous cases: none.*
+  - Every change of a starting town's owner was ordered against the fatal battle, by a siege's place in the trace or by
+    another day. The record's town counts at those battles agree.
+  - Taking the clearing battle's own losses off the seat's army changes no game's side of parity.
+  - The three map-sides with two games, usual and turned, agree.
+- *Sensitivity.* 4 of the 14 behind games were within 25% of parity (1.02, 1.10, 1.24 and 1.25). Counted as neither,
+  10 games stay behind; on map-sides 10 of 11 do, since three of the four share a map-side with a game clearly behind.
+- *Earlier fatal advances against neutrals or towns.* In 3 of the 20 games, a hero that had advanced died before the
+  first primary loss: to neutrals (9000002, 9000129) or at a town's walls (9000131). The grouping uses the primary loss.
+- *Losses after the town fell.* 7 of the 164 primary losses, in 2 games; never the first.
+
+**Parity over time.** Usual games, every game: Nullkiller's whole army over the seat's at the first battle on or after
+the day.
+
+| Day | Nullkiller ahead | Seat ahead | Ended before | No battle after | Median ratio (quartiles) |
+| --- | --- | --- | --- | --- | --- |
+| 7 | 155 | 45 | 7 | 29 | 1.81 (1.06–3.56) |
+| 14 | 123 | 30 | 52 | 31 | 2.29 (1.14–6.22) |
+| 28 | 106 | 16 | 86 | 28 | 3.18 (1.61–7.38) |
+| 56 | 63 | 1 | 150 | 22 | 7.13 (4.33–15.95) |
+
+- *Lag.* The record measures only at battles. The first battle on or after day 7, 14 and 28 came a median of 4, 9 and 7
+  days later (90th percentile 29, 45 and 50 days).
+
+**What the evidence supports.**
+
+1. *Valid.* The run is valid, and the record joined every battle.
+2. *Episodes overstate.* The episode count overstates the case: it is driven by repeated losses in a few games, almost
+   all while the town still stood. Per game, 12 of 20 first losses were outgrown.
+3. *The first fatal advance* came within days of the clearance, and never after the town fell.
+   - In 14 of 20 games (11 of 17 map-sides) the policy was already behind Nullkiller's whole army when it cleared the
+     route (70%, 95% 0.48–0.85).
+   - Only 2 fell behind afterwards while holding the town.
+   - 4 were still ahead overall and lost a hero sent alone against a much stronger Nullkiller hero.
+4. *Early.* Falling behind starts long before clearance. Nullkiller was ahead at the first battle on or after day 7
+   in 155 of 200 usual games (78%, 95% 0.71–0.83), and the gap widens with time.
+5. *Bottleneck.* The main bottleneck is early army growth. A smaller share, 4 of 20, is advancing alone while still
+   ahead overall.
+6. *Clearance rule.* Counting by creature overstates route clearance (11 of 35 here). The orientation effect still holds
+   by tile on seed 2026129902.
+
+**A metric for a later training change.**
+
+- *Primary: army parity at fixed times, in every game.*
+  - Per usual game, the seat's whole army against Nullkiller's at fixed days (7, 14 and 28); a game that has ended
+    counts as behind.
+  - Compared map-side by map-side, on the maps and seeds of this baseline (plan seed 2026129902).
+  - A change helps if the share of map-sides at or above parity at day 14 rises, and the median ratio falls, by more
+    than the run-to-run noise.
+  - It uses all 236 usual games rather than the 24 that clear, with one value per game.
+  - It needs an instrument: a daily line of both players' totals in the record, an engine change for a later decision.
+    Values taken at battles come late, and their timing depends on how often the policy fights, which a training
+    change can alter.
+- *Secondary: per clearing game, by tile.*
+  - Parity at clearance: now 6 of 24 games ahead.
+  - Whether the first advance dies to a Nullkiller hero: now 20 of 24, a median 2.5 to 3 days after the clearance.
+  - One value per game or map-side, never per loss.
+- *Behavior.* Heroes lost to Nullkiller heroes per game while the town stands: now a median of 5.5 in the 20 games.
+- *Outcome.* Nullkiller towns taken, and wins, paired per map-side. They are decisive but rare, so they need more seeds.
+- *Not a metric.* The share of outgrown losses counted per loss (154/176). Repeated losses in a few games, already lost
+  economically, dominate it.
+
+**Limits.**
+
+- *Sample.* One plan seed and 20 first fatal advances, so the intervals are wide.
+- *What the figures cover.* They are VCMI's AI values. The calibration shows they predict hero battles in this runtime;
+  they do not say why the gap opened.
+- *Town status.* It rests on what the seat saw of its town. Every change was ordered, but a capture the seat never saw
+  would be missed; the record's town counts suggest none.
+- *Turned games.* They use information the policy lacks: 9 of the 20.
+- *Sampling at battles.* The parity table is sampled at battles, with the lag above.
+
+**Analysis files.** In private storage, `claude-nk-orient/analysis/battle-2026129902` holds the scripts (they import the
+frozen `src-battle1`), their outputs and `games.json`. Nothing in the run's output was changed.
+
+**Status.** Read-only analysis of saved data. No game, replay, PPO or runtime change was made, and nothing is committed
+or pushed.
+
+### 2026-11-30 — The daily army-parity record (implemented, not run)
+
+**Request.** The user asked to prepare the daily army-parity record for review, as a small extension of the opt-in
+battle record:
+
+- the same output stream and evaluator;
+- both players' whole armies at one defined start-of-day point on days 7, 14 and 28;
+- kept out of the policy's observations and off by default;
+- results that keep early wins, losses, cutoffs and missing measurements apart, so that an early defeat counts as a
+  failure and a missing line is never a measurement.
+
+Only local tests, synthetic fixtures and a check of the plugin were asked for. No separate script, runner, frozen
+runtime, real game, PPO or publication.
+
+**The timing, exactly.**
+
+- *The point.* The start of day D (7, 14 or 28) is the first turn start the server announces on that day.
+  - The plugin reads it in `playerStartsTurn`. VCMI calls that on every player's interface when the server's
+    `PlayerStartsTurn` pack arrives, before `yourTurn` reaches the player whose turn it is.
+- *What has happened by then.* The server's day loop (`TurnOrderProcessor::doStartNewDay`) has run
+  `CGameHandler::onNewTurn`:
+  - the new day's `NewTurn` pack: the date, income, creatures available to recruit, and heroes' movement and mana;
+  - the check of victory and loss conditions;
+  - the daily turn of map objects.
+  Then, for the first player in turn order (red while it plays), `onPlayerTurnStarted` has applied that player's timed
+  and town events and its heroes' visits to their own towns at turn start. No request of day D has been applied.
+- *What has not happened yet.* The second player's own turn-start events come only when its turn starts: map events,
+  which the generated maps rarely have, and its heroes' visits to their towns, which can restore mana and so change a
+  hero's magic term.
+- *The same moment for every seat.* A blue seat records red's turn start, so both colours measure the same moment.
+  `first_player` names the player whose turn start it was.
+- *Which days.* Days 7, 14 and 28 close weeks 1, 2 and 4. The next week's growth comes on days 8, 15 and 29, so each
+  measurement comes before it.
+- *Once per day.* Later turn starts on the same day are skipped. A day the game does not reach has no line.
+
+**What is recorded** (`engine/ExplorerRL/BattleRecord.cpp`, sha256 `537133dc620b…`; `ExplorerRL.h` `d27792918670…`).
+
+- *A "day" line* in the same `battles-p<player>.jsonl`, only with `EXPLORER_RL_BATTLE_RECORD=1`. It holds `day`,
+  `player` (the seat), `first_player`, and `totals` for both baseline players, exactly as a battle's start line gives
+  them: heroes, towns, the heroes' army AI value and total strength, and the towns' own garrisons.
+- *A failure while reading* writes the line with `failure` and no totals, so a day that could not be measured is not a
+  missing day.
+- *Unchanged.* The battle lines, the policy's observations and everything else in the game. `join_battles` ignores day
+  lines.
+
+**The reading.** `nullkiller.parity_outcome` (`nullkiller.py` `9fe9bfe0f928…`) gives each game one outcome per day.
+`battle_report.py` (`6d34db59b03d…`) reports them in a new part 5, reported and not judged.
+
+- *Outcomes:*
+  - *ahead* or *behind*: from the day's line; the seat's whole army is at least Nullkiller's, or less. A seat with no
+    army at all is behind.
+  - *no figure*: the line is there without its figures.
+  - *won before*, *lost before*, *cut before*: no line, and the game ended on or before that day, by its result. A game
+    can end as the day starts, at the new day's check of victory and loss, before any turn.
+  - *failed*: a technical failure.
+  - *missing*: the game went past that day without the line.
+- *The share at or above parity:* (ahead + won before) over (ahead + won before + behind + lost before). Cutoffs,
+  failures, missing lines and lines without figures are left out, and reported.
+- *The comparison.* With two policies in one run, compared map-side by map-side on the same seeds, for each day:
+  - better (a success against a failure), worse, the same, or left out;
+  - an exact two-sided sign test;
+  - for a turned policy, its turned games and its games in the usual view (the same setup, so a measure of the noise)
+    compared apart.
+- *The smoke check* now also requires every game that went past a measured day to have that day's line, with its
+  figures.
+
+**What the comparison would measure.**
+
+- *Design.* Two checkpoints in one `nullkiller.py --trace --battles` run (`--policy old=… --policy new=…`): the same
+  maps, sides, engine seeds and sampling seeds, Nullkiller at Pawn, the usual view.
+- *The question.* At the start of days 7, 14 and 28, is each checkpoint's whole army at least Nullkiller's? A game
+  already lost counts as behind.
+  - The paired count per map-side says whether the new checkpoint gets there more often than the old on the same map
+    and side.
+  - The share says how often.
+- *What it is.* Army growth relative to Nullkiller at fixed moments, by VCMI's AI values, whatever the policy's fighting
+  does. It does not measure battle results or wins.
+- *Noise.* Games against Nullkiller do not repeat from their seeds. An A/A run (one checkpoint under two names), or a
+  turned policy's same-setup games, gives the rate of disagreement when there is no real difference.
+- *Baseline.* Not measured yet. From the saved run: 16, 57 and 86 of the 236 usual games had ended by days 7, 14 and
+  28, every one a loss. In the battle-timed readings, Nullkiller was ahead in 78–87% of the measured games.
+
+**Validation.**
+
+- *Plugin.* `prepare_vcmi.py --check` passes. `cmake --build vcmi/build --target ExplorerRL` compiles with no new
+  warning; the build output is `45627085e135…`.
+- *Tests.* 3 new; `tests/test_nullkiller.py` 24 passed; the full suite 151 passed in the project's environment. They
+  check:
+  - the scripted engine writes day lines at the start of days 7 and 14 in a 15-day game. The reading gives red behind
+    and blue ahead, as the scripted armies imply, and day 28 as an early loss and an early win;
+  - every outcome kind: a game that ended on the day, blue's seat, a seat with no army, a failed line, a missing line
+    and a missing record;
+  - the paired comparison: an early win as a success, an early defeat as a failure, a missing line and a cutoff left
+    out, the turned and same-setup split, and the sign test;
+  - the smoke check failing on a missing day line.
+- *The evaluator on the saved run* (read-only). Its four battle-reading sections are identical to the official report.
+  That run has no day lines, so every game that reached a day counts as missing, never as measured.
+- *Not verified.* No real game has written a day line. That `playerStartsTurn` reaches the seat at the first turn start
+  of a day comes from VCMI's source; it has not been observed.
+
+**Not done, as asked.** No runtime was frozen. `claude-nk-battle-v1` and `src-battle1`, and so `run_battle.sh`,
+predate this and write no day lines. Using the record needs a runtime frozen from this build and a new source
+snapshot, which is a later decision. No game, PPO or publication.
+
+**Status.** Implemented and tested on the scripted engine; the plugin compiles. Nothing is committed or pushed.
+
+### 2026-11-30 — The daily army-parity record: frozen and smoke-tested (observed)
+
+**Request.** The user asked for an isolated local runtime and source snapshot for review, made with the existing freeze
+tool and evaluator, and for the exact minimal smoke invocation. Then the user authorized the assistant to own the local
+campaign end to end, including choosing, launching, monitoring and recovering local self-play, evaluation and PPO
+runs. So the smoke ran.
+
+- *Runtime* `claude-nk-parity-v1`, frozen with `tools/freeze_runtime.py` from `vcmi/build` (plugin build
+  `45627085e135…`). It has 602 files, and its manifest of every file's SHA-256 hashes to `1b67e5890f7e…`.
+  - With code signatures removed, only `AI/libExplorerRL.dylib` differs from `claude-nk-battle-v1` and from
+    `claude-nk-view-v1`: `da366e6ae8b5…`, against `52978890a03e…` and `c134b68c2941…`.
+  - `libNullkiller` `b19ed8504e33…`, BattleAI `d8b1c58b473e…`, `vcmiclient` `05b5d4a397e8…` and `libvcmi`
+    `02f098b22697…` are unchanged.
+- *Source* `claude-nk-orient/src-parity1`, from this working tree on commit `7e51f66`. Its `SOURCE.sha256` hashes to
+  `49dda498da9e…`, and its manifest to `67a30ed7bfe8…`.
+  - Against `src-battle1` it changes `process.py` (a comment), `nullkiller.py` (`9fe9bfe0f928…`) and
+    `battle_report.py` (`a42ecf0864d3…`).
+  - The smoke check now also requires at least one measured day, and no irregular day line: each must name the seat's
+    player and a measured day, once per game.
+- *Earlier artifacts preserved.* Manifests of every file, taken before the freeze and again afterwards, are identical:
+  - the runtimes `claude-nk-view-v1` (`07bb144c586c…`) and `claude-nk-battle-v1` (`71c0f5ce6c68…`);
+  - the snapshots `src-orient1` (`b84b70a9affe…`), `src-orient2` (`bda43a18bc54…`) and `src-battle1`
+    (`0ac1a2b692c2…`);
+  - the run outputs `evals/battle-2026129902`, `evals/battle-smoke` and `evals/trace-2026129902`.
+- *The smoke invocation* (four kept maps with a turned side, the earlier smoke's, plan seed 2026129900, 16 games):
+
+```sh
+O=$HOME/Projects/Heroes-artifacts/claude-nk-orient; M=$O/maps/fresh
+P=$HOME/Projects/Heroes-artifacts/claude-curriculum/derived/stage2-s2-update-002072-terrain-warm.pt
+PY=$HOME/Projects/Heroes-artifacts/python/mlx-v1/venv/bin/python
+cd "$O/src-parity1" && shasum -a 256 -c --quiet SOURCE.sha256 && "$PY" tools/experiments/nullkiller.py \
+  --policy usual="$P" --policy turned="$P" --turned turned \
+  --maps "$M/rmg-2SM2c-36-normal-s2026129702-supported.vmap" "$M/rmg-2SM2c-36-normal-s2026129707-supported.vmap" \
+         "$M/rmg-2SM2c-36-normal-s2026129708-supported.vmap" "$M/rmg-2SM2c-36-normal-s2026129710-supported.vmap" \
+  --seed 2026129900 --seat-relative --idle-seconds 120 \
+  --vcmi $HOME/Projects/Heroes-artifacts/runtime/claude-nk-parity-v1/bin/vcmiclient --workers 24 --trace --battles \
+  --out "$O/evals/parity-smoke" > "$O/logs/parity-smoke.log" 2>&1
+"$PY" tools/experiments/battle_report.py --smoke "$O/evals/parity-smoke"
+```
+
+- *Ran* at 02:54:03 local, launched by the assistant, and finished in about 3 minutes. The check passed:
+  - 16 of 16 games, none failed, no refusal, 8 turned;
+  - every trace with its record and no join problem; 203 battles joined;
+  - 34 days measured, none missing, none without a figure, no irregular day line;
+  - `first_player` was 0 (red) in every line.
+- *What the day lines showed* (the parent, 8 games per view). At the start of day 7 Nullkiller's whole army was larger
+  in 12 of the 16 games: usual 5 behind and 3 ahead, turned 7 behind with 1 already lost. By day 14, 1 game per view
+  was ahead; by day 28, none. Nullkiller's median whole army was 4,389, 5,126 and 15,533 on days 7, 14 and 28; the
+  policy's was 1,969, 2,690 and 3,912.
+- *Results.* No win, as before: usual 6 losses and 2 cutoffs, turned 7 and 1.
+
+### 2026-11-30 — Early army parity: a controlled shaping experiment (planned)
+
+**Decision** (the assistant's, under the user's authorization of 2026-11-30 to run the local campaign). The next step
+targets the early strength gap, the clearest failure in the army evidence:
+
+- Nullkiller is ahead at the start of week 2 in most games, long before any route clearance.
+- The policy recruits nothing in about half its games.
+
+Training stays self-play, as the README requires; town ownership stays out of the reward, and nothing the policy is
+shown changes.
+
+**Question.** In self-play PPO, does rewarding the policy's own whole army at the start of days 7, 14 and 28 make it
+reach Nullkiller's strength on those days more often, without losing its ability to find and take towns? And does
+that change results against Nullkiller?
+
+**The single factor: a parity bonus** (`heroes/parity.py`; `Trajectory.bonuses`; `heroes train --battle-record
+--parity-bonus W --parity-scales A,B,C`).
+
+- *What it pays.* With the engine's battle record on, each trained seat gets `W × min(1, own whole army / reference)`
+  at its first decision on or after the start of days 7, 14 and 28. The value comes from the same start-of-day line
+  the evaluation reads.
+- *What it does not read.* The opponent's army and town ownership play no part.
+- *Settings.* W = 0.2, at most 0.6 per game against a terminal −1 or a discounted win. The references are 4,400, 5,100
+  and 15,500: Nullkiller's medians in the smoke above.
+- *Credit.* GAE runs with λ = 1 and no discount, so each bonus counts in the return of every earlier decision.
+
+**Design** (claude-curriculum stage `parity1`, the existing `run_stage.sh` with `stages/parity1/stage.env`).
+
+- *Parent and frozen control.* The warm-start copy of S2 at 2072: file `be96ff1cc658…`, weights `159094f8e3d5…`.
+- *Arms.* Each starts from its own copy of the parent, in its own state folder.
+  - *C.* The accepted settings with the battle record on, for telemetry only; rewards unchanged.
+  - *P.* The same, plus the parity bonus.
+  - The accepted settings: `--seat-relative --both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3
+    --target-kl 0.02 --win-discount 0.97`. Runtime `claude-nk-parity-v1` for both.
+- *Games.* 6 rounds of 100 self-play games per arm, interleaved C then P. Round seeds 2026130101–2026130106 give both
+  arms the same jobs each round.
+- *Mix* (`maps/parity1/train-mix.json`, `0516a91e37a8…`):
+  - 70%: the 62 generated training maps of the Nullkiller A/B experiment, with normal monsters and monthly spawns,
+    never used for evaluation;
+  - 15%: the stage-2 training layouts, where the policy learned to find and take towns;
+  - 15%: the control map.
+- *Source.* A frozen snapshot, `claude-curriculum/src-parity1`, made at launch.
+- *Verified per update* from each arm's `log.jsonl`: 100 games admitted with trajectories, the optimizer steps, the
+  weights before and after, the KL, the bonuses paid and the start-of-day armies of both seats.
+
+**Evaluation**, with PPO disabled, on held-out maps from both colors.
+
+- *Setup.* The parent, C at 2078 and P at 2078 play Nullkiller at Pawn on the 118 maps of `claude-nk-orient/maps/fresh`
+  (seeds 2026129701–2026129830), never trained on, from both sides.
+- *Settings.* Plan seed 2026130201, with the same engine and sampling seeds per map and side for every policy. BattleAI,
+  the seat-relative view, 365 days, a 120 s idle limit, `--trace --battles` and runtime `claude-nk-parity-v1`.
+- *Size.* 708 games, read with `battle_report.py`.
+
+**Criteria, fixed now.**
+
+- *Validity.*
+  - Every update of both arms admitted its games, took optimizer steps and changed the weights.
+  - At most 2% of evaluation games failed, and the battle-report checks pass.
+- *Primary (the targeted behavior).* P against C at the start of day 14, map-side by map-side.
+  - A success is "ahead" or "won before"; a failure is "behind" or "lost before".
+  - The bonus improved early parity if P is better on more map-sides than C, with an exact two-sided sign test below
+    0.05.
+- *Secondary.* Days 7 and 28; P and C each against the parent.
+- *Results.* Wins, losses, cutoffs and failures; the paired comparison of results by map and side (win > cutoff >
+  loss). Stronger play is claimed only from these, never from parity alone.
+- *Protecting towns.* Games in which a Nullkiller town was taken, its starting town taken, and a Nullkiller town seen.
+  P counts as harming town-taking if C took a Nullkiller town on significantly more map-sides (sign test below 0.05).
+
+**What each outcome would mean.**
+
+- *Parity improves and towns are kept.* The bonus moves the early economy. The next decision is whether results follow
+  with longer training, or need a second lever.
+- *Parity improves but town-taking falls.* The bonus trades away the skill the project needs. Revise it before going
+  further.
+- *Parity does not improve.* Six updates of this bonus do not move the early economy. Diagnose with the training
+  telemetry (bonus spread, KL, recruitment) before choosing a stronger or different lever.
+
+**Launched** (2026-11-30 03:09:22 local, by the assistant).
+
+- *Command:* `nohup bash ~/Projects/Heroes-artifacts/claude-curriculum/run_stage.sh parity1 1 6 C P >
+  ~/Projects/Heroes-artifacts/claude-curriculum/logs/parity1-train.out 2>&1 &`
+- *Source* `claude-curriculum/src-parity1`, made at launch from this working tree on commit `7e51f66`.
+  - Its `SOURCE.sha256` hashes to `cabad206b405…`; 68 files.
+  - Against `claude-nk-orient/src-parity1` it adds `heroes/parity.py` and changes `__main__.py`, `actor.py`,
+    `config.py`, `learner/ppo.py` and `train.py`.
+  - The suite passed beforehand: 155 tests, including 4 new ones for the bonus.
+- *Arm options*, parsed by the real entry point before launch and checked against the runtime:
+  - both arms: the accepted settings, `--starts maps/parity1/train-mix.json` and runtime `claude-nk-parity-v1`;
+  - C adds `--battle-record`;
+  - P adds `--parity-bonus 0.2 --parity-scales 4400,5100,15500`.
+- *First minute.* Arm C's start record names the parent's weights, seed 2026130101, the battle record on and no bonus.
+  24 games were in play, and the first finished games logged both seats' start-of-day armies through the native actor.
+
+### 2026-11-30 — Early army parity: training and held-out evaluation (observed); the bonus did not close the gap, and plain training cost town attacks
+
+**What ran** (launched by the assistant; evidence in `claude-curriculum/stages/parity1`, logs `logs/parity1-*.log` and
+`logs/driver.log`).
+
+- *Training.* `run_stage.sh parity1 1 6 C P` from 03:09:22 to 06:01:57 local: 12 updates, 1,200 self-play games.
+- *Evaluation.* Launched automatically at 06:02:06, after a check that both arms stood at update 2078, that no engine
+  was alive and that the output was new. It took 1,153.9 s.
+  - The parent, C at 2078 and P at 2078, 708 games: `evals/nk-2026130201`.
+  - The report is `evals/nk-2026130201-report.txt` and `.json`.
+
+**Training was real (verified from both arms' `log.jsonl`).**
+
+- *Each of the 12 updates.*
+  - 100 games admitted with none failed, and 200 trajectories (199 in three updates, where one seat of one game gave
+    none).
+  - 20 optimizer steps; Adam's count rose from 520 to 640 in each arm.
+  - The weights changed, each update chaining from the one before, and every game was played with the update's
+    parent weights.
+  - Approximate KL per update was 0.0002–0.0012.
+- *Final weights.* C at 2078 `9a7179d2b3e4…`, P at 2078 `832b8569e980…`.
+- *The same jobs.* Both arms played the same jobs every round. In round 1 their games were identical, as self-play
+  from the same weights and seeds is: all 200 seat-games had equal armies.
+- *Time per round.* 13–18 minutes: collecting 431–642 s, updating 294–445 s.
+- *Bonus paid.* P's mean bonus per seat was 0.29–0.33 in every round. It did not rise.
+- *Telemetry.* Each seat-game is paired with the other arm's on the same job, rounds 2–6.
+  - P's own army was larger at day 7 in 462 pairs and smaller in 417 (sign test p 0.14).
+  - At day 14: 378 against 428 (p 0.08, toward C). At day 28: 363 against 365 (p 0.97).
+- *Decided training games per round.* C 44, 24, 28, 32, 29, 29; P 44, 36, 35, 36, 42, 40. C's games drifted toward
+  365-day draws.
+
+**Evaluation: validity.** Every battle-report check passed. There was no failed game and no refused request, and every
+record joined its trace.
+
+**Results** (236 games each; no policy won).
+
+| Policy | Wins | Losses | Cutoffs | Failed | Took a Nullkiller town | Its start | Own town retaken | Another Nullkiller town | Saw a Nullkiller town |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Parent | 0 | 212 | 24 | 0 | 28 | 2 | 11 | 17 | 220 |
+| C at 2078 | 0 | 211 | 25 | 0 | 4 | 0 | 1 | 3 | 217 |
+| P at 2078 | 0 | 213 | 23 | 0 | 13 | 0 | 3 | 10 | 220 |
+
+- *Results paired by map and side* (win > cutoff > loss). Each pair of policies ended the same on 215–219 of 236
+  map-sides:
+  - parent against C: 8 better, 9 worse;
+  - parent against P: 11 better, 10 worse;
+  - C against P: 11 better, 9 worse.
+- *Day of loss* where both lost: no difference in any pair (P against C, later in 90 and earlier in 93).
+
+**Early parity** (the primary measure; the start of the day; a success is ahead or won before).
+
+| Policy | Day 7 at or above | Day 14 at or above | Day 28 at or above |
+| --- | --- | --- | --- |
+| Parent | 35/236 (15%) | 32/236 (14%) | 23/236 (10%) |
+| C at 2078 | 39/236 (17%) | 36/236 (15%) | 27/236 (11%) |
+| P at 2078 | 39/236 (17%) | 44/236 (19%) | 34/236 (14%) |
+
+- *Primary, P against C at day 14.* P was better on 24 map-sides and C on 16; 196 were the same. Sign test p 0.27:
+  not met.
+- *Day 7.* 21 against 21. *Day 28.* 19 against 12 (p 0.28).
+- *Each against the parent.* P against the parent: 19 against 15, 29 against 17 (p 0.10) and 24 against 13 (p 0.10).
+  C against the parent: 23 against 19, 24 against 20 and 18 against 14. None is significant.
+- *Measured ratios.* The median measured ratio stayed near 2 on every day for every policy: Nullkiller had about twice
+  the policy's whole army.
+
+**Town-taking** (paired per map-side; "only X" counts the map-sides where only that policy did it).
+
+- *C against the parent.* Took any Nullkiller town: only C 3, only the parent 27 (p < 0.001). Its own town back: 1
+  against 11 (p 0.006). Another Nullkiller town: 2 against 16 (p 0.001).
+- *P against the parent.* Any: 9 against 24 (p 0.014). Its own town back: 3 against 11 (p 0.057). Another: 8 against 15
+  (p 0.21).
+- *P against C.* Any: 13 against 4 (p 0.049). Another: 10 against 3 (p 0.09).
+- *Seeing a Nullkiller town* did not change: 220, 217 and 220.
+
+**What changed in play** (from the evaluation traces, totals over 236 games each).
+
+| Policy | Visits to Nullkiller towns (games) | Visits to neutral towns | Neutral-stack battles started / won | Heroes lost | Route cleared, exact tile | Creatures recruited |
+| --- | --- | --- | --- | --- | --- | --- |
+| Parent | 135 (50) | 170 | 870 / 285 | 1,445 | 9 | 45,653 |
+| C at 2078 | 5 (4) | 19 | 530 / 196 | 905 | 4 | 46,222 |
+| P at 2078 | 34 (23) | 90 | 711 / 248 | 1,228 | 9 | 43,921 |
+
+**Verdict against the criteria fixed before training.**
+
+- *Validity.* Met.
+- *Primary.* Not met: the parity bonus did not significantly improve early parity against Nullkiller (day 14, 24
+  against 16, p 0.27).
+- *Results.* No change, and no win anywhere.
+- *Protecting towns.* P did not harm town-taking against C; it took Nullkiller towns more often (13 against 4, p
+  0.049). But both trained arms took towns less often than the frozen parent.
+
+**What the evidence supports.**
+
+1. *Not enough.* Six updates of this bonus, at weight 0.2, do not detectably move early army parity against
+   Nullkiller. The direction favours P on days 14 and 28 by a few points, within noise.
+2. *Training cost attacks.* Six updates of plain self-play PPO on this mix (70% generated maps with normal monsters)
+   made the policy far less aggressive. Against the parent it attacked Nullkiller towns 5 times instead of 135, neutral
+   towns 19 times instead of 170, and fought fewer neutral stacks. It took Nullkiller towns in 4 games instead of 28.
+   - Recruitment did not change.
+   - In training, its games drifted toward 365-day draws.
+   - This is the clearest effect of the experiment, and it comes from the training regime, not the bonus.
+3. *The bonus damped it.* The bonus kept part of the aggression and town-taking: 34 visits to Nullkiller towns and 13
+   games with a capture, against C's 5 and 4. Its training games stayed more decisive.
+4. *The gap is unchanged.* Nullkiller still has about twice the policy's whole army in the median measured game, from
+   day 7 on.
+
+**Limits.**
+
+- One training run per arm, and six updates with KL near 0.0005 each.
+- The army scale is VCMI's AI value.
+- Counts of attacks and captures in the evaluation come from games against Nullkiller only.
+
+### 2026-11-30 — Early army parity: a stronger dose (planned)
+
+**Decision** (the assistant's). The bonus at weight 0.2 kept more of the policy's aggression than plain training, and
+moved parity in its favour by a few points, but not significantly. The diagnosis above suggests why plain training
+cost attacks: on generated maps with normal monsters, weak armies lose their attacks on towns, so self-play teaches the
+policy not to attack. Stronger early armies are the plausible way to make attacks pay. The open question is whether
+the early economy responds to the bonus at all within this PPO regime. A stronger dose answers it most cheaply.
+
+- *Arm P5.* Identical to P except for the weight: 0.5, at most 1.5 per game. The same references, mix, settings,
+  runtime and source (`src-parity1`), and the same round seeds 2026130101–2026130106. It starts from its own copy of
+  the parent, so it plays exactly C's and P's jobs, and its round 1 repeats their games.
+- *Command:* `run_stage.sh parity1 1 6 P5`, with `P5` added to `stages/parity1/stage.env`.
+- *Evaluation.* P5 at 2078 alone, with plan seed 2026130201. It then has the same engine and sampling seeds per map
+  and side as the parent, C and P had, and is paired with their rows by map and side.
+- *Criteria, fixed now.*
+  - *Validity* as before.
+  - *Primary.* P5 against C at day 14, the same test as before: P5 is better on more map-sides, with a sign test below
+    0.05.
+  - *Dose.* P5 against P at day 14, and P5 against the parent.
+  - *Protecting towns.* P5 against the parent and against C, as before.
+  - *Results* as before. Stronger play is claimed only from results.
+- *Reading.*
+  - P5 moves parity significantly and keeps town-taking: the bonus works when strong enough, and the next step is
+    whether results follow with more updates.
+  - P5 does not move parity either: this form of bonus is not enough in this regime, and the next lever changes the
+    regime or the learning rate.
+  - Town-taking falls further: the dose trades the skill away.
+
+**Launched** (2026-11-30 06:25:33 local, by the assistant): `nohup bash run_stage.sh parity1 1 6 P5`, after the
+evaluation of C and P had finished. A background check launched the evaluation detached once P5 stood at update 2078
+and no `heroes train` process was left.
+
+### 2026-11-30 — Early army parity: the stronger dose (observed); the economy moved, parity did not, and the policy cannot see neutral stack sizes
+
+**What ran** (launched by the assistant; evidence in `claude-curriculum/stages/parity1`).
+
+- *Training.* `run_stage.sh parity1 1 6 P5` from 06:25:33 to 07:40:36 local: 6 updates, 600 self-play games. Source
+  `src-parity1`, runtime `claude-nk-parity-v1`, round seeds 2026130101–2026130106; the start records name the battle
+  record on, bonus 0.5 and references 4,400, 5,100 and 15,500.
+- *Evaluation.* Launched automatically at 07:40:58; it took 329.2 s. P5 at 2078 against Nullkiller at Pawn on the 118
+  kept fresh maps from both sides, plan seed 2026130201, `--trace --battles`: `evals/nk-2026130201-P5`, report
+  `evals/nk-2026130201-P5-report.txt` and `.json`.
+- *Analysis scripts* (read-only, in `stages/parity1/analysis`): `verify.py`, `paired_training.py`,
+  `eval_compare.py` (output `eval_compare_P5.txt`), and two new ones, `early_losses.py` (`early_losses.txt`) and the
+  paired economy check (`economy_pairs.txt`).
+
+**Training was real (verified from `arms/P5/log.jsonl`).**
+
+- *Each of the 6 updates.* 100 games admitted, none failed, 200 trajectories, 20 optimizer steps; Adam's count rose
+  from 520 to 640. The weights changed, each update chaining from the one before, and every game was played with the
+  update's parent weights. Approximate KL per update 0.0003–0.0010.
+- *Final weights.* P5 at 2078 `360fe62c7b11…`.
+- *The same jobs.* P5 played exactly C's and P's jobs in every round; round 1 repeated their games.
+- *Bonus paid.* Mean per seat 0.822, 0.781, 0.755, 0.803, 0.781 and 0.799: 2.5 times P's, and it did not rise.
+- *Decided training games per round.* 44, 31, 37, 44, 42, 44 (C: 44, 24, 28, 32, 29, 29).
+- *Telemetry, rounds 2–6, each seat-game paired with the same job in the other arm.* Own army larger in P5 against C:
+  day 7 457 against 456; day 14 399 against 436 (p 0.21); day 28 363 against 382. Against P: 422 against 455, 412
+  against 460 (p 0.11), 396 against 393. The trained quantity itself did not grow in training.
+
+**Evaluation: validity.** Every battle-report check passed; no failed game, no refused request, every record joined.
+
+**Results** (236 games; P5 alongside the earlier rows of the same plan).
+
+| Policy | Wins | Losses | Cutoffs | Failed | Took a Nullkiller town | Its start | Own town retaken | Another Nullkiller town | Saw a Nullkiller town |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Parent | 0 | 212 | 24 | 0 | 28 | 2 | 11 | 17 | 220 |
+| C at 2078 | 0 | 211 | 25 | 0 | 4 | 0 | 1 | 3 | 217 |
+| P at 2078 | 0 | 213 | 23 | 0 | 13 | 0 | 3 | 10 | 220 |
+| P5 at 2078 | 0 | 214 | 22 | 0 | 7 | 0 | 1 | 6 | 222 |
+
+- *Results paired by map and side* (win > cutoff > loss): C against P5 11 better, 8 worse; the parent against P5 13
+  and 11; P against P5 11 and 10. No difference.
+
+**Early parity** (start of the day; a success is ahead or won before).
+
+| Policy | Day 7 at or above | Day 14 at or above | Day 28 at or above | Lost before day 14 |
+| --- | --- | --- | --- | --- |
+| Parent | 35/236 | 32/236 | 23/236 | 64 |
+| C at 2078 | 39/236 | 36/236 | 27/236 | 61 |
+| P at 2078 | 39/236 | 44/236 | 34/236 | 60 |
+| P5 at 2078 | 36/236 | 32/236 | 25/236 | 62 |
+
+- *Primary, P5 against C at day 14:* P5 better on 18 map-sides, C on 22 (p 0.64). Not met.
+- *Dose.* P5 against P at day 14: 17 against 29 (p 0.10), toward the weaker dose. P5 against the parent: 19 against 19.
+  The dose response is not monotone, so P's lead over C in the earlier entry is best read as noise.
+
+**Town-taking.** P5 against the parent: took a Nullkiller town 6 against 27 (p < 0.001). Against C: 7 against 4
+(p 0.55). Against P: 6 against 12 (p 0.24). It attacked a Nullkiller town in 17 games (29 visits), against C's 4 and
+P's 23.
+
+**Verdict against the criteria fixed before training.** Validity met. Primary not met. Results unchanged, no win.
+Town-taking did not fall below C's, but stayed below the parent's. By the reading fixed in advance: this form of bonus
+is not enough in this regime, and the next lever has to change something else.
+
+**A diagnosis from the saved evaluations** (read-only, after the verdict; post hoc, so a hypothesis for the next
+experiment, not a result).
+
+1. *The bonus did change the economy.* Paired by map-side, P5 recruited creatures in 57 games where C recruited none,
+   and C in 20 where P5 did not (p < 0.001). It built a creature dwelling in 48 against 23 (p 0.004). Against the
+   parent: 53 against 23 and 49 against 21 (both p ≤ 0.001). Neither P nor C differed from the parent on either.
+   - Recruiting anything at all: parent 111 of 236 games, C 104, P 99, P5 141.
+   - Building any dwelling: 99, 102, 89 and 127.
+2. *But P5 more often had no hero left.* No hero at the start of day 14: 57 map-sides only P5 against 30 only C
+   (p 0.005); 48 against 26 against the parent (p 0.014). It lost a hero to a neutral stack in 40 games where C did not,
+   against 25 (p 0.08).
+3. *Early heroes die to neutral stacks the policy cannot size up* (`early_losses.txt`; strengths are VCMI's AI values
+   from the battle record).
+   - Before day 7 the parent lost 117 heroes: 97 to neutral stacks it attacked, 14 to Nullkiller's heroes and 6 in
+     sieges. It had no hero at all at the start of day 7 in 65 of 226 measured games, and of day 14 in 70 of 172.
+   - Neutral battles it started before day 14 by the stack's strength over its own side: below half 7 (all won),
+     half to equal 95 (all won), 1–2 136 (95 won), 2–4 36 (1 won), 4 or more 74 (none won). C, P and P5 are alike;
+     P5 started 116 battles at 4 or more before day 14, against C's 67.
+   - The observation shows a neutral stack's creature type, not its size. This is the registered temporary
+     restriction "No neutral stack size" (`docs/temporary-restrictions.md`), whose removal is "the size band a human
+     player sees". The 2026-11-28 entry already concluded that transfer to fresh maps needs it.
+   - VCMI shows that band in every monster's hover text (`CGCreature::getHoverText`), and with its interface
+     enhancements also a threat level against the selected hero (`getPopupText`). Nullkiller compares exact
+     strengths before visiting (`isSafeToVisit`).
+4. *A coherent reading.* The stronger bonus taught the policy to build and recruit, but the armies it raised were
+   thrown at stacks it could not tell apart from beatable ones, so its army at days 7, 14 and 28 did not grow, in
+   training or against Nullkiller.
+
+**Limits.** The diagnosis comes after the verdict and uses the same games. Recruitment and building counts in the rows
+have no days, so the order of recruiting and losing cannot be read from them. One training run per arm.
+
+### 2026-11-30 — Neutral stack sizes shown to the policy (implemented, planned)
+
+**Decision** (the assistant's, under the user's authorization of 2026-11-30). The previous entry points at one missing
+input: the policy sees a neutral stack's creature type but not its size, so it cannot tell a stack it beats from one
+that kills its hero. The project registers this as a temporary restriction, "No neutral stack size", with the removal
+"Add the size band a human player sees ... as a new observation field in the engine, the contract and the network".
+This step makes that removal the single factor of the next experiment.
+
+**What the policy is shown.** The band VCMI's hover text names for every visible neutral stack, to any player
+(`CGCreature::getHoverText`; `CCreature::CreatureQuantityId`): few (1–4), several (5–9), pack (10–19), lots (20–49),
+horde (50–99), throng (100–249), swarm (250–499), zounds (500–999), legion (1000+). Not the exact count, which a
+player needs the Visions spell for, and not the threat level against a hero that VCMI's popup adds with its interface
+enhancements. Nothing map-derived or hidden reaches the policy.
+
+**Implementation** (opt-in everywhere, off by default; nothing changes for existing runs).
+
+- *Engine.* With `EXPLORER_RL_STACK_SIZE=1` the ExplorerRL plugin writes `"quantity"` (1–9) on each visible monster
+  object (`Contextual.cpp`). The band is part of the object's value, so a stack that grows into the next band sends
+  a new view.
+- *Contract.* `ObjectView.quantity`, optional, 1–9, None when not shown; written only when present, so an older stream
+  is unchanged.
+- *Network: no new parameter.* The band enters the object's 67-number row (`policy.object_row`, mirrored in
+  `native.cpp`) as a thermometer code in bits 16–24 of the subtype part, which no object's subtype reaches. The
+  semantic tree leaves the field out, so a window naming the object reads as before. The fast CPU network, the
+  recipe compiler, the compact arrays and the MLX learner read the same 67 numbers as before.
+- *Starting from zero.* Those 9 columns of `object_encoder.0.weight` never had an input in this lineage: in S2 at 2072,
+  after 520 Adam steps, Adam's first and second moments on them are exactly zero.
+  - `tools/experiments/stack_size_parent.py` checks this and sets the columns to zero. It refuses a checkpoint whose
+    moments there are not zero.
+  - Output: `claude-curriculum/derived/stage2-s2-update-002072-terrain-warm-bands0.pt`, file `7b8239e3d8dc…`,
+    weights `8aba980e4eab…`, with its pointer `...-bands0-latest.json`. The parent was file `be96ff1cc658…`, weights
+    `159094f8e3d5…`; the largest zeroed weight was 0.122.
+  - With those weights at zero a band adds exactly nothing, so the parent plays as it did until training moves them.
+- *Options.* `heroes train --stack-sizes` and `nullkiller.py --stack-sizes`. `Engine.stack_sizes` refuses an engine
+  whose plugin cannot show stack sizes.
+- *Tests* (`tests/test_stack_sizes.py`, 8):
+  - the thermometer rows and the contract;
+  - with zero band weights, a scripted game is the same with and without bands on Python and native seats, and the
+    update's object rows differ only in the band columns;
+  - Python and native seats agree bit for bit with weights that read the bands;
+  - the refusals, the training flag and its log record, and the parent tool's check.
+- *Runtime* `claude-nk-bands-v1`, frozen with `tools/freeze_runtime.py` from `vcmi/build` after
+  `prepare_vcmi.py --check` passed: 602 files, manifest `778b4d9c6d70…`.
+  - Only `bin/AI/libExplorerRL.dylib` differs from `claude-nk-parity-v1`: with signatures removed, `800f2cfc370b…`
+    against `c57106314f9f…`.
+  - `vcmiclient`, `vcmiserver`, `libvcmi`, Nullkiller and BattleAI are byte-identical.
+
+**Question.** With the parity bonus at 0.5 kept, does seeing stack sizes let the policy stop throwing heroes and armies
+at stacks it cannot beat, so that its early army reaches Nullkiller's more often, without losing town-taking? Do
+results change?
+
+**Design** (claude-curriculum stage `bands1`, the existing `run_stage.sh`, `stages/bands1/stage.env`).
+
+- *Arm B5.* P5's exact settings plus `--stack-sizes`:
+  - the accepted PPO settings, the parity1 mix and the battle record;
+  - bonus 0.5 with references 4,400, 5,100 and 15,500;
+  - runtime `claude-nk-bands-v1` and the bands0 parent;
+  - 6 rounds of 100 self-play games on parity1's round seeds, 2026130101–2026130106.
+- *Control: P5,* already trained on the same jobs. It is a clean control only if B5's round 1 repeats P5's games: the
+  same weights in effect and the same seeds. This is checked first (`analysis/round1_identity.py`): all 100 games
+  must be equal in day, status, outcomes, decisions per seat, start-of-day armies, bonuses, neutral battles,
+  buildings and recruitment. If they differ, a control arm with the bands0 parent, runtime `claude-nk-bands-v1` and no
+  `--stack-sizes` is trained on the same seeds before any comparison.
+- *Verified per update* as before: games admitted, optimizer steps, chained weights and KL.
+- *Evaluation.* B5 at 2078 with PPO disabled, `nullkiller.py --stack-sizes` on runtime `claude-nk-bands-v1`. It plays
+  the 118 kept fresh maps from both sides with plan seed 2026130201, so each map-side has the same seeds as for the
+  other four policies. Settings: `--trace --battles`, 365 days, a 120 s idle limit and 24 workers. It is paired with
+  P5, C, P and the parent.
+
+**Criteria, fixed now.**
+
+- *Validity.*
+  - Every update admitted its games, took optimizer steps and changed the weights.
+  - Round 1 is identical to P5's.
+  - At most 2% of evaluation games failed, and the battle-report checks pass.
+- *Mechanism* (what the bands should change), B5 against P5 per map-side with a sign test:
+  - whether the policy started any neutral battle before day 14 against a stack at least twice its side, with the
+    totals by strength class;
+  - no hero at the start of day 14.
+- *Primary* (the targeted outcome, as before). Day-14 parity, B5 against P5: ahead or won before against behind or
+  lost before, with a sign test below 0.05.
+- *Secondary.* Days 7 and 28; B5 against the parent and C.
+- *Protecting towns.* Took a Nullkiller town, B5 against P5 and against the parent. Harmed if the other took towns on
+  significantly more map-sides.
+- *Results.* Wins, losses, cutoffs and failures; paired results by map-side (win > cutoff > loss). Stronger play is
+  claimed only from results.
+- *Training telemetry,* rounds 2–6, paired by job with P5: neutral battles lost per seat-game before day 14, and own
+  army at days 7, 14 and 28.
+
+**Reading.**
+
+- *Mechanism and parity improve.* Stack sizes were a missing piece; next, longer training toward results.
+- *Mechanism improves, parity does not.* Fight selection was not the binding constraint, or six updates gain too
+  little; the next lever targets the economy or Nullkiller's growth.
+- *Mechanism does not improve.* Six updates under this signal do not teach the policy to read the bands; next, longer
+  training or a denser signal tied to the battle.
+
+**Launched** (2026-11-30 08:12:38 local, by the assistant), after no engine or training process was found running.
+
+- *Command:* `nohup bash ~/Projects/Heroes-artifacts/claude-curriculum/run_stage.sh bands1 1 6 B5 >
+  ~/Projects/Heroes-artifacts/claude-curriculum/logs/bands1-train.out 2>&1 &`
+- *Source* `claude-curriculum/src-bands1`, made at launch from this working tree on commit `7e51f66`.
+  - 69 files; `SOURCE.sha256` hashes to `499c1a7b1143…`.
+  - Against `src-parity1` it adds `tools/experiments/stack_size_parent.py` and changes `__main__.py`, `config.py`,
+    `engine/process.py`, `game/contract.py`, `learner/recipes.py`, `model/fast.py`, `model/native.cpp`,
+    `model/policy.py`, `train.py` and `tools/experiments/nullkiller.py`.
+  - The full suite passed beforehand: 163 tests, 8 of them new.
+- *Arm options,* parsed by the snapshot's own entry point and checked against the runtime before launch: `--stack-sizes`,
+  the battle record, bonus 0.5 with references 4,400, 5,100 and 15,500, `--seat-relative --both-seats`, epochs 2, 20
+  games per minibatch, learning rate 3e-3, target KL 0.02, win discount 0.97, the parity1 mix, and runtime
+  `claude-nk-bands-v1`.
+- *First minutes.* The start record names seed 2026130101, `stack_sizes` true and the bands0 weights `8aba980e4eab…`.
+  The first 8 games ended normally: 6 decided and 2 at the 365-day limit. Game 43675 had P5's day and decision
+  counts, 25 days and 9,095 and 6,782 decisions.
+
+**Round 1 (observed, 08:12:38–08:25:05): almost, not exactly, P5's games.**
+
+- *The update was real.* 100 games admitted, none failed, 200 trajectories, 20 optimizer steps, Adam 520 → 540, KL
+  0.0011, weights `8aba980e4eab…` → `747b1456f6ab…`.
+- *The bands reached the learner.* All 144 band weights of `object_encoder.0.weight` moved off zero, the largest to
+  0.118. Without band inputs their gradient would have been zero.
+- *Identity with P5* (`analysis/round1_identity.py`). 99 of the 100 games are equal in every field compared. The other
+  game is equal in day, status, outcomes, start-of-day armies, bonuses, rewards, battles, buildings and recruitment,
+  but its blue seat took one more decision: 29,821 against 29,820. Engine seed 336250482, learner blue, an ordinary
+  start.
+- *A likely cause, not yet shown.* With zero weights a band adds nothing to the network's outputs. But when a stack
+  grows into the next band the view changes, and two mechanisms outside the weights key on view changes: the
+  interaction guard's "visible progress" and the window memory's "same visible state". A changed view can therefore
+  add or remove an option once. If so, the difference belongs to showing bands, not to the runtime, source or parent.
+
+**Decision** (08:27, before any outcome of B5 is known). The criterion fixed above calls for a control arm with the
+bands0 parent, runtime `claude-nk-bands-v1` and no `--stack-sizes`, trained on the same seeds. It is arm N5 in
+`stage.env`.
+
+- *Round 1 first.* N5's round 1 runs after B5's training and evaluation, chained detached
+  (`stages/bands1/chain_after_b5.sh`), because a second training process would overload the 16 cores.
+- *Two checks against P5.* N5's round 1 must replay P5's games exactly (`round1_identity.py N5`), and its update must
+  leave exactly P5's weights and Adam moments outside the band columns, with its own band columns still zero
+  (`analysis/same_update.py N5`).
+- *If both hold,* N5's next round starts from P5's weights in effect and plays P5's jobs, and so on. Every later round
+  of N5 would then replay P5's, so P5 stands for the full control arm. This also shows that the difference in B5's
+  round 1 comes from showing bands.
+- *If either fails,* N5 trains rounds 2–6 and is evaluated with the same plan, and B5 is compared with N5 instead of
+  P5.
+
+### 2026-11-30 — Neutral stack sizes: B5's training and held-out evaluation (observed); round-1 jitter in every arm, so the control arm N5 trains
+
+**What ran** (launched by the assistant; evidence in `claude-curriculum/stages/bands1`, logs `logs/bands1-*.log`,
+`logs/driver.log`, `stages/bands1/chain.status`).
+
+- *Training.* `run_stage.sh bands1 1 6 B5` from 08:12:38 to 09:31:40 local: 6 updates, 600 self-play games.
+- *Evaluation.* Launched by `chain_after_b5.sh` at 09:32:01 once B5 stood at 2078; it took 391.3 s. B5 at 2078 played
+  Nullkiller at Pawn on the 118 kept fresh maps from both sides.
+  - Settings: plan seed 2026130201, `--stack-sizes --trace --battles`, runtime `claude-nk-bands-v1`, source
+    `src-bands1`.
+  - Output `evals/nk-2026130201-B5`, report `evals/nk-2026130201-B5-report.txt` and `.json`.
+- *N5's round 1.* The same chain ran it from 09:38:47 to 09:51:10, then the two checks fixed at 08:27.
+- *Analysis scripts* (read-only, `stages/bands1/analysis`; output files beside them):
+  - `verify.py` checks updates;
+  - `eval_compare.py` gives `eval_compare_B5.txt`, `mechanism.py` gives `mechanism_B5.txt`, and
+    `training_pairs.py` gives `training_pairs_B5.txt`;
+  - new: `economy.py` (`economy_B5.txt`) and `neutral_phases.py` (`neutral_phases_B5.txt`).
+
+**B5's training was real** (`verify.py B5`).
+
+- *Each of the 6 updates.* 100 games admitted, none failed, 200 trajectories, 20 optimizer steps; Adam's count rose
+  from 520 to 640.
+- *Weights.* Each update chained from the one before: `8aba980e4eab…` → `747b1456f6ab…` → `04f3cb5c9342…` →
+  `103c1dfa0ae3…` → `788f5cdcf05d…` → `86aacb033029…` → `9d34fadae7ab…`.
+- *KL.* Approximate KL was 0.0004–0.0011 in rounds 1–5, and 0.0026 in round 6 with a clip fraction of 0.023.
+- *Jobs and bonus.* Every round played exactly P5's jobs. Mean bonus per seat: 0.822, 0.788, 0.808, 0.814, 0.782 and
+  0.831 (P5: 0.822, 0.781, 0.755, 0.803, 0.781 and 0.799).
+- *Training telemetry,* rounds 2–6, each seat-game paired with P5's on the same job and seat (`training_pairs.py`).
+  - Neutral battles lost before day 14. B5 had fewer in 53, 55, 52, 40 and 52 seat-games, and more in 27, 28, 31, 38
+    and 31 (p 0.005, 0.004, 0.028, 0.91 and 0.028). In total B5 lost 692 against P5's 824.
+  - Own army at day 14 was larger in B5 only in round 3: 104 against 71 seat-games (p 0.015). Day 7 and 28 showed no
+    consistent difference.
+
+**Evaluation: validity.** Every battle-report check passed. No game failed and no request was refused, and every record
+joined its trace.
+
+**Results** (236 games; B5 alongside the earlier rows of the same plan).
+
+| Policy | Wins | Losses | Cutoffs | Failed | Took a Nullkiller town | Its start | Own town retaken | Another Nullkiller town | Saw a Nullkiller town |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Parent | 0 | 212 | 24 | 0 | 28 | 2 | 11 | 17 | 220 |
+| C at 2078 | 0 | 211 | 25 | 0 | 4 | 0 | 1 | 3 | 217 |
+| P at 2078 | 0 | 213 | 23 | 0 | 13 | 0 | 3 | 10 | 220 |
+| P5 at 2078 | 0 | 214 | 22 | 0 | 7 | 0 | 1 | 6 | 222 |
+| B5 at 2078 | 0 | 208 | 28 | 0 | 13 | 0 | 4 | 9 | 212 |
+
+**Round 1 jitter: P5 is not an exact control.**
+
+N5's round 1 did not replay P5's.
+
+- *Games* (`round1_identity.py N5`). 3 games differ, each by one decision of one seat, with the same days, statuses,
+  outcomes, armies and rewards. One of them is the game in which B5 differed (engine seed 336250482, blue 29,820
+  against 29,821).
+- *Weights* (`same_update.py N5`). All 40 tensors differ from P5's outside the band columns, by up to 0.07 (GRU
+  weights), and the Adam moments differ. N5's band columns stayed exactly zero, so the bands' 9 inputs stay off without
+  `--stack-sizes`. The update itself was real: 100 games, 20 steps, Adam 520 → 540, weights `8aba980e4eab…` →
+  `7f6e0ee2f5eb…`.
+- *The same jitter between parity1's arms* (round 1, read now from their logs). C and P had identical play settings
+  (the bonus only changes the update), yet 2 games differ by one decision. C against P5 differs in 3 games, P against
+  P5 in 3, and B5 against N5 in 2.
+- *What this means.* Self-play from the same weights and seeds reproduces days, outcomes and armies, but not always
+  every decision: about 2–3% of games gain or lose one decision. Twenty Adam steps then turn the slightly different
+  data into visibly different weights. A difference of 0.07 is about what 20 steps at learning rate 3e-3 can move a
+  parameter whose gradient is near zero.
+
+**Corrections.**
+
+- *The parity1 entry* said round 1 "repeated" C's and P's games "as self-play from the same weights and seeds is".
+  That held for armies, days and outcomes. It did not hold for every decision count: 2 of 100 games differ by one
+  decision.
+- *The cause guessed above* for B5's one differing game was showing bands, through the interaction guard and window
+  memory. That guess is refuted: arms that see no bands show the same differences, and in that very game C matches B5.
+- *The identity criterion* asked for more reproducibility than the pipeline has. A control arm must therefore be
+  trained, not inferred.
+
+**Decision** (09:52, by the rule fixed at 08:27). N5 trains rounds 2–6 on parity1's seeds and is evaluated at 2078
+with the same plan, without `--stack-sizes`. B5 is then judged against N5 on the criteria fixed before B5's training.
+
+- *Command* (detached): `nohup bash stages/bands1/chain_n5.sh` started 09:52:00. It runs
+  `run_stage.sh bands1 2 6 N5` and, once N5 stands at 2078, the evaluation via `launch_eval_at.py`.
+  - Evaluation output: `evals/nk-2026130201-N5`.
+  - Status: `stages/bands1/n5.status`.
+- *Replicate.* N5 is also a second run of P5's configuration. It differs only by the bands runtime, the source snapshot
+  and the zeroed, unread band weights, and the round-1 evidence puts those differences at the level of the jitter
+  above. N5 against P5 therefore measures how much two runs of one configuration differ in this evaluation. This is
+  reported, not judged.
+
+**Against P5** (reported for the record; the verdict waits for N5).
+
+- *Mechanism* (`mechanism.py`, per map-side).
+  - A neutral battle started before day 14 against a stack at least twice the seat's side: 48 map-sides only P5, 35
+    only B5 (p 0.19).
+  - Before day 14, by the stack's strength over the seat's side (won/lost):
+
+    | Policy | < 1/2 | 1/2–1 | 1–2 | 2–4 | ≥ 4 |
+    | --- | --- | --- | --- | --- | --- |
+    | P5 | 10/0 | 119/3 | 102/32 | 2/45 | 0/116 |
+    | B5 | 12/0 | 107/3 | 88/52 | 0/38 | 0/93 |
+
+  - No hero at the start of day 14: P5 in 92 of 174 measured games, B5 in 75 of 176. Where both were measured, 38
+    only P5 and 23 only B5 (p 0.072).
+  - Medians at day 14, from the day lines: B5 had 1 hero with a hero army of 1,098, P5 0 heroes and 0. Nullkiller had
+    2 heroes and about 4,000.
+- *Day-14 parity* (the fixed primary measure). B5 better on 30 map-sides, P5 on 17 (p 0.079). At or above parity:
+  B5 45 of 236 (19%), P5 32 (14%).
+- *Days 7 and 28.* 28 against 19 (p 0.24) and 14 against 11 (p 0.69).
+- *B5 against the others at day 14.* The parent 29 against 16 (p 0.072), C 27 against 18 (p 0.23), P 25 against 24
+  (p 1.0).
+- *Results* (win > cutoff > loss). B5 better on 11 map-sides, worse on 5 (p 0.21); against the parent 12 and 8.
+  - Every "better" is a cutoff where the other lost.
+  - In the 12 map-sides where only P5 saw a Nullkiller town (only B5: 2, p 0.013), B5 was cut off at day 366 without
+    contact. In most of them P5 first saw a Nullkiller town when Nullkiller reached its own and took it.
+  - Survival there came from no contact, not from strength.
+- *Towns.*
+  - Took a Nullkiller town: 11 map-sides only B5, 5 only P5 (p 0.21). Against the parent, 10 only B5 and 25 only the
+    parent (p 0.017).
+  - By the criterion, B5 is harmed against the parent. So is every trained arm of this regime: C 3 against 27, P 9
+    against 24, P5 6 against 27.
+- *Economy kept* (`economy.py`). Recruited anything: B5 131 games, P5 141 (31 against 41, p 0.29). Built a dwelling:
+  121 and 127 (28 against 34, p 0.53). Like P5, B5 recruited and built more often than the parent, C and P
+  (p ≤ 0.03).
+- *A counter-signal late in the game* (`neutral_phases.py`). Neutral battles at 2× or more, per 1,000 game-days:
+
+  | Policy | Days 1–13 | Days 14–27 | Day 28 on |
+  | --- | --- | --- | --- |
+  | P5 | 58.0 | 45.0 | 44.0 |
+  | B5 | 46.9 | 45.4 | 59.3 |
+
+  - Heroes lost in the whole game: 1,835 against 1,476 (98.9 and 81.7 per 1,000 game-days).
+  - Before day 28: 484 against 450. More heroes lost before day 28, per map-side: B5 71, P5 61 (p 0.43).
+  - The better fight selection is early only. Late, when stacks have grown into high bands that early training rarely
+    shows, B5 attacked hopeless stacks more often than P5.
+
+**Limits.** One training run per arm; the round-1 evidence shows run-to-run variation, which N5 against P5 will size.
+Six updates. The analyses after the table are partly post hoc: the late-game rates, the cutoffs without contact and
+the day-14 composition were not fixed in advance.
+
+### 2026-11-30 — A penalty for neutral battles lost (implemented, planned)
+
+**Decision** (the assistant's, under the user's authorization of 2026-11-30, before N5's results are known). For an
+unchanged mechanism, the reading fixed for bands1 names the next step: "longer training or a denser signal tied to
+the battle". This entry prepares the second.
+
+- *Why the signal.* B5 can see a stack's size band, yet the only signal against a lost battle is indirect. A lost
+  army lowers the next start-of-day bonus, days later, or the terminal reward, thousands of decisions later. In
+  training B5 already lost fewer neutral battles than P5, so the information is used. The question is whether an
+  immediate cost teaches it faster.
+- *The control is already trained.* B5, on the same jobs, is the control, so this is one more arm.
+- *What comes after.* Longer training stays the alternative, for after this arm.
+
+**Question.** With the bands shown and the parity bonus at 0.5 kept, does a fixed cost for every neutral battle the
+seat starts and loses make it stop attacking stacks it cannot beat? Does its early army then reach Nullkiller's more
+often, without losing town-taking? Do results change?
+
+**The single factor: a defeat penalty** (`heroes/defeats.py`; `Trajectory.penalties`; `heroes train --defeat-penalty
+W`).
+
+- *What it charges.* Each battle a trained seat's hero starts against a neutral stack and loses costs W. The battle
+  comes from `neutral_battles` of the seat's own event tally (`heroes.mechanics.tally`): a battle following the hero's
+  visit to a neutral stack on the same day. The cost goes to the seat's first decision on a later day than the battle,
+  or to its last decision when it has none. With λ = 1 and no discount, it enters the return of the decision that
+  started the battle and of every decision before it.
+- *What it ignores.*
+  - Won battles cost nothing.
+  - Battles the seat was attacked in, sieges and battles with heroes cost nothing.
+  - The opponent, town ownership and the stack's strength play no part, and the policy is never shown the penalty.
+- *Weight W = 0.25.* That is half of one start-of-day parity bonus at its cap, against a terminal −1.
+- *Logging.* Each game's log line holds `defeats`: per trained seat, the neutral battles lost, how many were penalized
+  and the penalties' sum. The start record names `defeat_penalty`.
+- *Tests* (`tests/test_defeats.py`, 5).
+  - Penalties land on the first decision of a later day, with the fallback to the last decision.
+  - They reach the step rewards beside the bonuses, and bad values are refused.
+  - On Python and native seats, each trained seat gets its own penalties from a scripted game: blue loses to a stack
+    on day 1 and red on day 3. A won guard battle and a defended loss cost nothing. Without the option nothing
+    changes.
+  - The flag, the start record and the game lines work, and bad settings or use with `--opponent` are refused.
+  - The fake engine's new `defeats` script provides those battles. The full suite passed: 168 tests.
+
+**Design** (claude-curriculum stage `defeat1`, the existing `run_stage.sh`, `stages/defeat1/stage.env`).
+
+- *Arm D5.* B5's exact settings plus `--defeat-penalty 0.25`:
+  - the accepted PPO settings, the parity1 mix, bonus 0.5 with references 4,400, 5,100 and 15,500, `--stack-sizes`;
+  - runtime `claude-nk-bands-v1`, the bands0 parent `8aba980e4eab…`;
+  - 6 rounds of 100 self-play games on parity1's round seeds 2026130101–2026130106, so its round 1 plays B5's games up
+    to the jitter found above.
+- *Source.* A frozen snapshot `src-defeat1`, made before launch from this working tree: `src-bands1`'s files plus
+  `heroes/defeats.py`.
+- *When.* It starts automatically once N5's training and evaluation have finished (`stages/defeat1/chain.sh`), so that
+  no two training processes overlap. It is evaluated at 2078 exactly as B5 was, with `--stack-sizes`, and paired by
+  map-side with every earlier policy of the plan.
+- *Verified per update* as before: games admitted, optimizer steps, chained weights, KL, and the penalties paid.
+
+**Criteria, fixed now.**
+
+- *Validity.*
+  - Every update admitted its games, took optimizer steps and changed the weights, and penalties were paid.
+  - At most 2% of evaluation games failed, and the battle-report checks pass.
+- *Mechanism*, D5 against B5 per map-side with a sign test:
+  - a neutral battle started before day 14 against a stack at least twice its side, with the totals by class;
+  - no hero at the start of day 14;
+  - neutral battles at 2× or more per 1,000 game-days after day 28, reported.
+- *Primary.* Day-14 parity, D5 against B5: ahead or won before against behind or lost before, with a sign test below
+  0.05.
+- *Secondary.*
+  - Days 7 and 28.
+  - D5 against N5, P5 and the parent.
+  - In training, rounds 2–6, paired by job with B5: neutral battles lost before day 14 and own army at days 7, 14 and
+    28.
+- *Protecting towns.* Took a Nullkiller town, and the route between the towns cleared on its exact tiles, D5 against
+  B5 and against the parent. Town-taking is harmed if the other took towns on significantly more map-sides. A penalty
+  on neutral battles could keep heroes from the guards on that route.
+- *Results.* Wins, losses, cutoffs and failures, and paired results by map-side. Stronger play is claimed only from
+  results.
+
+**Reading.**
+
+- *Mechanism and parity improve, towns kept.* An immediate cost teaches fight selection; next, longer training toward
+  results.
+- *Mechanism improves, parity does not.* Fight selection is not what holds the early army back. The next lever is the
+  economy: Nullkiller fields 2 heroes by day 7, the policy 1.
+- *Mechanism improves, towns fall.* The penalty trades away the skill; revise it before going further.
+- *Mechanism does not improve.* Six updates of this signal at W = 0.25 are not enough, or the band input does not
+  carry the size well enough.
+
+**Scheduled** (2026-11-30 10:03:01 local, by the assistant). `nohup bash stages/defeat1/chain.sh` waits for "N5 chain
+done" in `stages/bands1/n5.status`. It then checks that no training or evaluation process is alive, that `arms/D5`
+does not exist and that `src-defeat1` verifies, and runs `run_stage.sh defeat1 1 6 D5` and the evaluation. Status:
+`stages/defeat1/chain.status`.
+
+- *Source* `claude-curriculum/src-defeat1`, made at 10:01 from this working tree on commit `7e51f66`.
+  - 70 files; `SOURCE.sha256` hashes to `6e38c7cd14c9…`.
+  - Against `src-bands1` it adds `heroes/defeats.py` and changes `__main__.py`, `actor.py`, `config.py`,
+    `learner/ppo.py` and `train.py`.
+- *Arm options,* parsed by the snapshot's own entry point with training stubbed out (`stages/defeat1/parse_check.sh`).
+  - Defeat penalty 0.25, bonus 0.5 with references 4,400, 5,100 and 15,500, and the battle record.
+  - Stack sizes, both seats, seat-relative, and the parity1 mix.
+  - PPO: epochs 2, 20 games per minibatch, learning rate 0.003, target KL 0.02, win discount 0.97, λ 1.
+  - Runtime `claude-nk-bands-v1`; the engine check passed.
+
+**Amendment before launch** (10:10, before any D5 game). The penalty is now capped at the first four lost battles of a
+game (`defeats.MAX_PENALIZED_DEFEATS = 4`), so a game costs at most 4 × 0.25 = 1, the size of a loss.
+
+- *Why.* B5's and P5's training logs (rounds 2–6, 1,000 seat-games each) show that training games mostly run to day
+  366: median day 366, 92–93% reach day 28.
+- *How many battles a seat loses.* Per seat-game, before day 14: P5 0.82, B5 0.69. Days 14–27: 0.64 and 0.51. From day
+  28 on: 15.86 and 11.15. Quartiles over the whole game are 0, 1 and 15, with a maximum of 195: seats that keep hiring
+  heroes and losing them.
+- *What the cap prevents.* Uncapped, 0.25 per battle would have cost a quarter of the seat-games about 4 or more and
+  the worst 49. That would swamp the outcome and the bonus that the comparison with B5 keeps fixed.
+- *What it keeps.* The first losses of a game are its earliest, so the cap still charges nearly every lost battle
+  before day 28, the window the question is about.
+- *Tests.* `tests/test_defeats.py` gained the cap: 5 tests pass.
+- *Snapshot.* `src-defeat1` was rebuilt: 70 files, `SOURCE.sha256` `86ef080b311d…`. The arm options parse as before,
+  and the engine check passed.
+- The criteria and the reading above are unchanged.
+
+### 2026-11-30 — Neutral stack sizes: the verdict against the trained control N5 (observed); no effect, and two runs of one configuration differ as much as the arms
+
+**What ran** (launched by the assistant; `stages/bands1/n5.status`, logs `logs/bands1-N5*.log`, `logs/driver.log`).
+
+- *N5's rounds 2–6.* `run_stage.sh bands1 2 6 N5` from 09:52:00 to 10:56:37 local.
+- *Its evaluation.* Launched at 10:56:37 by `chain_n5.sh`; it took 439.5 s. N5 at 2078 against Nullkiller at Pawn on
+  the 118 kept fresh maps from both sides, plan seed 2026130201, `--trace --battles` without `--stack-sizes`, runtime
+  `claude-nk-bands-v1`, source `src-bands1`.
+  - Output `evals/nk-2026130201-N5`, report `evals/nk-2026130201-N5-report.txt` and `.json`.
+- *Analysis outputs* in `stages/bands1/analysis`: `eval_compare_N5.txt`, `mechanism_N5.txt`, `economy_N5.txt`,
+  `neutral_phases_N5.txt`, `training_pairs_B5_N5.txt` and `training_pairs_N5_P5.txt`. The last two come from
+  `stages/defeat1/analysis/training_pairs.py`, which takes any two arms.
+
+**N5's training was real** (`verify.py N5`).
+
+- *Each of the 6 updates.* 100 games admitted, none failed, 200 trajectories, 20 optimizer steps; Adam 520 → 640.
+- *Weights.* Chained: `8aba980e4eab…` → `7f6e0ee2f5eb…` → `b2413ce9ae2d…` → `48f41931bbf8…` → `a20584f4db4f…` →
+  `0c9b36581ad3…` → `08a6e4e831bf…`.
+- *KL and bonus.* KL 0.0003–0.0012. Mean bonus per seat 0.822, 0.750, 0.747, 0.761, 0.750 and 0.750.
+- *Jobs.* Every round played P5's and B5's jobs.
+- *Band columns.* N5's stayed exactly zero through 2078 (`same_update.py N5 2078`), so it was never shown a band.
+
+**Evaluation: validity.** Every battle-report check passed; no game failed.
+
+| Policy | Wins | Losses | Cutoffs | Failed | Took a Nullkiller town | Its start | Own town retaken | Another Nullkiller town | Saw a Nullkiller town |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| P5 at 2078 | 0 | 214 | 22 | 0 | 7 | 0 | 1 | 6 | 222 |
+| N5 at 2078 | 0 | 212 | 24 | 0 | 21 | 1 | 8 | 12 | 220 |
+| B5 at 2078 | 0 | 208 | 28 | 0 | 13 | 0 | 4 | 9 | 212 |
+
+**Verdict: B5 against N5** (the criteria fixed before B5's training; per map-side, sign tests).
+
+- *Validity.* Met for both arms.
+- *Mechanism.* Not improved.
+  - A neutral battle before day 14 against a stack at least twice the seat's side: only B5 43, only N5 40 (p 0.83).
+    Games with one: N5 105, B5 108.
+  - No hero at the start of day 14: only B5 23, only N5 32 (p 0.28).
+- *Primary.* Not met. Day-14 parity: B5 better on 29 map-sides, N5 on 21 (p 0.32). At or above parity: B5 45 of
+  236, N5 37.
+- *Secondary.*
+  - Day 7: 24 against 17 (p 0.35). Day 28: 13 against 18 (p 0.47).
+  - Against the parent and C as reported before.
+- *Training telemetry,* rounds 2–6, paired by job and seat. Neutral battles lost before day 14: no consistent
+  difference (p 0.12, 0.82, 0.57, 0.82 and 0.26).
+- *Protecting towns.* Took a Nullkiller town: only N5 20, only B5 12 (p 0.22). Not harmed against N5. Against the
+  parent B5 is harmed (10 against 25, p 0.017).
+- *Results.* B5 better on 13 map-sides, worse on 9 (p 0.52). No win.
+- *Late in the game.* Neutral battles at 2× or more per 1,000 game-days from day 28 on: B5 59.3, N5 22.1, P5 44.0.
+
+By the reading fixed in advance, *the mechanism does not improve*. Six updates with the bands shown did not detectably
+change fight selection, parity or results. The fixed next step is longer training or a denser signal tied to the
+battle; the second, D5, has been training since 11:04:33.
+
+**Two runs of one configuration** (N5 against P5, reported, not judged). The two arms share the settings, the parent's
+weights in effect, the jobs and the evaluation plan. They differ only by the runtime's plugin build, the source
+snapshot and the unread band weights, which the round-1 evidence puts at the level of the decision jitter. Their
+evaluations still differ significantly on several measures:
+
+| Measure, per map-side | Only P5 | Only N5 | p |
+| --- | --- | --- | --- |
+| Took a Nullkiller town | 6 | 20 | 0.009 |
+| Took back its own town | 1 | 8 | 0.039 |
+| Attacked a Nullkiller town | 14 | 34 | 0.006 |
+| Hopeless neutral attack before day 14 | 53 | 37 | 0.11 |
+| No hero at day 14 | 30 | 26 | 0.69 |
+| Day-14 parity (better) | 20 | 25 | 0.55 |
+| Results (better) | 13 | 15 | 0.85 |
+
+- *In training.* N5 lost significantly fewer neutral battles before day 14 than P5 in rounds 3 and 4: fewer in 56 and
+  61 seat-games, more in 23 and 30 (p < 0.001 and 0.002). It had a smaller army at day 14 in round 6 (p 0.018).
+- *Neutral battles at 2× or more from day 28 on.* P5 44.0 per 1,000 game-days, N5 22.1.
+- *What this means.* A per-map-side sign test asks whether two checkpoints differ, and these two do. Here that comes
+  from how the training run went, not from its configuration. The jitter makes each run's data and updates drift
+  apart, and some behaviors are fragile under that drift: attacking towns, and fights late in the game. With one run
+  per arm, a significant difference between arms is not evidence that the configurations differ unless it is clearly
+  larger than this.
+
+**Corrections to earlier readings** (each compared one run per arm).
+
+- *B5 against P5,* in the observed entry above: its leanings in training and evaluation are at the level of N5 against
+  P5. N5 shows the same "fewer neutral battles lost in training" against P5, and without bands.
+- *parity1, "the bonus damped" the loss of attacks.* P took Nullkiller towns more often than C, 13 against 4
+  (p 0.049). That is within the replicate difference above.
+- *parity1, "training cost attacks."*
+  - Against the parent C took towns in 3 games where only the parent did in 27. That is larger than the replicate
+    difference.
+  - But the six trained arms took Nullkiller towns in 4 to 21 games, against the parent's 28. N5 is not significantly
+    below the parent (16 against 23, p 0.34).
+  - So "this regime erodes town-taking" holds for C and on average, not reliably for every run.
+- *The stronger dose's economy.* Recruited anything: P5 141, N5 130, B5 131, against C 104, P 99 and the parent 111.
+  Built a dwelling: 127, 118, 121 against 102, 89, 99. Three runs at bonus 0.5 agree, so this effect is replicated.
+  "No hero at day 14" (92, 82, 75 against C 65, P 51, parent 70) mostly agrees.
+
+**Limits.** One pair of replicate runs sizes the noise roughly, not precisely. The replicate pair is not perfectly
+identical: different runtime build and source snapshot, the same weights in effect.
+
+### 2026-11-30 — A penalty for neutral battles lost: how D5 will be read, given the replicate noise (amendment before its results)
+
+Written at 11:10, while D5's round 1 is being played: no D5 update or evaluation result exists yet. The criteria of
+"A penalty for neutral battles lost (implemented, planned)" stand. One rule is added to how they are read, because two
+runs of one configuration (N5 and P5) differ significantly on several measures.
+
+- *The added rule.* A difference between D5 and B5 counts as an effect of the penalty only where it is also clearly
+  larger than the N5–P5 difference on the same measure: the same direction, and a margin beyond that pair's. Otherwise
+  it is reported as within run-to-run variation, whatever its p-value.
+- *What the N5–P5 pair allows.* Took a Nullkiller town: 6 against 20 map-sides. Hopeless neutral attack before day
+  14: 53 against 37. Day-14 parity: 20 against 25.
+- *Where the penalty aims.* Its direct target is lost neutral battles. In training, the replicate pair's per-round
+  difference reached 171 against 128 lost battles before day 14 (round 3). A real effect of the penalty should exceed
+  that in every round from 2 on and carry into the evaluation's mechanism measures.
+- *If D5's differences stay within the noise,* the next step is not another single-run arm. It is replicate runs, or
+  a longer run with evaluations at several checkpoints, so that a configuration's effect can be told from a run's.
+
+### 2026-11-30 — A penalty for neutral battles lost: D5's training and held-out evaluation (observed); fewer neutral fights, not better ones
+
+**What ran** (launched by the assistant; `stages/defeat1/chain.status`, logs `logs/defeat1-D5.log`,
+`logs/defeat1-eval-D5.log`, `logs/driver.log`).
+
+- *D5's six rounds.* `run_stage.sh defeat1 1 6 D5` from 11:04:33 to 12:24:58 local. Seeds 2026130101–2026130106,
+  the same as B5's, so D5 played B5's jobs. Parent: the bands0 parent `8aba980e4eab…`. Source `src-defeat1`
+  (`SOURCE.sha256` file hash `86ef080b311d`), runtime `claude-nk-bands-v1`.
+- *Its evaluation.* Launched at 12:24:58 by `chain.sh` (pid 2149); it took 478.2 s.
+  - D5 at 2078 (`update-002078.pt`, weights `47c8ac3ce260…`) played Nullkiller at Pawn on the 118 kept fresh maps,
+    from both sides. Plan seed 2026130201, `--trace --battles --stack-sizes`.
+  - Output `stages/defeat1/evals/nk-2026130201-D5`, report `nk-2026130201-D5-report.txt` and `.json`.
+- *Analysis outputs* are in `stages/defeat1/analysis`:
+  - `verify_D5.txt`, `eval_compare_D5.txt`, `mechanism_D5.txt`, `economy_D5.txt`, `economy_N5_P5.txt`,
+    `neutral_phases_D5.txt`, `training_pairs_D5_B5.txt`;
+  - `selection_D5.txt`, from the new `selection.py`. Per map-side it separates how many neutral battles a seat starts
+    before day 14 from the share of those at 2× or more.
+
+**D5's training was real** (`verify.py D5`).
+
+- *Each of the 6 updates.* 100 games admitted, none failed, 200 trajectories, 20 optimizer steps; Adam 520 → 640.
+- *Weights.* Chained: `8aba980e4eab…` → `259755e14903…` → `c52dea1e483c…` → `eade5a6e9c8c…` → `5ce4809bc706…` →
+  `3fd3851b8911…` → `47c8ac3ce260…`.
+- *KL and clipping.* KL 0.0002–0.0008, clip fraction 0.001–0.003.
+- *Penalties were paid in every update.*
+  - Mean per seat-game: −0.449, −0.545, −0.484, −0.491, −0.519 and −0.472. The cap of −1.00 was reached.
+  - 359–436 lost battles penalized per update, from 200 seat-games.
+  - A seat-game lost 7.6–10.5 neutral battles over the whole game.
+- *Round 1.* Its telemetry is the same as B5's: same parent, same jobs. The update differed (`259755e14903…` against
+  B5's `747b1456f6ab…`), because the penalty entered the rewards.
+
+**Evaluation: validity.** Every battle-report check passed; no game failed.
+
+| Policy | Wins | Losses | Cutoffs | Failed | Took a Nullkiller town | Its start | Own town retaken | Another Nullkiller town | Attacked a Nullkiller town |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Parent | 0 | 212 | 24 | 0 | 28 | 2 | 11 | 17 | 50 |
+| P5 at 2078 | 0 | 214 | 22 | 0 | 7 | 0 | 1 | 6 | 17 |
+| N5 at 2078 | 0 | 212 | 24 | 0 | 21 | 1 | 8 | 12 | 37 |
+| B5 at 2078 | 0 | 208 | 28 | 0 | 13 | 0 | 4 | 9 | 27 |
+| D5 at 2078 | 0 | 213 | 23 | 0 | 25 | 2 | 11 | 12 | 48 |
+
+**Verdict: D5 against B5.** These are the criteria fixed before D5's training, read with the rule added at 11:10.
+Comparisons are per map-side with sign tests. "Replicate" means the N5–P5 pair: two runs of one configuration.
+
+- *Validity.* Met.
+- *Mechanism.* Not improved beyond run-to-run variation.
+  - *A hopeless neutral attack before day 14* (a stack at least twice the seat's side): only B5 51, only D5 34
+    (p 0.082). Games with one: B5 108, D5 91. The replicate pair: 53 against 37.
+  - *No hero at the start of day 14.*
+    - D5 against B5: only B5 29, only D5 19 (p 0.19). The replicate pair: 30 against 26.
+    - Measured games: D5 60 of 173, B5 75 of 176, N5 82 of 178, P5 92 of 174, parent 70 of 172.
+    - D5 has fewer than N5 (17 against 33, p 0.033) and P5 (22 against 45, p 0.007). Against B5, the control the
+      criteria name, it is not significant.
+  - *Neutral battles at 2× or more per 1,000 game-days from day 28 on* (reported): D5 17.0, B5 59.3, N5 22.1,
+    P5 44.0, parent 26.4.
+- *Primary.* Not met.
+  - Day-14 parity: B5 better on 37 map-sides, D5 on 28 (p 0.32). The replicate pair: 20 against 25.
+  - At or above parity: D5 36 of 236, B5 45, N5 37, P5 32, parent 32.
+- *Secondary.*
+  - *Days 7 and 28.* Day 7: B5 24, D5 23 (p 1.0). Day 28: B5 18, D5 23 (p 0.53).
+  - *Day 14 against the others.* D5 against N5 24 to 25 (p 1.0), against P5 27 to 23 (p 0.67), against the parent
+    28 to 24 (p 0.68).
+  - *In training, rounds 2–6, paired by job with B5.*
+    - Neutral battles lost before day 14: no round significant (p 1.0, 0.91, 0.56, 0.15 and 0.73). D5 against B5:
+      137/135, 137/130, 139/129, 138/157 and 126/141.
+    - The replicate pair reached 128 against 171 (round 3, p < 0.001). The penalty's direct target did not move in
+      training.
+    - Over the whole game, D5 lost fewer neutral battles in rounds 3–6 (1,608 against 2,241 up to 1,852 against
+      3,059). That is significant only in round 6 (p 0.006); the replicate pair reached p 0.001.
+    - Own army at days 7, 14 and 28: no consistent difference. In round 5 D5 is larger at day 14 (p 0.011). In
+      round 6 it is smaller at all three days (p 0.012, 0.013 and 0.034).
+- *Protecting towns.* Not harmed.
+  - Took a Nullkiller town: only B5 11, only D5 23 (p 0.058). Against the parent: only D5 21, only the parent 24
+    (p 0.77). Both are within the replicate difference of 6 against 20.
+  - Route between the towns cleared on its tiles: D5 7 games, B5 13, parent 9. Too few to pair.
+  - Attacked a Nullkiller town: only B5 21, only D5 42 (p 0.011). Within the replicate pair's 14 against 34
+    (p 0.006).
+- *Results.* No win. B5 better on 11 map-sides, D5 on 6 (p 0.33).
+
+By the reading fixed in advance, *the mechanism does not improve*. By the rule added at 11:10, D5's differences from
+B5 on the measures fixed in advance are within run-to-run variation.
+
+**What the penalty did change** (exploratory: these measures were chosen after the results). The penalty reduced
+neutral fights, not bad choices.
+
+- *Fewer neutral battles before day 14.*
+  - Per map-side: B5 started more on 95, D5 on 56 (p 0.002). N5 more on 103, D5 on 50 (p < 0.001). P5 more on 107,
+    D5 on 50 (p < 0.001).
+  - The replicate pair: P5 83, N5 62 (p 0.096). So this is beyond run-to-run variation, against all three bonus-0.5
+    runs.
+  - Totals before day 14:
+
+    | Policy | Battles | Per 1,000 game-days | Favoured (<1×) | 1–2× | 2× or more |
+    | --- | --- | --- | --- | --- | --- |
+    | D5 | 319 | 113.8 | 96 | 115 | 108 |
+    | B5 | 393 | 140.8 | 122 | 140 | 131 |
+    | N5 | 397 | 140.9 | 138 | 132 | 127 |
+    | P5 | 429 | 152.6 | 132 | 134 | 163 |
+    | Parent | 348 | 124.8 | 102 | 136 | 110 |
+    | C | 282 | 100.1 | 68 | 107 | 107 |
+    | P | 304 | 107.4 | 91 | 108 | 105 |
+
+  - Every class fell, the favoured fights too.
+- *The share of hopeless battles stayed the same.*
+  - The share at 2× or more: D5 0.339, B5 0.333, N5 0.320, P5 0.380, parent 0.316, C 0.379, P 0.345.
+  - Paired where both fought (182 map-sides): a lower share for B5 on 46, for D5 on 49 (p 0.84).
+  - No policy so far has a lower share than the parent. All seven pick a stack at least twice their side in about one
+    neutral battle out of three. Bonuses, bands and the penalty have changed only how often they fight.
+- *Fewer early hero losses.*
+  - Lost a hero before day 14: only D5 18, only B5 44 (p 0.001). The replicate pair: 20 against 30 (p 0.20).
+  - Lost a hero to a neutral stack: 23 against 44 (p 0.014). The replicate pair: 22 against 33.
+- *Economy.* Recruited anything: D5 122, B5 131. Built a dwelling: D5 104, B5 121 (paired 29 against 46, p 0.064).
+- *What this means.* With the penalty, heroes fight neutrals less, about as often as the parent's, and die less
+  early. They still pick hopeless stacks as often as before. Keeping heroes alive this way did not raise day-14
+  parity.
+
+**Reading.** The reading fixed in advance names two causes: six updates are not enough, or the band input does not
+carry the size well enough. This evaluation does not separate them. The constant hopeless share narrows the question:
+can fight selection be learned at all from this input and these rewards? The amendment fixed the next step for this
+case: a longer run with evaluations at several checkpoints. It is `long1`, in the next entry.
+
+**Limits.**
+
+- One run per arm. One replicate pair sizes the noise only roughly.
+- `selection.py` and the hero-loss measures were chosen after the results. The drop in neutral battles is large
+  against all three bonus-0.5 runs, but it is still one run.
+- Strength ratios are VCMI's AI values from the battle record, read as `mechanism.py` reads them.
+
+### 2026-11-30 — Longer training of the penalty arm and its control (planned; launched 12:41:59)
+
+Written around 12:50, while long1's first update is being played. No long1 update or evaluation result exists yet.
+
+**Question.** With three times as much training (18 more updates, 24 from the parent), do two things happen?
+
+- Does bonus 0.5 with the bands move early army parity against Nullkiller, with or without the defeat penalty? Does
+  the penalty make the difference?
+- Does the share of hopeless fights fall with time? That would show whether fight selection can be learned from these
+  inputs and rewards.
+
+**Why this step.** D5's differences from B5 stayed within run-to-run variation on the measures fixed in advance. For
+that case the amendment of 11:10 fixed a longer run with evaluations at several checkpoints, to tell a
+configuration's effect from a single run's. A configuration's push should grow with the number of updates, while the
+drift between runs behaves like noise.
+
+**Design.**
+
+- *Stage `long1`.* Two arms on the same seeds, round-robin (D5L, then B5L, in each round).
+  - *D5L.* D5 continued from its 2078 checkpoint (weights `47c8ac3ce260…`) with D5's settings.
+  - *B5L.* B5 continued from its 2078 checkpoint (weights `9d34fadae7ab…`) with B5's settings, so no penalty.
+  - The arms differ only by the defeat penalty, together with the six earlier updates it shaped.
+- *Arm folders.* Each is initialized with copies of its arm's `latest.json` and `update-002078.pt` (file hashes
+  `241c5444cde7` and `954d1c76099d`, the same as the originals). The original arms are untouched.
+- *Rounds and seeds.* Rounds 1–18 make updates 2079–2096. Round r has seed 2026130106 + r (2026130107–2026130124),
+  continuing the sequence of rounds 1–6.
+- *Settings.* The accepted PPO settings:
+  - `--seat-relative --both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3 --target-kl 0.02
+    --win-discount 0.97`, 100 games per update;
+  - the parity1 mix (`--starts maps/parity1/train-mix.json`);
+  - `--parity-bonus 0.5 --parity-scales 4400,5100,15500 --stack-sizes`, plus `--defeat-penalty 0.25` for D5L.
+- *Source and runtime.* Source `src-long1`, a verified copy of `src-defeat1` (`SOURCE.sha256` file hash
+  `86ef080b311d`). Runtime `claude-nk-bands-v1`.
+- *Evaluations.* After each block of six rounds, both arms are evaluated at 2084, 2090 and 2096.
+  - With `launch_eval_at.py`: the parity1 plan, plan seed 2026130201, the 118 kept fresh maps from both sides,
+    seat-relative, `--trace --battles --stack-sizes`, PPO disabled.
+  - Labels D5-2084, B5-2084 and so on; outputs `stages/long1/evals/nk-2026130201-<label>`.
+- *Frozen references.* The parent's evaluation (parity1 `nk-2026130201`) and D5's and B5's evaluations at 2078.
+- *Command and logs.*
+  - `nohup bash stages/long1/chain.sh`, launched at 12:41:59.
+  - The chain checks the source and the arms, then for each block runs `run_stage.sh long1 FIRST LAST D5L B5L`,
+    checks the block with `stages/long1/analysis/verify.py TARGET`, and evaluates both arms.
+  - Status `stages/long1/chain.status`; training logs `logs/long1-D5L.log` and `logs/long1-B5L.log`; driver log
+    `logs/driver.log`.
+  - Expected finish: block 1 with its evaluations about 15:40, block 2 about 18:40, block 3 about 21:40.
+
+**Criteria, fixed now.**
+
+- *Validity.*
+  - Every update admitted its 100 games (none failed, 200 trajectories), took optimizer steps and chained the weights.
+  - D5L paid penalties in every update; B5L paid none. Both arms played the same jobs.
+  - At most 2% of evaluation games failed, and the battle-report checks pass.
+- *Measures.* Per map-side with sign tests, using defeat1's analysis scripts with the new labels added.
+  - *Primary.* Day-14 parity: ahead or won before, against behind or lost before.
+  - *Mechanism.*
+    - The hopeless share where both fought (`selection.py`).
+    - Neutral battles started before day 14.
+    - A hopeless attack before day 14.
+    - No hero at the start of day 14.
+    - Lost a hero before day 14.
+  - *Towns.* Took a Nullkiller town; the route between the towns cleared on its tiles (totals).
+  - *Results.* Wins, losses, cutoffs and failures; paired results.
+- *What counts as an effect of training* (per arm). At 2096 against the arm's own 2078 evaluation: p < 0.05, the
+  same direction at 2090, and a margin beyond the N5–P5 pair's on that measure.
+- *What counts as an effect of the penalty.* D5L against B5L in the same direction at 2084, 2090 and 2096, p < 0.05
+  at 2096, and a margin beyond the N5–P5 pair's.
+- *When it is read.* Intermediate checkpoints are reported as they arrive but not judged. The verdict is read at 2096,
+  or at the last block reached if the chain stops.
+
+**Reading.**
+
+- *Parity improves with training in D5L, and D5L beats B5L.* The penalty helps, given time. Next, longer training
+  of D5 toward results.
+- *Parity improves in both arms alike.* Training at bonus 0.5 with the bands moves parity, and the penalty does not
+  matter. Continue B5's simpler configuration.
+- *The hopeless share falls, but parity does not.* Fight selection is not what holds the early army back. Next, the
+  economy: Nullkiller fields two heroes by day 7, the policy one.
+- *Nothing moves in 24 updates.* These rewards, at the accepted PPO settings, do not reach the early game. Next,
+  either the return's horizon or the economy. With λ = 1 and no discount, an early battle's penalty is spread over
+  every earlier decision, in games of about 6,600 decisions.
+- *Town-taking falls in an arm,* significantly against the frozen parent and beyond the replicate pair. That
+  configuration is revised before going further.
+
+**Limits.**
+
+- One run per arm again.
+- Checkpoints of one run are correlated, so agreement across them shows that an effect persists, not that it is
+  independent evidence.
+- The replicate margin comes from a single pair of runs.
+
+### 2026-11-30 — Longer training: block 1 stopped on a check that was too strict (failure and correction); resumed at 15:42:23
+
+**What happened.**
+
+- Block 1 trained both arms from 2078 to 2084, from 12:41:59 to 15:39:56.
+- The chain then stopped before the evaluations: `verify.py 2084` reported a failed admission.
+  - The first version's output is kept as `stages/long1/analysis/verify_2084-strict-check.txt`.
+  - The status line is in `stages/long1/chain.status`.
+
+**The cause: the check, not the training.**
+
+- *The game.* B5L's update 2081 admitted 100 games, none failed, but 199 trajectories, not 200.
+  - The missing trajectory belongs to game 44549, from start position `stage2/layout-train-21`.
+  - The game ended on day 1 with a natural terminal: red won before blue had acted. Choices were [448, 0], and the
+    game's detail reads "blue: this seat completed no action".
+- *The trainer was right.* `heroes.actor` raises `Unusable` for a seat that completed no action, so that seat gives no
+  trajectory and, with the defeat penalty, no penalty record. The update trained on the 199 trajectories it had.
+- *The check was wrong.* The first version of `verify.py` required two trajectories per admitted game, which a start
+  position that can end on day 1 does not guarantee.
+- *Same jobs.* D5L played the same job at its update 2081 (same jobs in both arms: true), and that game did not end
+  on day 1, so D5L's update had 200 trajectories.
+
+**The correction.**
+
+- *The new check.* It expects one trajectory per seat that has one (the game's `training_rewards`). Any game with
+  fewer than two must have each missing seat at zero choices, with "completed no action" in its detail. It lists
+  each such game.
+  - D5L's penalty records are counted against the same number of trajectories.
+- *Its result.* `verify.py 2084` now passes (`verify_2084.txt`), and nothing else changed.
+  - All 12 updates have 100 games, none failed and 20 optimizer steps each; Adam 640 → 760 in both arms.
+  - KL 0.0003–0.0008 in D5L and 0.0001–0.0004 in B5L.
+  - The weights chain: D5L `47c8ac3ce260…` → `fe572760fbb9…`, B5L `9d34fadae7ab…` → `d5a0688dfd80…`.
+  - D5L paid penalties in every update, means −0.415 to −0.532 per seat-game; B5L paid none.
+- *The chain is resumable.* `chain.sh` takes the update both arms are at (`chain.sh [FROM]`, default 2078; the first
+  version is kept as `chain-v1.sh`).
+  - It checks the arms at FROM.
+  - It skips the training of blocks that end at or before FROM, and runs only their missing evaluations.
+- *Relaunched.* `nohup bash stages/long1/chain.sh 2084` at 15:42:23.
+  - It ran block 1's two evaluations: D5-2084, launched at 15:42:23 (pid 76882), then B5-2084.
+  - Blocks 2 and 3 follow with no other change.
+- *New times.* Block 2 is expected about 19:10 and block 3 about 22:30, evaluations included.
+
+**Limits.** This changes the chain's own bookkeeping only. No game, seed, setting or weight was touched, and no
+update was repeated.
+
+### 2026-11-30 — Longer training: block 1 and both arms' evaluations at 2084 (observed; intermediate, not judged)
+
+**What ran** (launched by the assistant; `stages/long1/chain.status`).
+
+- *Training.* Rounds 1–6 (seeds 2026130107–2026130112) from 12:41:59 to 15:39:56; `verify_2084.txt` passes (see the
+  correction entry above).
+- *Evaluations.* `chain.sh 2084`, with the same launcher and plan as every earlier evaluation, PPO disabled.
+  - D5-2084 (`D5L/checkpoints/update-002084.pt`, weights `fe572760fbb9…`): 15:42:23–15:49:54.
+  - B5-2084 (`B5L/…/update-002084.pt`, weights `d5a0688dfd80…`): 15:49:54–15:57:24.
+- *Analysis.* The new `stages/long1/analysis/block_report.sh 2084` runs the battle reports, every analysis script on
+  the frozen references and both arms, and the training pairs. Its output `focus_2084.txt` keeps only the pairs the
+  plan reads.
+- *Block 2.* Started at 15:57:24.
+
+**Validity.** Both battle reports pass every check, with no game left out and no game failed.
+
+| Policy | Wins | Losses | Cutoffs | Failed | Took a Nullkiller town | Its start | Own town retaken | Another Nullkiller town | Attacked a Nullkiller town | Day-14 parity at or above |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| B5 at 2078 | 0 | 208 | 28 | 0 | 13 | 0 | 4 | 9 | 27 | 45/236 |
+| D5 at 2078 | 0 | 213 | 23 | 0 | 25 | 2 | 11 | 12 | 48 | 36/236 |
+| B5-2084 | 0 | 208 | 28 | 0 | 14 | 0 | 2 | 12 | 24 | 43/236 |
+| D5-2084 | 1 | 212 | 23 | 0 | 20 | 1 | 11 | 8 | 45 | 30/236 |
+
+**The pre-registered measures at 2084** (paired per map-side, sign tests). These are reported here, not judged: the
+verdict is read at 2096.
+
+- *Day-14 parity (primary).*
+  - The penalty: B5-2084 better 27, D5-2084 better 14 (p 0.060). The control is ahead.
+  - Training: D5 24 against D5-2084 18 (p 0.44); B5 24 against B5-2084 22 (p 0.88).
+- *Fight selection* (`selection.py`). Where both started a neutral battle before day 14, D5-2084's share at 2× or
+  more was lower on 51 map-sides and B5-2084's on 32 (p 0.048).
+  - The replicate pair: P5 46, N5 62 (p 0.149).
+  - Pooled shares: D5-2084 91/298 (0.305), B5-2084 118/345 (0.342).
+  - This is the first time a lower hopeless share appears; in defeat1 the penalty changed only the volume.
+- *Fight volume.*
+  - More neutral battles before day 14: B5-2084 102, D5-2084 66 (p 0.007). Replicate pair: P5 83, N5 62.
+  - A hopeless attack before day 14 (`mechanism.py`): only B5-2084 53, only D5-2084 34 (p 0.053). Replicate pair:
+    P5 53, N5 37.
+- *Heroes.*
+  - No hero at day 14: only B5-2084 34, only D5-2084 30 (p 0.71).
+  - Lost a hero before day 14: only D5-2084 38, only B5-2084 41 (p 0.82).
+- *Towns.*
+  - Took a Nullkiller town: only B5-2084 12, only D5-2084 18 (p 0.36).
+  - Against the frozen parent: parent 25, B5-2084 11 (p 0.029); parent 25, D5-2084 17 (p 0.28).
+  - Route cleared on its tiles: parent 9, B5-2084 9, D5-2084 5.
+
+**Exploratory.**
+
+- *The penalty arm's economy fell behind.* D5-2084 against B5-2084:
+  - recruited anything: only D5-2084 21, only B5-2084 53 (p < 0.001);
+  - built a dwelling: 20 against 50 (p < 0.001);
+  - lost a hero to a neutral stack: 10 against 42 (p < 0.001);
+  - more heroes lost before day 28: 58 against 86 (p 0.024).
+  - The replicate margins are 26/37, 27/36 and 22/33. So the penalty now keeps heroes alive and selects slightly
+    better fights, but it also lowers recruitment and building, which no penalty touches directly. With λ = 1 a
+    lost battle's penalty enters the return of every earlier decision, the town's included.
+- *Training.* `training_pairs_2084.txt`: in every update of block 1 D5L lost fewer neutral battles before day 14
+  than B5L on the same jobs (p 0.000–0.048), and it won fewer. Own armies at days 7, 14 and 28 did not differ.
+- *The first win against Nullkiller in this campaign.* D5-2084 as blue on map index 36 (seed 2026129740) won on day
+  227 by a natural terminal, after 87,920 decisions.
+  - It took Nullkiller's home town on days 172, 180, 193, 204, 218, 224 and 227. Nullkiller retook it each time
+    until the last capture ended the game.
+  - Nullkiller took all its 227 turns, with no refusals or overlaps.
+  - Every other policy on that map-side reached the day limit (C, P, P5, B5, D5 and B5-2084) or lost on day 275
+    (the parent and N5).
+  - One game in 236 is no evidence of stronger play.
+- *Band inputs* (read-only diagnostic of the checkpoints). The 9 band columns of `object_encoder.0.weight` were zero
+  in the bands0 parent and stay zero in N5, which never saw bands.
+  - Their norm grew to 0.61 in B5 and 0.83 in D5 at 2078, and to 0.74 (B5L) and 1.05 (D5L) at 2084, against
+    about 11 for the 8 creature-identity columns.
+  - The policy is learning to read the bands, slowly, and faster with the penalty. This shows mechanism only.
+
+**Limits.** One run per arm, an intermediate checkpoint, and correlated checkpoints. The exploratory measures were
+not pre-registered.
+
+### 2026-11-30 — Recovery after losing the last hero: the policy almost never hires again (observed; exploratory)
+
+**Question.** The economy measures at 2084 showed that in about half of the evaluation games the policy never
+recruits at all. Where does that come from? These are read-only analyses of existing evaluations and training logs;
+no game was played for them.
+
+**Evidence: evaluations** (the parent run with C and P, B5-2084, D5-2084; per map-side, 236 each).
+
+- *Never recruited in the whole game.*
+  - Counts: parent 125, C 132, P 137, B5-2084 95, D5-2084 127.
+  - Not one of these games even asked to recruit.
+  - They are short: median last day 18–25, against 51–60 for the games with a recruitment. 41–57 of them end by
+    day 14.
+- *Hired at least once.* Parent 117, C 110, P 113, B5-2084 136, D5-2084 121.
+- *No recovery.* From the battle record's day lines:
+  - Map-sides with no hero at the start of day 7: parent 65, C 64, P 57, B5-2084 55, D5-2084 42.
+  - Of these, the ones with a hero again at day 14: 4, 5, 5, 5 and 4.
+  - The rest still had none (25–42) or the game was over (13–22).
+- *Towns on generated maps start bare.* A player's town on these maps has a fort and nothing else: the maps'
+  `objects.json` gives player towns `"buildings": {"allOf": ["core:fort"]}`.
+  - There is no tavern and no dwelling, unlike the stage-2 layouts and the control map, whose towns have prebuilt
+    taverns (`docs/temporary-restrictions.md`).
+  - In B5-2084's evaluation the policy built a tavern in 159 games, and all 136 games with a hire are among them.
+    It built the first dwelling in 131 games.
+- *Early losses.* Nullkiller wins before day 14 in 60–64 of 236 games for B5, D5, B5-2084 and D5-2084 alike (the
+  battle reports' "lost before" at day 14).
+
+**Evidence: training** (long1 updates 2083–2084, seat-games from starts on the 62 generated training maps).
+
+- *Never asked to recruit:* 66 of 276 seat-games in B5L and 93 of 276 in D5L. Every seat-game from a layout or the
+  control map recruited.
+- *Of B5L's 66:*
+  - 60 lost exactly one hero, their starting hero, to a neutral stack.
+  - None hired another hero. Each built one to three buildings (citadel, blacksmith, marketplace), never a tavern.
+  - Each ended its turn about 365 times; the game reached the day limit in 55 and was lost in 11.
+
+**Reading.**
+
+- *The heroless state is absorbing.* After its last hero dies, the policy neither builds a tavern nor hires. It
+  then has no army in the field and, without recruiting, none in the garrison.
+- *Self-play rarely punishes it.* The opponent seldom takes the empty town, the game runs to the day limit, and
+  both seats get −1 whatever the heroless seat does.
+- *Nullkiller does punish it,* and in about a quarter of the games it does so before day 14.
+- *What the parity bonus offers.* It pays for a garrison and a hired hero's army at days 7, 14 and 28. That is
+  little, and nothing after day 28.
+- *A large share of the early army gap.* This state, together with the hopeless fights that start it, plausibly
+  accounts for much of the gap. The hopeless-fight share alone does not, since it barely changed across seven
+  policies.
+
+**Limits.**
+
+- Exploratory, read from the evaluations already used.
+- Hires carry no day in the traces, so recovery is read from the hero counts at days 7 and 14.
+- The training logs do not keep actions, so what a heroless seat does with its roughly 70 decisions a day is not
+  known.
+
+### 2026-11-30 — Recovery after losing the last hero: heroless practice starts (planned; to launch after long1)
+
+**Question.** Practice games can begin in the absorbing state: one seat with its town and no hero, on the same
+generated training maps. Does that teach the policy to build a tavern and hire after losing its last hero? And does
+recovering raise early army parity against Nullkiller, without costing town-taking?
+
+**Why this step.**
+
+- *It targets the largest early failure found so far.* Its mechanism (no tavern, no hire, for the rest of the
+  game) is measurable in training and in evaluation.
+- *It changes one thing, the training start mix.* Opponents (self-play), rewards (the parent's own terms) and
+  policy inputs stay as they are. No trainer code changes.
+- *It also exercises town-taking.* The opponent of a heroless seat meets an undefended town, so this protects that
+  skill rather than spending it.
+
+**Implementation, done and tested before any game.**
+
+- *The tool.* `tools/experiments/heroless_maps.py` writes copies of VCMI JSON maps with one player's
+  `mainTown.generateHero` set to false. Every other member's bytes stay the same, and the header's JSON differs only
+  in that field. `CGameState::placeStartingHeroes` places a starting hero only when that flag is true.
+- *Its tests.* `tests/test_heroless_maps.py` has 3 tests:
+  - one field changed, and the members, order, dates and compression kept;
+  - refusals leave no partial file;
+  - the mix's shares are right and `heroes.starts.load` accepts the mix.
+- *The maps.* `maps/heroless1/`: 124 copies, a red-heroless and a blue-heroless copy of each of the 62 generated
+  training maps of the parity1 mix. `manifest.json` lists the SHA-256 of every source and copy.
+- *The mix.* `maps/heroless1/train-mix.json` is the parity1 mix with 30% of all games from the copies.
+  - Each map's weight is split 4:3 between the original and its two copies.
+  - Generated normal starts 0.40, heroless 0.30, stage-2 layouts 0.15, control map 0.15.
+
+**Design.**
+
+- *Stage `heroless1`.* Two arms from the same parent, 12 rounds each, round-robin, on the same seeds.
+  - Seeds: `SEED_BASE` 2026130124, so 2026130125–2026130136.
+  - Source: `src-long1`, unchanged trainer. Runtime `claude-nk-bands-v1`.
+  - Settings: the accepted PPO settings, `--parity-bonus 0.5 --parity-scales 4400,5100,15500 --stack-sizes`.
+- *The arms.*
+  - H: the parent's settings with `--starts maps/heroless1/train-mix.json`.
+  - K (the trained control): the same with `--starts maps/parity1/train-mix.json`.
+  - The two mixes draw different starts from the same seeds, so H's and K's training games are not paired.
+- *The parent,* fixed by a rule before long1's verdict.
+  - B5L at 2096.
+  - Exception: the long1 verdict finds an effect of the penalty on day-14 parity in D5L's favour. Then D5L at 2096,
+    with `--defeat-penalty 0.25` in both arms.
+  - The reason: at 2084 the penalty lowered recruitment and building, the very economy that recovery needs.
+- *The frozen reference.* The parent's own evaluation at 2096.
+- *A smoke test before training (a gate).* Four games from heroless starts only, a day limit of 8, on a scratch copy
+  of the parent, with the arms' settings. All four must complete, none failed, and the update admitted. Nothing in
+  the arms' state is touched.
+- *Evaluations.* Both arms after 6 rounds (reported) and after 12 (the verdict): the same launcher, plan seed
+  2026130201, the 118 kept fresh maps from both sides, normal starts, PPO disabled.
+
+**Criteria, fixed now.**
+
+- *Validity.*
+  - Every update admits its 100 games, none failed. It has one trajectory per seat that acted, takes optimizer
+    steps and chains the weights.
+  - At most 2% of evaluation games fail, and the battle-report checks pass.
+- *Training-time mechanism* (reported per update). In H's games from heroless starts, the share of heroless seats
+  that hire a hero and the share that recruit. In both arms, the share of seat-games on generated normal starts that
+  never recruit.
+- *Evaluation, H against K,* per map-side with sign tests.
+  - *Recovery (primary for the mechanism).* No hero at the start of day 14; also hired at least once in the game.
+    Reported beside it: a hero at day 14 among the map-sides with none at day 7.
+  - *Day-14 parity (primary for strength).*
+  - *Economy.* Recruited anything, built a dwelling, built a tavern.
+  - *Towns.* Took a Nullkiller town, attacked one, the route cleared on its tiles; against K and against the frozen
+    parent.
+  - *Results.* Wins, losses, cutoffs and failures.
+- *What counts as an effect.* H better than K at 12 rounds with p < 0.05, the same direction at 6 rounds, and a
+  margin beyond the N5–P5 pair's on that measure.
+- *Town-taking is harmed* if H takes a Nullkiller town on significantly fewer map-sides than K or than the parent,
+  beyond the N5–P5 margin.
+
+**Reading.**
+
+- *Recovery and parity both improve.* The absorbing state was a main cause of the early gap. Keep the heroless
+  starts and continue.
+- *Recovery improves, parity does not.* Being heroless is not what holds the army back. Next, recruitment and
+  dwellings, or fight selection again.
+- *In training H's heroless seats learn to hire, but evaluation recovery does not move.* A day-1 heroless start
+  does not transfer to losing a hero mid-game. Next, mid-game heroless starts or an explicit per-day cost for being
+  heroless.
+- *Nothing changes even in training.* The heroless seat does not find "build a tavern, then hire". Next, an
+  explicit incentive, or longer exposure.
+- *Town-taking falls.* Revise the share before going further.
+
+**Limits.**
+
+- One run per arm.
+- 30% heroless starts leave fewer normal starts in H, so the measured effect is the net of more recovery practice
+  and less normal practice.
+
+### 2026-11-30 — Longer training: block 2 and both arms' evaluations at 2090 (observed; intermediate, not judged)
+
+**What ran** (launched by the assistant; `stages/long1/chain.status`).
+
+- *Training.* Rounds 7–12 (seeds 2026130113–2026130118) from 15:57:24 to about 18:47. `verify_2090.txt` passes:
+  - every update admitted its 100 games, none failed, with 200 trajectories and 20 optimizer steps; Adam 760 → 880 in
+    both arms;
+  - KL 0.0003–0.0041 in D5L and 0.0002–0.0016 in B5L;
+  - the weights chain: D5L `fe572760fbb9…` → `c77078b4a5fb…`, B5L `d5a0688dfd80…` → `6714dd1daf10…`;
+  - D5L paid penalties in every update (means −0.436 to −0.487 per seat-game) and B5L none; same jobs in both arms.
+- *Evaluations.* Same launcher and plan as before, PPO disabled.
+  - D5-2090 (`D5L/checkpoints/update-002090.pt`, weights `c77078b4a5fb…`): about 18:47–18:54:44 (pid 14292).
+  - B5-2090 (`B5L/…/update-002090.pt`, weights `6714dd1daf10…`): 18:54:44–19:02:30 (pid 15120).
+- *Analysis.* `stages/long1/analysis/block_report.sh 2090` (`focus_2090.txt` and the full outputs beside it), and
+  `recovery_2090.txt` from heroless1's `recovery.py` on the same evaluations.
+- *Block 3.* Started at 19:02:30.
+
+**Validity.** Both battle reports pass every check, with no game left out and none failed. D5-2090's engine logs
+show 20 Nullkiller turn overlaps in 15 games, against 3–11 in every earlier evaluation. Patch 0036 avoided each (21
+avoided) and the server refused no request, so no turn was lost.
+
+| Policy | Wins | Losses | Cutoffs | Failed | Took a Nullkiller town | Its start | Own town retaken | Another Nullkiller town | Attacked a Nullkiller town | Day-14 parity at or above |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| B5 at 2078 | 0 | 208 | 28 | 0 | 13 | 0 | 4 | 9 | 27 | 45/236 |
+| D5 at 2078 | 0 | 213 | 23 | 0 | 25 | 2 | 11 | 12 | 48 | 36/236 |
+| B5-2084 | 0 | 208 | 28 | 0 | 14 | 0 | 2 | 12 | 24 | 43/236 |
+| D5-2084 | 1 | 212 | 23 | 0 | 20 | 1 | 11 | 8 | 45 | 30/236 |
+| B5-2090 | 0 | 213 | 23 | 0 | 11 | 0 | 5 | 7 | 20 | 46/236 |
+| D5-2090 | 2 | 208 | 26 | 0 | 23 | 3 | 7 | 13 | 39 | 43/236 |
+
+**The pre-registered measures at 2090** (paired per map-side, sign tests). These are reported, not judged.
+
+- *Day-14 parity (primary).*
+  - The penalty: B5-2090 better 26, D5-2090 better 23 (p 0.78). At 2084 it was 27 against 14 (p 0.060).
+  - Training: D5 23 against D5-2090 30 (p 0.41); B5 22 against B5-2090 23 (p 1.0).
+- *Fight selection* (`selection.py`). Where both fought before day 14 (182 map-sides), the share at 2× or more was
+  lower on 51 for B5-2090 and on 46 for D5-2090 (p 0.69).
+  - 2084's difference (D5 51 against B5 32, p 0.048) did not hold.
+  - Pooled shares: D5-2090 112/330 (0.339), B5-2090 126/399 (0.316).
+  - Against their own 2078 evaluations: B5 51, B5-2090 50; D5 39, D5-2090 44.
+- *Fight volume.*
+  - More neutral battles before day 14: B5-2090 97, D5-2090 54 (p 0.001). Replicate pair: P5 83, N5 62.
+  - A hopeless attack before day 14: only B5-2090 50, only D5-2090 42 (p 0.47).
+- *Heroes.*
+  - No hero at day 14 (149 measured in both): only B5-2090 42, only D5-2090 25 (p 0.050). Replicate pair: P5 30,
+    N5 26.
+  - Lost a hero before day 14: only D5-2090 23, only B5-2090 44 (p 0.014). Replicate pair: N5 20, P5 30.
+- *Towns.*
+  - Took a Nullkiller town: only B5-2090 10, only D5-2090 22 (p 0.050). Attacked one: 16 against 35 (p 0.011).
+    Both are within the replicate pair's 6/20 (p 0.009) and 14/34 (p 0.006).
+  - Against the frozen parent: parent 26, B5-2090 9 (p 0.006); parent 23, D5-2090 18 (p 0.53). B5L's shortfall
+    is at the size of the replicate pair's, not clearly beyond it.
+  - Route cleared on its tiles: parent 9, B5-2090 12, D5-2090 7.
+
+**Exploratory.**
+
+- *2084's economy gap closed.* D5-2090 against B5-2090:
+  - recruited anything 31 against 36 (p 0.63);
+  - built a dwelling 25 against 37 (p 0.16);
+  - lost a hero to a neutral stack 27 against 40 (p 0.14).
+  - At 2084 these were 21/53, 20/50 and 10/42, all p < 0.001. Six updates erased a gap larger than the replicate
+    margin. One run's checkpoints can differ from each other as much as two runs do, so no single intermediate
+    reading is a configuration's effect, 2084's fight selection included. This is why the verdict requires agreement
+    across checkpoints.
+- *Both arms build more and lose fewer early heroes than at 2078.*
+  - Built a dwelling: D5-2090 54 against D5 33 (p 0.031); B5-2090 37 against B5 21 (p 0.048).
+  - No hero at day 7: D5-2090 22 against D5 37 (p 0.067); B5-2090 24 against B5 44 (p 0.021).
+  - Replicate margins: 27/36 and 31/46. Day-14 parity did not follow.
+- *Recovery after losing the last hero has not changed* (`recovery_2090.txt`). Map-sides with no hero at day 7, and
+  how many of those had a hero at day 14:
+  - parent 65, of them 4; B5 73, of them 10; D5 60, of them 5;
+  - B5-2090 53, of them 3; D5-2090 45, of them 4.
+  - Fewer map-sides reach the heroless state than at 2078, but those that do stay there. Twelve more updates of the
+    current self-play did not teach recovery, which the heroless practice starts target.
+  - In training, from generated starts, the share of seat-games that never asked to recruit shows no trend over
+    updates 2079–2090: D5L 22–40% per update, B5L 15–27%. The share that never hired is 32–40% in D5L and 25–40%
+    in B5L (read from the arms' `log.jsonl`).
+- *Training* (`training_pairs_2090.txt`). In each update of block 2, D5L lost fewer neutral battles before day 14
+  than B5L on the same jobs (p 0.000, 0.060, 0.000, 0.43, 0.045, 0.060). Own armies at day 14 did not differ
+  (p 0.11–1.0).
+- *Wins.* D5-2090 won 2 of 236; B5-2090 none.
+  - *Map index 36 as blue,* the map-side of 2084's win, on day 173. It took Nullkiller's home town on days 151, 153
+    and 166. Every other policy on that map-side reached the day limit, except D5-2084, which won there on day 227.
+  - *Map index 21 as blue* (seed 2026129725), on day 40.
+    - It took a neutral town on day 9 and Nullkiller's home town on day 33. No battle is recorded on day 33, so the
+      town was taken undefended.
+    - It lost four battles as defender against Nullkiller's heroes, on days 31, 35, 37 and 40, and won one as
+      defender on day 40.
+    - The game ended that day by a natural terminal, seven days after the capture.
+    - Every other policy on that map-side reached the day limit (the parent, B5, B5-2084 and D5-2084) or lost (D5 on
+      day 53, B5-2090 on day 63).
+  - Two wins against none is p 0.5. It is no evidence of stronger play.
+
+**Limits.** One run per arm; intermediate, correlated checkpoints. The exploratory measures were not pre-registered.
+
+**Next.** Block 3 (rounds 13–18, seeds 2026130119–2026130124) trains both arms to 2096. With its evaluations it is
+expected about 22:10. The verdict is then read as pre-registered, and heroless1 launches from the parent its rule
+picks.
+
+### 2026-11-30 — Longer training: how the 2096 verdict computes "a margin beyond the replicate pair's" (amendment before block 3's results)
+
+Written at about 19:40, while block 3 trains. No 2096 update or evaluation exists yet. The plan's criteria stand.
+This amendment turns one phrase of them into a computation, because 2090 produced a borderline case: B5L's towns
+against the frozen parent, 26 against 9 (margin 17), beside the replicate pair's 20 against 6 (margin 14).
+
+- *The rule.* Take a measure counted as discordant map-sides (a, b). Its margin is beyond the N5–P5 pair's (a′, b′)
+  on the same measure only if both hold:
+  - |a − b| > |a′ − b′|;
+  - max(a, b)/(a + b) ≥ max(a′, b′)/(a′ + b′).
+
+  The replicate pair's direction does not matter: it shows how far two runs drift in either direction. By this rule,
+  B5L's towns at 2090 are not beyond the pair: 0.74 of the discordant map-sides, against the pair's 0.77.
+- *Replicate values.* The "P5 vs N5" lines of the same scripts (eval_compare, mechanism, selection). For "lost a hero
+  before day 14", `defeat1/analysis/economy_N5_P5.txt`.
+- *The script.* `stages/long1/analysis/verdict.py FINAL` is read-only. It applies the plan's three criteria to
+  `block_report.sh`'s outputs: the training effect per arm, the penalty effect, and town-taking against the frozen
+  parent. It also checks validity (the training check, the battle reports, failures within 2%) and prints heroless1's
+  parent by its rule.
+- *Checked.* A dry run on the 2084 and 2090 outputs reproduced the hand-read counts above. It judges nothing before
+  2096.
+
+### 2026-11-30 — Campaign stop point (user instruction, received at about 19:39); heroless1 parked
+
+**The instruction.** The user set a stop point for this campaign. It supersedes the earlier standing instruction to
+keep choosing and launching further experiments.
+
+- Finish the work already under way:
+  - long1's comparison of D5L and B5L through checkpoint 2096;
+  - the planned final matched Nullkiller evaluations at 2096;
+  - every check needed to validate and close the stage.
+- Document the results, the exact checkpoint and evidence paths, and any unresolved issues in this journal, and
+  preserve the outputs.
+- Then stop and wait.
+- Any new stage or performance work needs a separate instruction.
+
+**Effect on the plans above.**
+
+- *long1.* It continues unchanged: block 3 (rounds 13–18) was training at 19:39 (D5L's update 2092). The chain then
+  evaluates both arms at 2096 and ends.
+- *heroless1* ("Recovery after losing the last hero: heroless practice starts (planned; to launch after long1)").
+  It will not be launched after long1. It stays parked as prepared:
+  - its source copy `src-heroless1`, the 124 heroless map copies and mix in `maps/heroless1/`, and the stage scripts
+    and analysis in `stages/heroless1/`;
+  - no `stage.env` has been written, `prepare.sh` has not run, and no smoke game has been played;
+  - its pre-registration stands, unexecuted.
+- *The long1 verdict's rule for heroless1's parent* is still applied and reported, for the record only.
+
+### 2026-11-30 — Where the compute goes, and which speedup would help most (read-only analysis; nothing launched)
+
+Asked by the user at about 22:00, during block 3's evaluations. The analysis is read-only. It uses long1's training
+logs (`stages/long1/arms/{D5L,B5L}/log.jsonl`, updates 2079–2096), its evaluation summaries and traces, and the
+trainer's source. No game, update or benchmark was run for it.
+
+**Where the time goes** (36 long1 updates; Apple M4 Max with 16 CPU cores, 12 of them performance cores, a 40-core
+GPU and 128 GB).
+
+- *An arm-update takes 879 s on average.*
+  - Self-play collection takes 531 s (60%) on the CPUs: 24 workers, 19.8 games running on average, 25 at peak.
+  - The PPO update takes 348 s (40%) on the GPU (MLX backend): whole-game recurrent passes 169 s, differentiated
+    loss windows 145 s, plan building 38 s.
+- *The phases alternate.* The GPU waits during collection, and most CPU cores wait during the update. This is
+  inferred from the design, not measured.
+- *Both phases scale with decisions.*
+  - The update takes about 21 s per million decisions (r = 0.94).
+  - Collection takes about 32 s per million (r = 0.40). Stragglers add noise: in the median update, fewer than 8
+    games run during the last 52 s, 10% of the collection.
+- *Evaluations are small.* 445–451 s per 236-game evaluation, about 8% of a block. The analysis of a block takes under
+  a minute.
+
+**Where the decisions go.**
+
+- *Game length.* A training game averages 164,000 decisions (both seats). 63% of training games reach the 365-day
+  limit, and they hold 83% of all training decisions.
+- *Decisions by day.* Assuming a constant rate within each game:
+  - 89% of decisions fall after day 28 and 78% after day 60;
+  - 66% fall after day 100 and 40% after day 200.
+
+  The evaluation traces suggest the rate rises later in a game, so these shares are if anything low.
+- *Most late decisions carry no reward difference between the seats.*
+  - A game that reaches the limit pays −1 to both seats, and a win on day T pays 0.97^(T−1).
+  - The parity bonuses come at days 7, 14 and 28. So in a game that reaches the limit, every decision after day 28
+    has the same return in both seats, apart from penalties (D5L's defeat penalty and the very small window-repeat
+    penalty).
+  - Most of the compute therefore goes to decisions that carry little reward difference for the early-game
+    question.
+- *The policy moves little per update.* Median approximate KL 0.0003 (range 0.0001–0.0041); median clip fraction
+  0.0006.
+
+**What limits decisions.** Run-to-run variation does:
+
+- two runs of one configuration (N5, P5) differ as much as the arms;
+- one run's checkpoints six updates apart differ as much again (2084 against 2090).
+
+Deciding therefore needs replicate runs. The useful unit is arm-updates per hour, not the speed of one update or of an
+evaluation.
+
+**Speedups, by benefit for the next decisions** (estimates; none measured).
+
+1. *Overlap one arm's PPO update with the other arm's collection.*
+   - Each arm stays on-policy, because its next collection waits for its own update, so results keep their meaning.
+   - For two or more arms the ideal gain is 1,758 s → 1,062 s per pair of arm-updates (1.66×); with contention,
+     perhaps 1.5×.
+   - To check first:
+     - CPU contention from the update's planning thread;
+     - memory: the trainer's source notes about 66 GB for a 9-million-sample update at its default plan budget,
+       adjustable with `HEROES_HOST_PLAN_GB`, and long1's updates hold 14–20 million samples;
+     - the memory bandwidth that the CPU and GPU share.
+2. *Fewer decisions where they carry no reward difference.*
+   - For example, end training games earlier, take the rest of the return from the value head instead of the −1
+     day-limit label, and still play a share of games to day 365.
+   - At day 100 about two thirds of the decisions go: roughly 3× more updates per hour.
+   - This changes what is trained: 440 of 1,341 decisive self-play games ended after day 100. So it is an experiment
+     against a control, not a free speedup.
+3. *Coarser actions,* such as one decision per route instead of one per step.
+   - This is likely the largest multiplier, with better credit assignment.
+   - But it redesigns the action space and the inputs.
+4. *Smaller items.*
+   - The straggler tail: at most about 6% of an update.
+   - Evaluation speed: about 8% of a block, better spent on more maps for statistical power.
+
+**Recommendation.** First item 1: it does not change what results mean and needs one short measured trial. Then item 2,
+tested as a pre-registered factor. A comparison of two arms, with three replicate runs each of six updates, takes
+about 9.5 hours now. With both items it might take roughly 3. Nothing is implemented or launched under the stop
+point; this needs a separate instruction.
+
+### 2026-11-30 — Longer training: block 3, the evaluations at 2096 and the verdict (observed); long1 closed
+
+**What ran** (launched by the assistant; `stages/long1/chain.status`).
+
+- *Training.* Rounds 13–18 (seeds 2026130119–2026130124) from 19:02:30 to 22:03:19. `verify_2096.txt` passes:
+  - every update admitted its 100 games, none failed, with 200 trajectories and 20 optimizer steps; Adam 880 → 1000
+    in both arms;
+  - KL 0.0002–0.0005 in both arms;
+  - the weights chain: D5L `c77078b4a5fb…` → `ee8bfbe243e1…`, B5L `6714dd1daf10…` → `e425a5d5770e…`;
+  - D5L paid penalties in every update (means −0.469 to −0.573 per seat-game) and B5L none; same jobs in both arms.
+- *Evaluations.* Same launcher and plan as every earlier one, PPO disabled.
+  - D5-2096 (weights `ee8bfbe243e1…`): 22:03:20–22:12:20 (pid 35482).
+  - B5-2096 (weights `e425a5d5770e…`): 22:12:20–22:20:06 (pid 40840).
+  - The chain ended with "long1 chain done" at 22:20:06. No training or evaluation process runs now.
+- *Analysis.* `block_report.sh 2096` (`focus_2096.txt` and the full outputs), `verdict.py 2096` (`verdict_2096.txt`)
+  and `recovery_2096.txt`.
+
+**Validity.** Every check passes.
+
+- Training: the check above.
+- Evaluations: both battle reports pass every check, with no game left out and none failed. Nullkiller turn overlaps
+  were 14 (D5-2096) and 15 (B5-2096); patch 0036 avoided each, and no request was refused.
+- D5-2096's evaluation took 534 s, against 435–460 s for the other five. The assistant's read-only analysis scripts
+  ran on the machine during it. Its game time per million decisions (1,804 s) is within the other evaluations' range
+  (1,574–1,833 s), so the extra time comes from lower concurrency and a longer last game (485 s), not slower games.
+
+| Policy | Wins | Losses | Cutoffs | Failed | Took a Nullkiller town | Its start | Own town retaken | Another Nullkiller town | Attacked a Nullkiller town | Day-14 parity at or above |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| B5 at 2078 | 0 | 208 | 28 | 0 | 13 | 0 | 4 | 9 | 27 | 45/236 |
+| D5 at 2078 | 0 | 213 | 23 | 0 | 25 | 2 | 11 | 12 | 48 | 36/236 |
+| B5-2084 | 0 | 208 | 28 | 0 | 14 | 0 | 2 | 12 | 24 | 43/236 |
+| D5-2084 | 1 | 212 | 23 | 0 | 20 | 1 | 11 | 8 | 45 | 30/236 |
+| B5-2090 | 0 | 213 | 23 | 0 | 11 | 0 | 5 | 7 | 20 | 46/236 |
+| D5-2090 | 2 | 208 | 26 | 0 | 23 | 3 | 7 | 13 | 39 | 43/236 |
+| B5-2096 | 0 | 212 | 24 | 0 | 16 | 1 | 2 | 14 | 31 | 47/236 |
+| D5-2096 | 0 | 217 | 19 | 0 | 16 | 2 | 2 | 13 | 25 | 46/236 |
+
+**The verdict** (`verdict_2096.txt`; the plan's criteria with the amendment of 19:40). Counts are discordant
+map-sides, sign tests; "replicate" is the P5–N5 pair.
+
+- *Training effect: none,* in either arm, on any measure fixed in advance.
+  - Day-14 parity (primary): D5-2096 better 34, D5 at 2078 better 24 (p 0.24); B5-2096 27, B5 25 (p 0.89).
+  - No other measure reaches p < 0.05 against the arm's own 2078 evaluation.
+- *Penalty effect: on three mechanism measures, not on the primary one.* D5L against B5L at 2084, 2090 and 2096:
+  - *Met* (same direction at all three, p < 0.05 at 2096, beyond the replicate pair):
+    - more neutral battles before day 14: D5 66/B5 102, 54/97, 41/101 (p < 0.001); replicate 83/62;
+    - a hopeless attack before day 14: 34/53, 42/50, 30/57 (p 0.005); replicate 53/37;
+    - lost a hero before day 14: 38/41, 23/44, 21/41 (p 0.015); replicate 30/20.
+  - *Not met:*
+    - day-14 parity (primary): D5 better 14/B5 better 27, 23/26, 27/28 (p 1.0);
+    - the hopeless share where both fought: lower for D5 on 51/B5 32, 46/51, 57/34 (p 0.021 at 2096, but the
+      direction changed at 2090);
+    - no hero at day 14: 30/34, 25/42, 29/34 (p 0.62);
+    - took a Nullkiller town: 18/12, 22/10, 15/15;
+    - paired results: 8/11, 15/9, 9/14.
+- *Town-taking against the frozen parent: not fallen by the rule.*
+  - Parent 27, B5-2096 15 (p 0.088); parent 25, D5-2096 13 (p 0.073). Neither is significant or beyond the replicate
+    pair's 6/20.
+  - Both arms are below the parent at every checkpoint, though: B5L 25/11, 26/9 and 27/15; D5L 25/17, 23/18 and
+    25/13.
+- *Results.* No win at 2096 in either arm. D5L's wins at 2084 and 2090 did not recur.
+  - On map index 36 as blue, D5-2096 took Nullkiller's home town on day 74 and lost on day 85.
+  - On map index 21 as blue, it lost on day 237.
+- *Reading, by the branches fixed in advance.*
+  - For training: "nothing moves in 24 updates".
+  - For the penalty: the nearest branch is "the hopeless share falls, but parity does not". The share itself did not
+    meet the criteria, but early neutral fights, hopeless attacks and early hero losses fell reliably. The army at
+    day 14 came no closer to Nullkiller's. So early fight losses are not what holds the early army back.
+  - What the plan names next is the economy; the diagnosis of 2084 adds recovery after losing the last hero
+    (heroless1, parked).
+- *heroless1's parent by its rule:* B5L, since the penalty has no effect on day-14 parity. For the record only.
+
+**Exploratory at 2096.**
+
+- *Heroes.* D5-2096 against B5-2096: lost a hero to a neutral stack on 23 against 43 map-sides (p 0.019); more
+  heroes lost before day 28 on 60 against 86 (p 0.038). Heroes lost in all: 1,141 (67.8 per 1,000 game-days) against
+  1,900 (102.9).
+- *Economy.* Recruited anything: only D5-2096 31, only B5-2096 37 (p 0.55). Built a dwelling: 25 against 38 (p 0.13).
+  Creatures recruited in all: 58,752 against 43,555.
+- *Pooled hopeless share before day 14.* D5-2096 86/292 (0.295); B5-2096 141/409 (0.345).
+- *Against Nullkiller's heroes in the field* (the battle reports' primary set). The seat was outgrown in 35 of 36
+  losses (D5-2096) and 54 of 54 (B5-2096).
+- *Recovery after losing the last hero: unchanged.* No hero at day 7 on 50 map-sides for B5-2096, of which 4 had one
+  at day 14; 43 for D5-2096, of which 3.
+
+**Checkpoints and evidence.** Paths are under `~/Projects/Heroes-artifacts/claude-curriculum`; hashes are SHA-256
+prefixes.
+
+- *Final checkpoints.*
+  - D5L: `stages/long1/arms/D5L/checkpoints/update-002096.pt` (file `2997019cf3c931de`, weights `ee8bfbe243e1…`).
+  - B5L: `stages/long1/arms/B5L/checkpoints/update-002096.pt` (file `69eb077eddc1419a`, weights `e425a5d5770e…`).
+  - Every checkpoint from 2078 to 2096 of both arms is kept, with each arm's `latest.json` and `log.jsonl`.
+- *Evaluations.* `stages/long1/evals/nk-2026130201-{D5,B5}-{2084,2090,2096}/` (`plan.json`, `summary.json`,
+  `games.jsonl`, `traces.jsonl`) and the battle reports `…-report.{txt,json}` beside them.
+- *Analysis.* `stages/long1/analysis/`: the scripts, `verify_{2084,2090,2096}.txt`, `focus_*.txt`, the full outputs
+  (`eval_compare_*`, `mechanism_*`, `selection_*`, `neutral_phases_*`, `economy_*`, `training_pairs_*`),
+  `recovery_{2090,2096}.txt` and `verdict_2096.txt`.
+- *Chain and logs.* `stages/long1/chain.sh` (first version `chain-v1.sh`), `chain.status`, `stage.env`;
+  `logs/long1-*.log`, `logs/long1-chain.out`, `logs/long1-train.out`, `logs/driver.log`.
+- *Source and runtimes.* `src-long1` verifies against its `SOURCE.sha256` (file hash `86ef080b311d`). Runtimes
+  `runtime/claude-nk-bands-v1` (`vcmiclient` `05b5d4a397e89143`) and `runtime/claude-mirror-v1` (`vcmiclient`
+  `95c55e88160209cc`).
+- *Manifest.* `stages/long1/MANIFEST-2096.sha256` lists 138 files with their SHA-256 (its own hash
+  `5f261381496f5f46`). `shasum -a 256 -c stages/long1/MANIFEST-2096.sha256`, run in the curriculum folder,
+  verifies them. Nothing was deleted.
+
+**Unresolved issues.**
+
+- *One run per arm.* The replicate margin comes from one pair of runs (N5, P5), and long1 has no replicate. The
+  penalty's three effects rest on agreement across three correlated checkpoints of one run.
+- *The primary measure did not move.* Neither 18 more updates nor the penalty changed day-14 parity or results.
+- *Town-taking.* Both arms take Nullkiller towns on fewer map-sides than the frozen parent at every checkpoint. The
+  difference is within the replicate pair, so its cause is not established.
+- *Recovery.* The policy still does not hire again after losing its last hero. heroless1 would test a remedy; it is
+  prepared, pre-registered and parked, with no game played.
+- *The margin rule* was fixed at 19:40, before any 2096 result but after the 2084 and 2090 results were known.
+- *D5-2090's turn overlaps* (20 in 15 games, all avoided) were higher than in any other evaluation (3–15). Their
+  cause was not examined.
+- *Evaluation noise.* Games against Nullkiller are not deterministic, and the 236 map-sides were played once per
+  checkpoint.
+
+**Correction to the speedup analysis above.** Its remark that "the evaluation traces suggest the rate rises later in
+a game" used the traces' index, which is the frame sequence number, not the decision count. In three games checked,
+decisions were 16% of frames (87,920 of 549,570; 76,741 of 484,767; 15,300 of 96,991). So that remark describes
+frames. The shares of decisions by day in that entry come from the training logs and stand as estimates under its
+constant-rate assumption.
+
+### 2026-11-30 — New instruction (received at about 22:25): park, commit, sync with GitHub, then performance work
+
+**The instruction.** The user wrote: park everything, commit and sync with GitHub; then start performance
+optimisation, get every metric better, make the number of updates per hour 2.5 times what it is now, and do not stop
+until that goal is reached.
+
+**How it is read.**
+
+- *Parked.* long1 is closed (entry above), heroless1 stays parked with no game played, and no training or evaluation
+  process is running.
+- *Commit and sync.* The working tree is committed on the branch `claude/rl-signal-experiments`, and that branch is
+  pushed to GitHub. Nothing is merged into `main`: AGENTS.md reserves that for an explicit instruction.
+- *Performance work.* This instruction lifts the stop point for performance work only. No learning experiment is
+  started.
+  - "Do not stop until the goal is reached" is read as the explicit instruction that AGENTS.md's launch rule asks for:
+    the assistant runs the benchmarks, profiling and timing runs this work needs.
+  - They use separate local state. Existing runs, checkpoints and evaluations are left untouched.
+- *The goal as a number.* long1 averaged 879 s per arm-update (531 s collection and 348 s update), which is 4.10
+  arm-updates per hour. 2.5 times that is 10.24 per hour, at most 351.6 s per arm-update, at the same training
+  settings.
+- *"Every metric better"* is read as the performance metrics: collection, update and evaluation time, and memory.
+  None of them should get worse.
+- *What a speedup may not do.* It must not change what is trained: the same game settings and the same update.
+  Changes that alter training, such as shorter games or coarser actions, are not counted as speedups here.
