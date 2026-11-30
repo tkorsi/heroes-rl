@@ -106,6 +106,16 @@ def play(arguments, job_fields, copy, queue):
         shutil.rmtree(config.state, ignore_errors=True)
     except OSError:
         pass
+    if os.environ.get("HEROES_PROFILE_DUMP"):
+        # Builds made with -fprofile-instr-generate write their counters when the process ends in the usual way;
+        # a multiprocessing child does not end that way, so each instrumented library is asked to write now.
+        import ctypes
+        from heroes.model import fast, native as native_module
+        for path in (getattr(native_module.module(), "__file__", None), getattr(fast.library(), "_name", None)):
+            try:
+                ctypes.CDLL(path).__llvm_profile_write_file()
+            except (AttributeError, OSError, TypeError):
+                pass
 
 
 def main(arguments=None):
