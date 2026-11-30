@@ -11,9 +11,18 @@ on-policy: its next run starts only after its own update was saved. ``--sequenti
 before has exited, which is the old schedule under the same driver.
 
 A run's games are played when its ``log.jsonl`` holds ``GAMES`` game records of the update that gave a trajectory
-(or its "collected" record, from trainers that write one). The driver writes ``ROOT/pipeline.jsonl``: one record per
-start, per batch played and per exit, with the seconds each took. A file ``ROOT/STOP`` ends the driver after the runs
-in flight. It starts nothing itself beyond ``heroes train``; the caller answers for that under the launch rule.
+(or its "collected" record, from trainers that write one). ``--start-on handed`` starts the next run earlier still,
+when the run before has handed its last game to an actor: its actors then only finish what they play, and the
+processors they leave idle go to the next run's games. That needs ``--slots N``, which lets all runs together play
+at most N games at once (``HEROES_PLAY_SLOTS``), so the machine is never asked for more games than one run plays.
+
+The trainers also get ``HEROES_UPDATE_LOCK`` (one update at a time on the GPU). ``--update-qos`` sets
+``HEROES_UPDATE_QOS``: the update's threads go ahead of the other run's games, since the update needs little of a
+processor but needs a fast one at once (``heroes/priority.py``). ``--actor-nice N`` sets ``HEROES_ACTOR_NICE``.
+
+The driver writes ``ROOT/pipeline.jsonl``: one record per start, per batch handed out and played, and per exit, with
+the seconds each took. A file ``ROOT/STOP`` ends the driver after the runs in flight. It starts nothing itself beyond
+``heroes train``; the caller answers for that under the launch rule.
 """
 from __future__ import annotations
 
@@ -39,15 +48,15 @@ def updates(state):
 class Run:
     """One ``heroes train`` process: an arm's round."""
 
-    def __init__(self, arm, round_number, state, update, games, command, cwd, log, niceness=0):
+    def __init__(self, arm, round_number, state, update, games, command, cwd, log, environment):
         self.arm, self.round, self.state, self.update, self.games = arm, round_number, state, update, games
         self.started = time.monotonic()
-        self.collected = self.exited = None
+        self.handed = self.collected = self.exited = None
         self.offset = (state / "log.jsonl").stat().st_size if (state / "log.jsonl").exists() else 0
         self.played = 0
         self.stream = log.open("a")
-        prefix = ["nice", "-n", str(niceness)] if niceness else []
-        self.process = subprocess.Popen(prefix + command, cwd=cwd, stdout=self.stream, stderr=subprocess.STDOUT)
+        self.process = subprocess.Popen(command, cwd=cwd, stdout=self.stream, stderr=subprocess.STDOUT,
+                                        env=environment)
 
     def poll(self):
         """Read what the trainer logged since the last look; note when its games were played and when it exited."""
@@ -59,7 +68,9 @@ class Run:
             end = data.rfind(b"\n") + 1  # whole lines only
             self.offset += end
             for line in data[:end].splitlines():
-                if b'"event": "collected"' in line:
+                if b'"event": "handed"' in line:
+                    self.handed = self.handed or time.monotonic()
+                elif b'"event": "collected"' in line:
                     self.played = self.games
                 elif line.startswith(b'{"event": "game"') and b'"status": "failed"' not in line:
                     try:
@@ -69,11 +80,13 @@ class Run:
                     self.played += record.get("update") == self.update
             if self.played >= self.games:
                 self.collected = time.monotonic()
+                self.handed = self.handed or self.collected
         if self.exited is None and self.process.poll() is not None:
             self.exited = time.monotonic()
             self.stream.close()
             if self.collected is None:
                 self.collected = self.exited
+            self.handed = self.handed or self.collected
         return self
 
 
@@ -90,14 +103,30 @@ def main(arguments=None):
     parser.add_argument("--arm", action="append", default=[], metavar="NAME=SETTINGS", help="an arm's own settings")
     parser.add_argument("--python", default=sys.executable)
     parser.add_argument("--source", type=Path, default=Path.cwd(), help="the source folder the trainers run from")
-    parser.add_argument("--sequential", action="store_true", help="start a run when the one before has exited")
-    parser.add_argument("--nice", type=int, default=0, help="niceness of the trainers and their actors")
+    parser.add_argument("--start-on", choices=("handed", "collected", "exit"), default="collected",
+                        help="what the run before must have done: handed out its last game, played its games, exited")
+    parser.add_argument("--sequential", action="store_true", help="the old schedule: the same as --start-on exit")
+    parser.add_argument("--slots", type=int, default=0, help="games in play at once over all runs (0: no limit)")
+    parser.add_argument("--actor-nice", type=int, default=0, help="niceness the actors add to their trainer's")
+    parser.add_argument("--update-qos", action="store_true",
+                        help="the update's threads go ahead of other runs' games (HEROES_UPDATE_QOS)")
     parser.add_argument("--poll", type=float, default=0.5)
     options = parser.parse_args(arguments)
+    if options.sequential:
+        options.start_on = "exit"
+    if options.start_on == "handed" and not options.slots:
+        parser.error("--start-on handed needs --slots: two runs' actors would otherwise all play at once")
     own = dict(item.split("=", 1) for item in options.arm)
     root = options.root
     (root / "logs").mkdir(parents=True, exist_ok=True)
     record = (root / "pipeline.jsonl").open("a")
+    environment = dict(os.environ, HEROES_UPDATE_LOCK=str(root / "update.lock"))
+    if options.slots:
+        environment["HEROES_PLAY_SLOTS"] = f"{root / 'slots'}:{options.slots}"
+    if options.actor_nice:
+        environment["HEROES_ACTOR_NICE"] = str(options.actor_nice)
+    if options.update_qos:
+        environment["HEROES_UPDATE_QOS"] = "1"
 
     def note(event, **fields):
         record.write(json.dumps({"event": event, "time": now(), **fields}) + "\n")
@@ -105,7 +134,9 @@ def main(arguments=None):
         print(f"{datetime.now():%F %T} {event} " + " ".join(f"{key}={value}" for key, value in fields.items()), flush=True)
 
     note("pipeline", arms=options.arms, first=options.first, last=options.last, seed_base=options.seed_base,
-         sequential=options.sequential, source=str(options.source), common=options.common, own=own, nice=options.nice)
+         start_on=options.start_on, slots=options.slots, actor_nice=options.actor_nice,
+         update_qos=options.update_qos,
+         source=str(options.source), common=options.common, own=own)
     last_of = {}  # arm -> its latest run
     before = None  # the run started just before
     running = []
@@ -113,8 +144,11 @@ def main(arguments=None):
 
     def watch():
         for run in list(running):
-            was_collected, was_exited = run.collected, run.exited
+            was_handed, was_collected, was_exited = run.handed, run.collected, run.exited
             run.poll()
+            if was_handed is None and run.handed is not None and run.collected is None:
+                note("handed", arm=run.arm, round=run.round, update=run.update,
+                     seconds=round(run.handed - run.started, 1))
             if was_collected is None and run.collected is not None and run.exited is None:
                 note("collected", arm=run.arm, round=run.round, update=run.update,
                      seconds=round(run.collected - run.started, 1))
@@ -133,8 +167,8 @@ def main(arguments=None):
                 while True:
                     watch()
                     mine = last_of.get(arm)
-                    gate = before is None or (before.exited is not None if options.sequential
-                                              else before.collected is not None)
+                    gate = before is None or getattr(before, {"exit": "exited"}.get(options.start_on,
+                                                                                  options.start_on)) is not None
                     if gate and (mine is None or mine.exited is not None):
                         break
                     time.sleep(options.poll)
@@ -156,7 +190,7 @@ def main(arguments=None):
                 command = [options.python, "-m", "heroes", "train", str(options.games), "--state", str(state),
                            "--seed", str(seed), *shlex.split(options.common), *shlex.split(own.get(arm, ""))]
                 run = Run(arm, round_number, state, expected + 1, options.games, command, options.source,
-                          root / "logs" / f"{arm}.log", options.nice)
+                          root / "logs" / f"{arm}.log", environment)
                 note("start", arm=arm, round=round_number, update=expected + 1, seed=seed, pid=run.process.pid)
                 running.append(run)
                 last_of[arm] = before = run

@@ -35,7 +35,7 @@ import traceback
 
 import torch
 
-from . import checkpoint
+from . import checkpoint, priority
 from .actor import Game, Job, compact_recipe, compile_recipe, play, play_builtin
 from .engine.env import COLORS, Env, NativeEnv
 from .learner.ppo import WINDOW_REPEAT_PENALTY
@@ -178,9 +178,56 @@ def _stop_actor(*_):
     sys.exit(0)  # unwinds through the game in play, stopping its engine and removing its folder
 
 
+class _PlaySlot:
+    """One of a fixed number of games in play on this machine, among the runs that name the same folder.
+
+    Runs started side by side (``tools/experiments/pipeline.py``) each have their own actors. While one run's last
+    games end, most of its actors are idle, and the next run's actors may already play: with a slot per game the
+    two runs together never play more games at once than one run alone does. ``HEROES_PLAY_SLOTS`` is
+    ``FOLDER:COUNT``; a slot is an exclusive lock on one of COUNT files in FOLDER, so a slot is free again the moment
+    its actor ends, however it ends. Without the variable every actor plays at once, as before.
+    """
+
+    def __init__(self):
+        self.files, self.stream = (), None
+        spec = os.environ.get("HEROES_PLAY_SLOTS")
+        if spec:
+            folder, _, count = spec.rpartition(":")
+            os.makedirs(folder, exist_ok=True)
+            first = os.getpid() % int(count)  # actors start their search at different slots
+            self.files = [os.path.join(folder, f"slot-{(first + index) % int(count):02d}")
+                          for index in range(int(count))]
+
+    def __enter__(self):
+        while self.files and self.stream is None:
+            for path in self.files:
+                stream = open(path, "w")
+                try:
+                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    stream.close()
+                    continue
+                self.stream = stream
+                break
+            else:
+                time.sleep(0.2)
+        return self
+
+    def __exit__(self, *_):
+        if self.stream is not None:
+            self.stream.close()  # releases the lock
+            self.stream = None
+
+
 def worker(config, pipe, trainer):
     """One actor process. It plays the games it is handed, one at a time."""
     torch.set_num_threads(1)
+    # Beside another run's update, the games give way: the update needs little of a processor but needs it at once,
+    # or the GPU waits (journal, 2026-11-30). The engine an actor starts inherits its niceness.
+    niceness = int(os.environ.get("HEROES_ACTOR_NICE", "0"))
+    if niceness > 0:
+        os.nice(niceness)
+    slot = _PlaySlot()
     # A game allocates millions of objects that are freed by reference counting. The cyclic collector
     # finds nearly nothing among them and took a tenth of a game's time; it runs between games instead.
     gc.disable()
@@ -215,7 +262,8 @@ def worker(config, pipe, trainer):
                     last[0] = now
                     send("progress", (job.number, day, choices))
 
-            game = _play_job(env, model, job, config, report)
+            with slot:
+                game = _play_job(env, model, job, config, report)
             game.weights = weights
             send("game", game)
             del game
@@ -470,6 +518,7 @@ class Batch:
         self.retry, self.retried = deque(), set()
         self.drawn = 0  # the new jobs drawn so far, retries not counted
         self.games, self.tally, self.started = [], {"red": 0, "blue": 0, "truncated": 0, "failed": 0}, time.monotonic()
+        self.handed = False  # every game of the batch has been handed to an actor
 
         self.days_played = 0
 
@@ -511,6 +560,12 @@ class Batch:
             if self.config.opponent is not None and self.config.imitation_weight(self.update) > 0:
                 job = replace(job, teacher=True)
             pool.submit(path, job)
+        if not self.handed and len(games) + len(pool.busy) >= self.target:
+            # From here on this run's actors only finish what they play: whoever starts the next run beside this one
+            # may do so now (tools/experiments/pipeline.py). A failed game is still replaced by another.
+            self.handed = True
+            self.log.write("handed", update=self.update, playing=len(pool.busy),
+                           seconds=round(time.monotonic() - self.started, 1))
         message = pool.next(timeout)
         if message is None:
             return False
@@ -644,9 +699,11 @@ class _UpdateTurn:
             self.stream = open(self.path, "w")
             fcntl.flock(self.stream, fcntl.LOCK_EX)
             self.waited = time.monotonic() - started
+        priority.update_thread()  # before the update starts its own threads, which then start as this one is
         return self
 
     def __exit__(self, *_):
+        priority.after_update()
         if self.stream is not None:
             self.stream.close()  # releases the lock
 

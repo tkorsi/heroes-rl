@@ -16,6 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 import gc
 import time
 
+from ... import priority
+
 PLANS_AHEAD = 2  # minibatch plans a helper thread builds while the GPU runs earlier steps
 
 
@@ -214,7 +216,8 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None, 
     prepared_prefixes = None
     weighted = [0.0] * 4
     count_seen = completed = 0
-    planner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ppo-plans")
+    planner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ppo-plans",
+                                 initializer=priority.update_thread)
     try:
         backend = MLXBackend(manifest, array_loader=lambda value: value, plan_loader=load_history)
         prepared = time.perf_counter()

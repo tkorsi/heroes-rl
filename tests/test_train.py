@@ -451,3 +451,60 @@ def test_the_battle_record_alone_logs_parity_without_changing_rewards(fake_engin
     assert (records[0]["battle_record"], records[0]["parity_bonus"]) == (True, 0.0)
     for game in (record for record in records if record["event"] == "game"):
         assert game["parity"]["red"] == {"7": [1800, 1950]} and set(game["parity_bonuses"].values()) == {0}
+
+
+def test_runs_side_by_side_share_play_slots_and_take_turns_updating(config, tmp_path, monkeypatch):
+    """What tools/experiments/pipeline.py asks of a trainer: the records it waits for, slots and the update's turn."""
+    from heroes.train import _PlaySlot, _UpdateTurn
+    monkeypatch.setenv("HEROES_PLAY_SLOTS", f"{tmp_path / 'slots'}:2")
+    monkeypatch.setenv("HEROES_UPDATE_LOCK", str(tmp_path / "update.lock"))
+    monkeypatch.setenv("HEROES_ACTOR_NICE", "1")
+    state = train(config, 4, fresh=True, out=io.StringIO())
+    assert state.progress["updates"] == 2 and state.progress["games"] == 4
+    events = [record["event"] for record in _log(config)]
+    # Every batch says when its last game was handed out and when its games were played, in that order.
+    for update in (1, 2):
+        marks = [record["event"] for record in _log(config)
+                 if record.get("update") == update and record["event"] in ("handed", "collected", "update")]
+        assert marks == ["handed", "collected", "update"]
+    assert events.count("handed") == 2 and sorted(path.name for path in (tmp_path / "slots").iterdir()) == [
+        "slot-00", "slot-01"]
+
+    # Two slots: a third game waits until one is free.
+    first, second, third = _PlaySlot(), _PlaySlot(), _PlaySlot()
+    first.__enter__()
+    second.__enter__()
+    held = {first.stream.name, second.stream.name}
+    assert len(held) == 2
+    import threading
+    entered = threading.Event()
+    waiter = threading.Thread(target=lambda: (third.__enter__(), entered.set()), daemon=True)
+    waiter.start()
+    assert not entered.wait(0.6)  # both slots are taken
+    first.__exit__()
+    assert entered.wait(5) and third.stream.name in held
+    second.__exit__()
+    third.__exit__()
+
+    # One update at a time: a second run's update waits for the first one's.
+    order = []
+    with _UpdateTurn() as turn:
+        assert turn.waited < 1
+
+        def other():
+            with _UpdateTurn() as later:
+                order.append(("second", later.waited))
+        second_run = threading.Thread(target=other, daemon=True)
+        second_run.start()
+        time.sleep(0.5)
+        order.append(("first", 0.0))
+    second_run.join(5)
+    assert [name for name, _ in order] == ["first", "second"] and order[1][1] >= 0.4
+
+
+def test_without_the_variables_a_run_takes_no_slot_and_no_lock(config, monkeypatch):
+    from heroes.train import _PlaySlot, _UpdateTurn
+    for name in ("HEROES_PLAY_SLOTS", "HEROES_UPDATE_LOCK", "HEROES_ACTOR_NICE"):
+        monkeypatch.delenv(name, raising=False)
+    with _PlaySlot() as slot, _UpdateTurn() as turn:
+        assert slot.stream is None and turn.stream is None and turn.waited == 0.0

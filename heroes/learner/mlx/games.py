@@ -18,6 +18,8 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 import time
 
+from ... import priority
+
 # Consecutive loss windows of a game that are differentiated in one pass. A segment's GPU memory grows with the frames
 # its windows span: under daily budgets a seat answers far less often per frame, so a window spans more frames and a
 # run may need fewer windows per pass (HEROES_SEGMENT_WINDOWS). The gradient is the same sum either way.
@@ -327,7 +329,8 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None, 
     weighted = [0.0] * 4
     count_seen = completed = 0
     history, stopped = [], False
-    planner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ppo-plans")
+    planner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ppo-plans",
+                                 initializer=priority.update_thread)
     try:
         backend = MLXBackend(manifest, array_loader=lambda value: value, plan_loader=None)
         mx = backend.mx
@@ -365,6 +368,7 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None, 
         for _ in range(config.epochs):
             minibatches = batch.game_minibatches(config, schedule)
             shares = []
+            priority.update_process()
             if taught:
                 drawn = torch.randperm(len(teacher), generator=teacher_order).tolist()
                 shares = [drawn[index::len(minibatches)] for index in range(len(minibatches))]
@@ -373,6 +377,8 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None, 
             ahead = {order[0]: planner.submit(planned, order[0])}
             cursor = 0
             for position, selected in enumerate(minibatches):
+                if position == 1:
+                    priority.update_process()  # the threads the first step started
                 samples = sum(len(rollouts[game].decisions) for game in selected)
                 gradients, active = {}, set()
                 sums = [mx.zeros(()) for _ in range(4)]
