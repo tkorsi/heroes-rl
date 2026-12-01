@@ -94,8 +94,11 @@ def _device(mx, value):
     return value
 
 
-# Frames of whole-game passes that run side by side in one kernel call (HEROES_SCAN_FRAMES for measurements).
-SCAN_FRAMES = int(os.environ.get("HEROES_SCAN_FRAMES", "3000000"))
+# Frames of whole-game passes that run side by side in one kernel call. Twelve million takes a step's twenty
+# games in one call: the pass then waits for the step's longest game alone. On a batch of 13.7 million samples
+# the game passes took 128 s at three million, 88 s at six, 62 s at twelve and no less beyond (journal,
+# 2026-12-01); the states are each game's own either way. HEROES_SCAN_FRAMES sets another number.
+SCAN_FRAMES = int(os.environ.get("HEROES_SCAN_FRAMES", "12000000"))
 TAUGHT_IN_FLIGHT = 256  # imitation examples queued for the GPU before the step waits for them
 
 
