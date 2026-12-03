@@ -471,7 +471,20 @@ def test_bonus_days_through_the_game_need_a_line_for_every_day_and_complete_for_
         assert game["parity_bonuses"]["red"] == pytest.approx(0.2 * 1400 / 2800 + 0.2 * 1800 / 3600, abs=1e-5)
         # Blue won before day 21: that day's whole bonus is its own.
         assert game["parity_bonuses"]["blue"] == pytest.approx(0.2 * 1350 / 2800 + 0.2 * 1950 / 3600 + 0.2, abs=1e-5)
+    # A weight for each bonus day in place of the one weight: day 3 pays 0.4, day 7 nothing, day 21 0.1.
+    weighted = [item for item in arguments if item not in ("--parity-bonus", "0.2")]
+    weighted[weighted.index(str(tmp_path / "state"))] = str(tmp_path / "weighted")
+    main([*weighted, "--parity-weights", "0.4,0,0.1"])
+    records = [json.loads(line) for line in (tmp_path / "weighted" / "log.jsonl").read_text().splitlines()]
+    assert (records[0]["parity_weights"], records[0]["parity_bonus"]) == ([0.4, 0.0, 0.1], 0.4)
+    for game in (record for record in records if record["event"] == "game"):
+        assert game["parity_bonuses"]["red"] == pytest.approx(0.4 * 1400 / 2800, abs=1e-5)
+        assert game["parity_bonuses"]["blue"] == pytest.approx(0.4 * 1350 / 2800 + 0.1, abs=1e-5)
     for bad in (["--parity-days", "7,14,28"], ["--parity-complete"],
+                ["--parity-bonus", "0.2", "--parity-weights", "0.1,0.1,0.1", "--parity-scales", "1,2,3"],
+                ["--parity-weights", "0.1,0.1", "--parity-scales", "1,2,3"],
+                ["--parity-weights", "0,0,0", "--parity-scales", "1,2,3"],
+                ["--parity-weights", "0.1,x,0.1", "--parity-scales", "1,2,3"],
                 ["--parity-bonus", "0.2", "--parity-days", "14,7", "--parity-scales", "1,2"],
                 ["--parity-bonus", "0.2", "--parity-days", "7,x", "--parity-scales", "1,2"],
                 ["--parity-bonus", "0.2", "--parity-days", "7,14,28,56", "--parity-scales", "1,2,3"]):

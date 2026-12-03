@@ -15,6 +15,8 @@ the whole game, a seat that ends the game early by winning would give up the day
 pays a winner the whole weight of each of them, so that winning is never worth less than holding out. Its
 ``measure`` is what the bonus reads: the "whole" army, or the "field" army alone, the heroes' total strengths
 without the towns' garrisons. Troops left at home then earn nothing, and a hero lost with its army costs the bonus.
+Its ``weights`` give each bonus day a weight of its own in place of the one ``weight``, so that the early days can
+keep theirs while later weeks pay less.
 """
 from __future__ import annotations
 
@@ -36,18 +38,26 @@ class Plan:
     complete: bool = False  # a seat that won is paid the whole weight of every bonus day after the game's last
     every_day: bool = False  # the engine wrote a line every day (Engine.day_lines)
     measure: str = "whole"  # the army the bonus reads: "whole", or "field" for the heroes' alone
+    weights: tuple = ()  # one weight per bonus day in place of ``weight``; empty: ``weight`` on every day
 
     def __post_init__(self):
         if self.measure not in MEASURES:
             raise ValueError(f"The bonus reads one of {tuple(MEASURES)}")
+        if self.weights and (len(self.weights) != len(tuple(self.days)) or not any(self.weights) or any(
+                not (math.isfinite(weight) and weight >= 0) for weight in self.weights)):
+            raise ValueError("Bonus weights are one number of zero or more for each bonus day, not all zero")
         days = tuple(self.days)
         if (not days or any(type(day) is not int or day < 1 for day in days)
                 or any(later <= day for day, later in zip(days, days[1:]))):
             raise ValueError("Bonus days are game days in ascending order")
         if not self.every_day and not set(days) <= set(DAYS):
             raise ValueError(f"A bonus day other than {DAYS} needs the engine's line for every day")
-        if self.weight and len(self.scales) != len(days):
+        if (self.weight or self.weights) and len(self.scales) != len(days):
             raise ValueError("The parity bonus needs a reference army for each bonus day")
+
+    def day_weights(self):
+        """Each bonus day's weight, in the days' order."""
+        return tuple(self.weights) if self.weights else (self.weight,) * len(self.days)
 
     def kept(self, day):
         """Whether the log keeps ``day``'s measurement: a bonus day, one of the engine's three, or a week's start."""
@@ -100,21 +110,27 @@ def bonuses(days, measured, weight, scales, bonus_days=DAYS, complete_after=None
 
     Each bonus day's bonus, ``weight × min(1, own / scale)``, goes to the trajectory's first decision on or after
     that day, or to its last decision when it has none so late. A day without a measurement or a figure gives none.
-    ``complete_after`` is the last day of a game this seat won, else None: every bonus day after it then pays the
-    whole ``weight`` at the seat's last decision.
+    ``weight`` is one number for every bonus day, or one number per bonus day; a day whose weight is 0 pays nothing.
+    ``complete_after`` is the last day of a game this seat won, else None: every bonus day after it then pays its
+    whole weight at the seat's last decision.
     """
-    if not weight or not days:
+    weights = tuple(weight) if isinstance(weight, (tuple, list)) else (weight,) * len(bonus_days)
+    if not any(weights) or not days:
         return ()
+    if len(weights) != len(bonus_days) or any(not (math.isfinite(item) and item >= 0) for item in weights):
+        raise ValueError(f"The parity bonus needs a weight of zero or more for each of days {tuple(bonus_days)}")
     if len(scales) != len(bonus_days) or any(not (math.isfinite(scale) and scale > 0) for scale in scales):
         raise ValueError(f"The parity bonus needs a positive reference army for each of days {tuple(bonus_days)}")
     found = []
-    for day, scale in zip(bonus_days, scales):
+    for day, scale, day_weight in zip(bonus_days, scales, weights):
+        if not day_weight:
+            continue
         if complete_after is not None and day > complete_after:
-            found.append((len(days) - 1, float(weight)))
+            found.append((len(days) - 1, float(day_weight)))
             continue
         own = (measured.get(day) or (None,))[0]
         if own is None:
             continue
         index = next((position for position, decision_day in enumerate(days) if decision_day >= day), len(days) - 1)
-        found.append((index, weight * min(1.0, max(0.0, own) / scale)))
+        found.append((index, day_weight * min(1.0, max(0.0, own) / scale)))
     return tuple(found)

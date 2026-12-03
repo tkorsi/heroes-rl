@@ -18284,3 +18284,14 @@ checkpoint against Nullkiller on the fixed plan as in B5-2096-x, with `--day-lin
 - *What it is for:* each side's whole and field army by week with the number of games that reached the week
   (`day_curve.py`). It shows how Nullkiller's army grows past day 28, where the reference armies of a bonus through
   the game have to come from. Later weeks describe only the games that lasted.
+
+### 2026-12-03 — A weight for each bonus day; a yardstick on the field army (implemented, tested, unused)
+
+- `heroes train --parity-weights W1,…,Wn`, in place of `--parity-bonus`: one weight for each bonus day
+  (`heroes.parity.Plan.weights`; 0 makes a day pay nothing). A winner's completion pays each unreached day its own
+  weight. With one weight for all days, a bonus through the whole game either dwarfs the outcome or cuts what days
+  7, 14 and 28 pay now by an order of magnitude; with a weight per day the early days can keep theirs and later
+  weeks pay a smaller one. The start record names `parity_weights`.
+- `training_readout.py --yardstick WEIGHT:S7,S14,S28:field` reads the field armies, for arms whose logs keep them.
+- The suite passes: 205 tests. Used in no game yet. The check stage `dayscheck` was prepared from commit `ead950d`,
+  before this change; it does not exercise it.

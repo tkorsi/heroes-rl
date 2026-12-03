@@ -2,7 +2,7 @@
 
     python tools/experiments/training_readout.py ROOT --parent-updates 2096 [--games 100] [--early 1-2] [--late 7-12]
         [--starts nk-] [--contrast NAME=WITH:WITHOUT,WITH:WITHOUT...] [--threshold 0.02]
-        [--yardstick 0.5:4400,5100,15500] [--json OUT]
+        [--yardstick 0.5:4400,5100,15500[:field]] [--json OUT]
 
 ``ROOT/arms/<ARM>/log.jsonl`` are the arms' training logs, as ``pipeline.py`` leaves them. Round ``r`` of an arm is
 its update ``parent-updates + r``; its games are the ones logged for that update.
@@ -19,7 +19,8 @@ mean field army (the heroes' alone, without the towns' garrisons) at the start o
 Arms that are paid on different days or by different scales cannot be compared by what they were paid. With
 ``--yardstick WEIGHT:SCALE7,SCALE14,SCALE28`` ``Q`` is instead computed for every arm from the logged armies: the
 weight times min(1, own army / scale), summed over days 7, 14 and 28 (a day the game did not reach gives nothing),
-whatever the arm's own bonus was.
+whatever the arm's own bonus was. A third part, ``:field``, reads the field armies (the heroes' alone) instead of
+the whole ones; only logs that keep them can be read so.
 
 ``--contrast`` names a setting and the pairs of arms that differ in it only and played the same job draws. For each
 pair it prints the mean over the late rounds of the difference, with the setting minus without it, for ``Q`` and the
@@ -70,8 +71,9 @@ def mean(values):
 def round_metrics(games, update, prefix, yardstick=None):
     """One round of one arm: what its admitted games from ``prefix`` starts show, and its update's own figures.
 
-    ``yardstick`` is None for ``Q`` as paid, or ``(weight, scales)`` for ``Q`` from the logged armies of days 7, 14
-    and 28, the same for every arm."""
+    ``yardstick`` is None for ``Q`` as paid, or ``(weight, scales)`` or ``(weight, scales, measure)`` for ``Q`` from
+    the logged armies of days 7, 14 and 28, the same for every arm; the measure is "whole" or "field"."""
+    yard_key = {"whole": "parity", "field": "field"}[yardstick[2] if yardstick and len(yardstick) > 2 else "whole"]
     admitted = [game for game in games if game.get("status") != "failed"]
     chosen = [game for game in admitted if (game.get("start") or "").startswith(prefix)]
     bonuses, armies, fields, seats = [], {day: [] for day in DAYS}, {day: [] for day in DAYS}, []
@@ -82,9 +84,11 @@ def round_metrics(games, update, prefix, yardstick=None):
             if paid is not None and yardstick is None:
                 bonuses.append(float(paid))
             elif paid is not None:  # the seats that were trained on, by the yardstick
-                weight, scales = yardstick
-                bonuses.append(sum(weight * min(1.0, max(0.0, measured[day][0]) / scale) for day, scale in zip(DAYS, scales)
-                                   if measured.get(day) and measured[day][0] is not None))
+                weight, scales = yardstick[:2]
+                read = (game.get(yard_key) or {}).get(seat)
+                if read is not None:  # None: a log from before the field armies were kept
+                    bonuses.append(sum(weight * min(1.0, max(0.0, read[day][0]) / scale)
+                                       for day, scale in zip(DAYS, scales) if read.get(day) and read[day][0] is not None))
             for found, source in ((armies, measured), (fields, (game.get("field") or {}).get(seat) or {})):
                 for day, pair in source.items():
                     if pair is not None and pair[0] is not None and day in found:
@@ -123,7 +127,8 @@ def round_metrics(games, update, prefix, yardstick=None):
 def settings(start):
     """What must stay the same over an arm's runs: the update's settings, the guard and the rewards."""
     names = ("ppo", "guard", "both_seats", "seat_relative", "stack_sizes", "parity_bonus", "parity_scales",
-             "parity_days", "parity_complete", "parity_measure", "day_lines", "defeat_penalty", "defeat_limit",
+             "parity_days", "parity_complete", "parity_measure", "parity_weights", "day_lines", "defeat_penalty",
+             "defeat_limit",
              "starts_file", "games",
              "games_per_update", "limits", "opponent", "backend")
     return {name: start.get(name) for name in names}
@@ -231,18 +236,23 @@ def main(arguments=None):
     parser.add_argument("--starts", default="nk-", help="prefix of the starts the game columns are read on")
     parser.add_argument("--contrast", action="append", default=[], metavar="NAME=WITH:WITHOUT,...")
     parser.add_argument("--threshold", type=float, default=0.02)
-    parser.add_argument("--yardstick", metavar="WEIGHT:SCALE7,SCALE14,SCALE28",
+    parser.add_argument("--yardstick", metavar="WEIGHT:SCALE7,SCALE14,SCALE28[:field]",
                         help="compute Q for every arm from the logged armies of days 7, 14 and 28 instead of from "
-                             "what the arm was paid")
+                             "what the arm was paid; with :field from the field armies")
     parser.add_argument("--json", type=Path)
     options = parser.parse_args(arguments)
     early, late = span(options.early), span(options.late)
     yardstick = None
     if options.yardstick:
-        weight, _, listed = options.yardstick.partition(":")
-        yardstick = (float(weight), tuple(float(item) for item in listed.split(",")))
-        if len(yardstick[1]) != len(DAYS) or not yardstick[0] > 0 or any(not scale > 0 for scale in yardstick[1]):
-            raise SystemExit("--yardstick takes a positive weight and a positive army for each of days 7, 14 and 28")
+        weight, listed, measure = (options.yardstick.split(":") + ["whole"])[:3]
+        try:
+            yardstick = (float(weight), tuple(float(item) for item in listed.split(",")), measure)
+        except ValueError:
+            yardstick = (0.0, (), measure)
+        if (len(yardstick[1]) != len(DAYS) or not yardstick[0] > 0 or any(not scale > 0 for scale in yardstick[1])
+                or measure not in ("whole", "field") or options.yardstick.count(":") > 2):
+            raise SystemExit("--yardstick takes a positive weight, a positive army for each of days 7, 14 and 28, "
+                             "and optionally :field")
     arms, problems, seeds, drawn, kinds = {}, [], {}, {}, {}
     for folder in sorted(path for path in (options.root / "arms").iterdir() if (path / "log.jsonl").is_file()):
         starts, games, updates = load(folder / "log.jsonl")

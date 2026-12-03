@@ -118,8 +118,13 @@ def test_a_yardstick_reads_every_arm_by_the_same_armies_and_other_start_mixes_dr
     expected = (0.5 * 1000 / 2000 + 0.5 * 2000 / 4000 + 0.5 * 1.0 + 0.5 * 3000 / 4000) / 2
     for arm in "ABH":
         assert abs(report["arms"][arm]["1"]["Q"] - expected) < 1e-9
+    # By the field armies: red's heroes carry 400 and nothing, blue's 1800 and 2600.
+    assert training_readout.main([str(tmp_path), "--parent-updates", "10", "--games", "0", "--early", "1-1", "--late",
+                                  "2-2", "--yardstick", "0.5:2000,4000,9000:field", "--json", str(out)]) == 0
+    fielded = (0.5 * 400 / 2000 + 0.0 + 0.5 * 1800 / 2000 + 0.5 * 2600 / 4000) / 2
+    assert abs(json.loads(out.read_text())["arms"]["A"]["1"]["Q"] - fielded) < 1e-9
     capsys.readouterr()
-    for bad in ("0.5:1,2", "0:1,2,3", "0.5:1,0,3"):
+    for bad in ("0.5:1,2", "0:1,2,3", "0.5:1,0,3", "0.5:1,2,3:garrison", "0.5:1,2,3:field:x", "0.5:a,b,c"):
         try:
             training_readout.main([str(tmp_path), "--parent-updates", "10", "--yardstick", bad])
         except SystemExit as refused:

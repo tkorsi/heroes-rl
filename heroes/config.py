@@ -111,6 +111,9 @@ class Config:
     # What the bonus reads: the "whole" army, or the "field" army, the heroes' alone (heroes.parity). The log keeps
     # both in every game with the record, as ``parity`` and ``field``.
     parity_measure: str = "whole"
+    # One weight per bonus day in place of ``parity_bonus`` on every day (heroes.parity.Plan.weights); with it,
+    # ``parity_bonus`` holds the largest of them.
+    parity_weights: tuple = ()
     # With ``defeat_penalty`` above 0, each of the first four battles a trained seat's hero starts against a neutral
     # stack and loses costs that much, from the seat's own event tally (heroes.defeats; journal, 2026-11-30).
     # Self-play only; 0, the default, leaves the rewards as they are.
@@ -145,4 +148,4 @@ class Config:
         if not self.battle_record:
             return None
         return Plan(self.parity_bonus, tuple(self.parity_scales), tuple(self.parity_days), self.parity_complete,
-                    self.day_lines, self.parity_measure)
+                    self.day_lines, self.parity_measure, tuple(self.parity_weights))

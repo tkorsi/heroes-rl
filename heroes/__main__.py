@@ -28,6 +28,17 @@ def _config(arguments):
             changes[name] = True
     if getattr(arguments, "day_lines", False):
         changes.update(battle_record=True, day_lines=True)
+    weights = ()
+    if getattr(arguments, "parity_weights", None) is not None:
+        if getattr(arguments, "parity_bonus", None) is not None:
+            raise ValueError("--parity-weights gives every bonus day its weight: leave --parity-bonus out")
+        try:
+            weights = tuple(float(item) for item in arguments.parity_weights.split(",") if item.strip())
+        except ValueError:
+            raise ValueError("--parity-weights takes numbers, comma separated") from None
+        if not weights or not all(math.isfinite(item) and item >= 0 for item in weights) or not max(weights) > 0:
+            raise ValueError("--parity-weights takes one weight of zero or more for each bonus day, not all zero")
+        arguments.parity_bonus = max(weights)
     if getattr(arguments, "parity_bonus", None) is not None:
         scales = tuple(float(item) for item in (getattr(arguments, "parity_scales", None) or "").split(",") if item.strip())
         days = config.parity_days
@@ -41,7 +52,10 @@ def _config(arguments):
         if not arguments.parity_bonus > 0 or len(scales) != len(days) or any(scale <= 0 for scale in scales):
             raise ValueError(f"--parity-bonus takes a positive weight and --parity-scales {len(days)} positive armies, "
                              "one for each bonus day")
+        if weights and len(weights) != len(days):
+            raise ValueError(f"--parity-weights takes {len(days)} weights, one for each bonus day")
         changes.update(battle_record=True, parity_bonus=arguments.parity_bonus, parity_scales=scales, parity_days=days,
+                       parity_weights=weights,
                        parity_complete=bool(getattr(arguments, "parity_complete", False)),
                        parity_measure=getattr(arguments, "parity_measure", None) or config.parity_measure)
         if not set(days) <= set(config.parity_days):  # a day the engine does not measure by itself
@@ -239,6 +253,9 @@ def main(argv=None):
             command.add_argument("--parity-complete", action="store_true",
                                  help="with --parity-bonus: a seat that wins is paid the whole bonus of every bonus "
                                       "day after the game's last, so that winning is never worth less than waiting")
+            command.add_argument("--parity-weights",
+                                 help="in place of --parity-bonus: one weight for each bonus day, comma separated, "
+                                      "so that days can pay differently (0: a day that pays nothing)")
             command.add_argument("--parity-measure", choices=("whole", "field"),
                                  help="with --parity-bonus: the army the bonus reads, the whole one (default) or the "
                                       "field army alone, the heroes' without the towns' garrisons")
@@ -275,7 +292,8 @@ def main(argv=None):
                      "counts do not go with --games-per-minibatch or --target-kl, the daily budgets "
                      "--stack-moves, --windows and --decisions must be at least 1, --parity-bonus takes a "
                      "positive weight with one positive army in --parity-scales for each bonus day (three, or those "
-                     "of --parity-days, which are ascending), and --defeat-penalty a positive weight, in self-play, "
+                     "of --parity-days, which are ascending), --parity-weights in its place one weight of zero or "
+                     "more for each bonus day, and --defeat-penalty a positive weight, in self-play, "
                      "with --defeat-limit from 0")
     if arguments.command == "train" and arguments.games < 1:
         parser.error("games must be positive")

@@ -74,6 +74,27 @@ def test_the_field_army_is_the_heroes_alone(tmp_path):
         parity.read(tmp_path, 0, measure="garrison")
 
 
+def test_bonus_days_can_have_weights_of_their_own():
+    measured = {7: [2000, 1], 14: [2000, 1], 21: [9000, 1]}
+    days = (7, 14, 21, 22)  # the seat's decisions; it won on day 22
+    found = parity.bonuses(days, measured, (0.5, 0.0, 0.1, 0.05), (4000, 4000, 4000, 4000), (7, 14, 21, 28))
+    assert found == ((0, pytest.approx(0.25)), (2, pytest.approx(0.1)))  # day 14 pays nothing; day 28 was not reached
+    won = parity.bonuses(days, measured, (0.5, 0.0, 0.1, 0.05), (4000,) * 4, (7, 14, 21, 28), complete_after=22)
+    assert won == (*found, (3, 0.05))  # the winner gets the unreached day's own weight
+    assert parity.bonuses(days, measured, (0, 0, 0, 0), (4000,) * 4, (7, 14, 21, 28)) == ()
+    for bad in ((0.5, 0.1), (0.5, -0.1, 0.1, 0.1), (0.5, math.inf, 0.1, 0.1)):
+        with pytest.raises(ValueError, match="weight of zero or more"):
+            parity.bonuses(days, measured, bad, (4000,) * 4, (7, 14, 21, 28))
+    plan = parity.Plan(0.5, (1, 2, 3, 4), (7, 14, 21, 28), every_day=True, weights=(0.5, 0.0, 0.1, 0.05))
+    assert plan.day_weights() == (0.5, 0.0, 0.1, 0.05)
+    assert parity.Plan(0.2, (1, 2, 3)).day_weights() == (0.2, 0.2, 0.2)
+    for bad in ((0.5, 0.1), (0, 0, 0, 0), (0.5, -1, 0, 0), (0.5, math.nan, 0, 0)):
+        with pytest.raises(ValueError, match="Bonus weights"):
+            parity.Plan(0.5, (1, 2, 3, 4), (7, 14, 21, 28), every_day=True, weights=bad)
+    with pytest.raises(ValueError, match="reference army"):
+        parity.Plan(0.0, (1, 2), (7, 14, 28), weights=(0.5, 0.5, 0.5))
+
+
 def test_a_plan_names_ascending_days_the_engine_measures():
     assert parity.Plan().days == parity.DAYS and not parity.Plan().complete
     plan = parity.Plan(0.2, (1, 2, 3, 4), (7, 14, 28, 56), complete=True, every_day=True)
