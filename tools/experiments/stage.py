@@ -34,7 +34,9 @@ The specification (JSON; ``{curriculum}`` and ``{artifacts}`` in strings stand f
                     "reference_policy": NAME, "workers": 24, "day_lines": false (true: the engine's day line
                     every day, on a ``vcmi`` that can)}
     readout         {"early": "1-2", "late": "7-12", "starts": "nk-", "threshold": 0.02,
-                     "yardstick": "0.5:4400,5100,15500" (optional: Q from the logged armies, for arms paid differently)}
+                     "yardstick": "0.5:4400,5100,15500" (optional: Q from the logged armies, for arms paid differently),
+                     "failed_allowed": 0 (failed games an update may have had replaced by other draws: with more,
+                     the follow-up stops as for any other problem of an update)}
     contrasts       {LABEL: [[WITH, WITHOUT], ..]}: pairs of arms that differ in one setting
 """
 from __future__ import annotations
@@ -261,6 +263,8 @@ def after(stage, poll=20.0):
                "--json", str(analysis / "training_readout.json")]
     if readout.get("yardstick"):
         command += ["--yardstick", readout["yardstick"]]
+    if readout.get("failed_allowed"):
+        command += ["--failed-allowed", str(readout["failed_allowed"])]
     for label, pairs in spec["contrasts"].items():
         command += ["--contrast", f"{label}=" + ",".join(f"{a}:{b}" for a, b in pairs)]
     with (analysis / "training_readout.txt").open("w") as handle:

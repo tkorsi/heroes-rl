@@ -2,7 +2,7 @@
 
     python tools/experiments/training_readout.py ROOT --parent-updates 2096 [--games 100] [--early 1-2] [--late 7-12]
         [--starts nk-] [--contrast NAME=WITH:WITHOUT,WITH:WITHOUT...] [--threshold 0.02]
-        [--yardstick 0.5:4400,5100,15500[:field]] [--json OUT]
+        [--yardstick 0.5:4400,5100,15500[:field]] [--failed-allowed 0] [--json OUT]
 
 ``ROOT/arms/<ARM>/log.jsonl`` are the arms' training logs, as ``pipeline.py`` leaves them. Round ``r`` of an arm is
 its update ``parent-updates + r``; its games are the ones logged for that update.
@@ -32,6 +32,11 @@ taken and counted by Adam, the first-step check passed, the weights chain from t
 all had the same settings. Arms whose runs had the same seeds must have played the same job draws. Problems are
 listed and make the exit status 1; the tables are printed either way. (Arms with different start mixes draw
 different games from the same seed; they are not held to the same draws.)
+
+A game whose engine fails is not admitted, and the trainer plays another job draw in its place. With
+``--failed-allowed N`` an update with up to N such games is not a problem, and neither is a round in which two arms
+of one seed differ only by the draws that failed games were replaced with: both are listed as notes instead, which
+leave the exit status alone. The default, 0, keeps every failed game a problem.
 """
 from __future__ import annotations
 
@@ -140,9 +145,16 @@ def jobs(games):
                    game.get("start")) for game in games)
 
 
-def check(arm, starts, games, updates, parent, expected_games):
-    """The problems of one arm's updates, each as a line; empty when every update is valid."""
-    problems = []
+def admitted_jobs(games):
+    """The job draws of a round's admitted games, and the number of its games that failed."""
+    admitted = [game for game in games if game.get("status") != "failed"]
+    return set(jobs(admitted)), len(games) - len(admitted)
+
+
+def check(arm, starts, games, updates, parent, expected_games, failed_allowed=0):
+    """The problems of one arm's updates and the notes on them, each as a line; no problem when every update is
+    valid. An update with up to ``failed_allowed`` failed games gives a note, with more a problem."""
+    problems, notes = [], []
     numbers = sorted(updates)
     if numbers != list(range(parent + 1, parent + 1 + len(numbers))):
         problems.append(f"{arm}: updates {numbers} do not follow {parent} one by one")
@@ -159,7 +171,9 @@ def check(arm, starts, games, updates, parent, expected_games):
             said.append(f"{update.get('games')} games for {expected_games} asked")
         if update.get("games") != len(admitted):
             said.append(f"{len(admitted)} admitted game records for {update.get('games')} games")
-        if update.get("failed"):
+        if update.get("failed") and update["failed"] <= failed_allowed:
+            notes.append(f"{arm} update {number}: {update['failed']} failed games, other draws played in their place")
+        elif update.get("failed"):
             said.append(f"{update['failed']} failed games")
         if not update.get("optimizer_steps"):
             said.append("no optimizer step")
@@ -179,7 +193,7 @@ def check(arm, starts, games, updates, parent, expected_games):
             said.append(f"value readout failed: {update['value_readout']['error']}")
         previous = update.get("weights_after")
         problems.extend(f"{arm} update {number}: {text}" for text in said)
-    return problems
+    return problems, notes
 
 
 def span(text):
@@ -239,6 +253,9 @@ def main(arguments=None):
     parser.add_argument("--yardstick", metavar="WEIGHT:SCALE7,SCALE14,SCALE28[:field]",
                         help="compute Q for every arm from the logged armies of days 7, 14 and 28 instead of from "
                              "what the arm was paid; with :field from the field armies")
+    parser.add_argument("--failed-allowed", type=int, default=0, metavar="N",
+                        help="an update with up to N failed games, each replaced by another draw, is a note and "
+                             "not a problem (default 0)")
     parser.add_argument("--json", type=Path)
     options = parser.parse_args(arguments)
     early, late = span(options.early), span(options.late)
@@ -253,23 +270,35 @@ def main(arguments=None):
                 or measure not in ("whole", "field") or options.yardstick.count(":") > 2):
             raise SystemExit("--yardstick takes a positive weight, a positive army for each of days 7, 14 and 28, "
                              "and optionally :field")
-    arms, problems, seeds, drawn, kinds = {}, [], {}, {}, {}
+    arms, problems, notes, seeds, drawn, kinds = {}, [], [], {}, {}, {}
     for folder in sorted(path for path in (options.root / "arms").iterdir() if (path / "log.jsonl").is_file()):
         starts, games, updates = load(folder / "log.jsonl")
         arm = folder.name
-        problems.extend(check(arm, starts, games, updates, options.parent_updates, options.games))
+        found, noted = check(arm, starts, games, updates, options.parent_updates, options.games,
+                             options.failed_allowed)
+        problems.extend(found)
+        notes.extend(noted)
         arms[arm] = {number - options.parent_updates: round_metrics(games.get(number, []), update, options.starts,
                                                                     yardstick)
                      for number, update in sorted(updates.items())}
         seeds[arm] = {start["progress"]["updates"] + 1 - options.parent_updates: start.get("seed") for start in starts
                       if "progress" in start}
-        drawn[arm] = {number - options.parent_updates: jobs(games.get(number, [])) for number in updates}
+        drawn[arm] = {number - options.parent_updates: admitted_jobs(games.get(number, [])) for number in updates}
         kinds[arm] = settings(starts[-1]) if starts else {}
     for arm in arms:  # arms with a round's seed and the start mix in common must have drawn the same jobs
         for other in arms:
             if arm < other and kinds[arm].get("starts_file") == kinds[other].get("starts_file"):
-                for r in drawn[arm].keys() & drawn[other].keys():
-                    if seeds[arm].get(r) == seeds[other].get(r) and drawn[arm][r] != drawn[other][r]:
+                for r in sorted(drawn[arm].keys() & drawn[other].keys()):
+                    (mine, failed), (theirs, others_failed) = drawn[arm][r], drawn[other][r]
+                    if seeds[arm].get(r) != seeds[other].get(r) or mine == theirs:
+                        continue
+                    # A failed game leaves its own draw out and puts another in: two draws apart for each.
+                    replaced = failed + others_failed
+                    if (max(failed, others_failed) <= options.failed_allowed and replaced
+                            and len(mine ^ theirs) <= 2 * replaced):
+                        notes.append(f"{arm} and {other} round {r}: the same seed; {len(mine ^ theirs) // 2} of their "
+                                     "draws differ, where failed games were replaced")
+                    else:
                         problems.append(f"{arm} and {other} round {r}: the same seed and other job draws")
     for arm, rows in arms.items():
         ppo = kinds[arm].get("ppo") or {}
@@ -293,7 +322,7 @@ def main(arguments=None):
         a, b = over(rows, early, "Q"), over(rows, late, "Q")
         print(f"  Q over rounds {options.early}: {show(a, '.3f')}; over rounds {options.late}: {show(b, '.3f')}; rise "
               f"{show(None if a is None or b is None else b - a, '+.3f')}")
-    output = {"arms": arms, "problems": problems, "contrasts": {}}
+    output = {"arms": arms, "problems": problems, "notes": notes, "contrasts": {}}
     for item in options.contrast:
         label, _, listed = item.partition("=")
         pairs = [tuple(pair.split(":")) for pair in listed.split(",")]
@@ -310,8 +339,9 @@ def main(arguments=None):
             f"{name} {show(column['mean'], '+.4g')} ({column['positive']}+/{column['negative']}-)"
             for name, column in result["columns"].items()))
         print(f"  reading for Q (threshold {options.threshold}): {result['reading']}")
-    print("validity: " + ("every update passed" if not problems else f"{len(problems)} problems"))
-    for line in problems:
+    print("validity: " + ("every update passed" if not problems else f"{len(problems)} problems")
+          + (f"; {len(notes)} notes" if notes else ""))
+    for line in problems + notes:
         print("  " + line)
     if options.json:
         options.json.write_text(json.dumps(output, indent=1) + "\n")

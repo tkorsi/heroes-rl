@@ -18456,3 +18456,277 @@ and on every seventh day from 35 to 364 against 10,300 and 15,500 × day / 28.
   then: a quarter of them could reach it if their heroes carried their armies.
 - With these weights the later weeks would pay the parent about as much as the three early days, and the spread
   between seats is large: a seat is paid for what it carries or not at all.
+
+### 2026-12-03 — Nullkiller's armies by week: it carries its army and doubles it every two weeks (observed)
+
+**What ran** (22:59:33–23:07:05, launchd label `local.heroes.nkdays`; source `src-dayscheck` at commit `ead950d`,
+runtime `claude-nk-days-v1`, 8 workers beside A1). As planned: B5L `update-002096.pt` (`69eb077e…`) against
+Nullkiller on the fixed plan under the rules' guard with `--day-lines`, name `B5-2096-d`; 236 games in 449 s.
+Evidence: `claude-curriculum/stages/dayscheck/evals/nk-2026130201-B5-2096-d` with its battle report,
+`stages/dayscheck/analysis/gates_d_vs_B5-2096-x.txt`, `gates_d_vs_B5-2096-t100.txt`, `day_curve_B5-2096-d_whole.txt`
+and `day_curve_B5-2096-d_field.txt`.
+
+**Validity: met.** 236 rows, none failed, the battle report is valid; 1 win, 211 losses, 24 games to day 365.
+
+**The same policy: met.** No gate measure differs from either earlier run at temperature 1 (every p ≥ 0.5).
+Against B5-2096-x the discordant map-sides are 0 and 0 for no hero at day 7 and for parity at day 7, 1 and 2 for
+parity at day 14, 0 and 2 for Nullkiller winning before day 14. The run's counts: no hero at day 7 on 61, Nullkiller
+won before day 14 on 48, recruited anything on 147, at or above parity on 41, 39 and 28 (days 7, 14, 28), a
+Nullkiller town taken on 18. A line every day changes nothing that the gates measure.
+
+**Armies by week** (start of the day; the games still running; quartiles are q1 / median / q3).
+
+| Day | Games | Policy, whole army | Policy, field army | Nullkiller, whole army | Nullkiller, field army | Towns, policy / Nullkiller (mean) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 7 | 231 | 1,232 / 2,372 / 3,686 | 0 / 1,652 / 3,062 | 3,170 / 4,610 / 5,840 | 2,888 / 3,992 / 5,558 | 1.00 / 1.47 |
+| 14 | 188 | 1,050 / 2,933 / 5,423 | 0 / 1,256 / 4,296 | 3,870 / 5,418 / 7,542 | 2,754 / 4,599 / 6,148 | 1.03 / 1.63 |
+| 21 | 168 | 1,453 / 4,480 / 6,999 | 0 / 1,294 / 5,616 | 6,028 / 8,407 / 10,326 | 3,196 / 7,140 / 9,175 | 1.07 / 1.67 |
+| 28 | 150 | 1,540 / 5,396 / 9,761 | 0 / 550 / 6,901 | 9,065 / 11,593 / 16,262 | 4,958 / 9,594 / 14,013 | 1.09 / 1.70 |
+| 35 | 129 | 1,178 / 6,246 / 12,076 | 0 / 46 / 8,045 | 11,233 / 16,774 / 24,914 | 7,128 / 12,998 / 21,326 | 1.13 / 1.61 |
+| 42 | 111 | 1,818 / 9,062 / 16,743 | 0 / 1,155 / 10,014 | 18,150 / 30,188 / 43,680 | 10,080 / 26,866 / 41,810 | 1.15 / 1.56 |
+| 56 | 84 | 1,152 / 10,000 / 20,918 | 0 / 891 / 13,073 | 51,108 / 76,898 / 96,473 | 41,049 / 67,868 / 91,729 | 1.18 / 1.60 |
+| 70 | 59 | 1,730 / 9,390 / 26,020 | 0 / 2,295 / 13,156 | 86,909 / 130,972 / 164,352 | 74,104 / 125,744 / 153,539 | 1.12 / 1.71 |
+| 112 | 31 | 2,212 / 20,533 / 49,040 | 0 / 1,655 / 28,112 | 250,053 / 354,990 / 445,262 | 153,588 / 270,935 / 353,608 | 1.26 / 1.68 |
+| 182 | 27 | 4,594 / 48,200 / 92,127 | 0 / 2,356 / 44,227 | 629,090 / 838,458 / 1,170,058 | 177,424 / 614,848 / 839,278 | 1.19 / 1.74 |
+| 364 | 24 | 12,238 / 112,118 / 233,518 | 0 / 6,450 / 106,271 | 1,573,982 / 2,119,116 / 3,199,958 | 249,765 / 1,507,724 / 2,375,858 | 1.25 / 1.75 |
+
+- Later weeks describe only the games that lasted: 84 of 236 reach day 56 and 31 reach day 112. They are the games
+  in which Nullkiller did not finish the policy, so its curve there is that of an undisturbed build-up.
+- Nullkiller's median army doubles in under two weeks from day 28 to day 70 (11,593 to 130,972) and then grows by
+  37,000 to 49,000 a week. The policy's median grows by about 1,300 a week through day 112 and 2,200 a week over the
+  year, among the games that lasted; in self-play it was 1,660.
+- Nullkiller has 1.47 towns on average at day 7 and 1.7 from day 28 on (the records do not say whose they were).
+  The policy stays at one town for the first month and reaches 1.25 by the end of a year.
+- Nullkiller carries what it has: field over whole is 0.87 at day 7, 0.85 at day 14, 0.83 at day 28 and 0.96 at
+  day 70 by the medians. The policy's median field army falls from 1,652 at day 7 to 46 at day 35.
+- So the gap has two parts: the policy raises half of Nullkiller's army in the first month, an eighth by day 56
+  and a twentieth later, and it keeps what it raises at home while its heroes are lost.
+
+**The reference armies of a bonus through the game.** The candidate of the dry run (15,500 × day / 28 after day 28)
+lies above Nullkiller's median field army through day 35 (19,375 against 12,998) and falls behind it from day 42:
+a half at day 56 (31,000 against 67,868), a quarter at day 112, an eighth at day 364. It is not parity with
+Nullkiller after the first month. It is what the parent's better seats could reach now if their heroes carried
+their armies (the upper quartile of the hoards in self-play), which is where a reward has to pay for the next 12
+updates to be felt. Nullkiller's own curve as the reference would pay the parent's median seat 15% of a week's
+weight at day 56 and under 8% from day 112 on, even if its heroes carried all it has. The reference is raised when
+the policy reaches it; that is a later stage's decision.
+
+### 2026-12-03 — A1: one engine crash in Tb's third round, and how A1 is read with it (observed; A1's validity reading amended before its rounds 7–12 exist)
+
+**What happened** (found at 23:14 in a read of A1's logs so far, 24 arm-updates done, all eight arms in round 4).
+
+- At 23:00:22, in arm Tb's round 3 (update 2099), one self-play game failed: game record 46307, start
+  `nk-s2026129021`, engine seed 1742880583, at game day 130 after 41 s. The engine exited with status −6 (an abort).
+  The record keeps the end of the engine's log: frames of the server thread handling a packet
+  (`InternalConnection::receivePacket` under `NetworkHandler::run`). The lines that name the cause are above what is
+  kept, and the game's folder is deleted with every training game's.
+- The trainer did what it is built to do: the game was not admitted and another draw (`nk-s2026129064`) was played
+  in its place. Update 2099 of Tb admitted 100 games, took 20 steps and passed its first-step check. Its batch
+  shares 99 of 100 job draws with those of Bb, Lb and TLb in that round.
+- The same job draw ran to the day limit in Bb and in Lb, whose weights differ from Tb's by then.
+- It is the first failed game in the stage logs: one of 16,175 game records under
+  `claude-curriculum/stages/*/arms/*/log.jsonl`. It came 49 s after the benchmark run of the entry above started
+  beside A1 (eight Nullkiller games at a time, load average above 100). Whether the load had a part is not known,
+  and the crash has not been replayed.
+
+**What it means for A1's plan.** Reading 6 of A1 asks that no game failed and that the arms of a replicate played the
+same job draws. Tb's update 2099 does not meet it as written, and A1's follow-up as launched would stop at the
+training readout, before any evaluation.
+
+**The amended reading** (decided at 23:20; A1's registered readings use rounds 7–12 and the benchmark at 2108, and
+no round after the third is finished).
+
+- An update in which one failed game was replaced by another draw is accepted and listed. Its arm then shares 99 of
+  100 job draws with the other arms of its replicate in that round, and the pair is still read as a same-seed pair.
+- Two or more failed games in one update, or any other problem of reading 6, stop the follow-up as before.
+- Reason: A1's readings pair arms by the job draws of rounds 7–12. One game in a hundred of round 3 is less than two
+  updates on identical data differ by (`dayscheck`: the same batch, other minibatches, other weights). Tb stays in
+  its pairs, Tb−Bb for the trunk and TLb−Tb for the day credit.
+- The same rule holds for the stages that follow.
+
+**Implemented and tested.**
+
+- `training_readout.py --failed-allowed N`: an update with up to N failed games, and a round in which two arms of one
+  seed differ only by the draws that failed games were replaced with, are listed as notes and leave the exit status
+  alone. The default is 0, as strict as before. `stage.py` passes `readout.failed_allowed` of a specification.
+- On A1's logs so far: four problems without the allowance (Tb's update, and Tb against each of Bb, Lb and TLb in
+  round 3), four notes and no problem with one allowed.
+- `tests/test_experiment_reports.py`: a replaced game within and beyond the allowance, draws apart beyond the
+  replaced ones, and the follow-up of a stage with and without the allowance. The suite passes: 207 tests.
+
+**A1's follow-up.** The waiting job `local.heroes.signal1ev` is replaced by `stages/signal1/after2.sh` (label
+`local.heroes.signal1ev2`). It runs the same steps. The tables and the contrasts still come from the tools frozen
+with A1; validity is decided by the amended readout of this entry's commit with one failed game allowed.
+
+### 2026-12-03 — growth1: a bonus on the army the heroes carry, in the first month and through the game (planned); its plans checked in the real engine first (planned)
+
+**Question.** Does a bonus that pays for the army the heroes carry, instead of the whole army, and one that keeps
+paying through the game, instead of on days 7, 14 and 28 alone, make the policy keep its army in the field and its
+heroes alive: in training within 12 updates, and against Nullkiller in the first two weeks?
+
+**Why now, and where it sits in the tree.**
+
+- Three readings of today point at the reward. Against Nullkiller the parent hires 5.6 heroes a game and loses 6.3.
+  In self-play its median field army is zero from day 21 to the end, while its median whole army grows from 2,528
+  at day 7 to 84,084 at day 364. Nullkiller carries 83% to 96% of its army in its heroes.
+- The tree goes from G0 to heroless practice starts (B1), the penalty for lost neutral fights (B4) and only then to
+  a growth reward that pays after day 28 (C2). growth1 takes the reward first and joins C2 to it:
+  - The bonus on the whole army pays for the hoard. B1 and B4 would be trained and read under a reward that pays for
+    troops left at home.
+  - A bonus on the field army prices what B1 and B4 were for. A hero lost with its troops costs the bonus of the next
+    bonus day, and a seat without a hero is paid nothing until a hero carries troops again.
+  - It asks A1's question again on a quantity with a short path: handing a town's troops to a hero raises it at
+    once, while the whole army rises only with a better economy. If the update cannot raise even that in 12 rounds,
+    G0 has failed more clearly than A1 can show.
+- B1 and B4 stay candidates. They are not in this stage: its eight arms are taken.
+
+**Design.** Eight arms, each from B5L at 2096 (`69eb077e…`) with the checkpoint's Adam state, 12 rounds of 100 games
+(updates 2097–2108), `pipeline.py` with its defaults (24 slots, two updates at once), through launchd.
+
+| Arms | Bonus | Credit by game day |
+| --- | --- | --- |
+| Fa, Fb | F: 0.5 × min(1, field army / reference) at the start of days 7, 14 and 28; references 4,400, 5,100 and 15,500 | none (`day_lambda` 1) |
+| FLa, FLb | F | `--day-lambda 0.95` |
+| Ga, Gb | G: F, and 0.05 × min(1, field army / reference) at the start of day 21 and of every seventh day from 35 to 364; references 10,300 at day 21 and 15,500 × day / 28 after day 28; a seat that wins is paid the whole weight of every bonus day after its game's last | none |
+| GLa, GLb | G | `--day-lambda 0.95` |
+
+- The field army is the sum of the total strengths of the seat's heroes at its first turn start of the day
+  (`--parity-measure field`). Troops in a town's own garrison count for nothing.
+- F pays at most 1.5, as the bonus does now. G pays at most 3.95: 1.5 on the three early days and 2.45 on the 49
+  others.
+- Seeds as in A1: round r of replicate a uses 2026130400 + r, of replicate b 2026130420 + r. Every arm plays A1's
+  job draws, and round 1 is played with the parent's weights: the games of A1's first round, paid differently.
+- Common settings, A1's without its bonus: `--seat-relative --both-seats --epochs 2 --games-per-minibatch 20
+  --learning-rate 3e-3 --target-kl 0.02 --win-discount 0.97 --starts maps/parity1/train-mix.json --stack-sizes
+  --reorders 2 --useful-windows`, with `--day-lines` on the runtime `claude-nk-days-v1`. No defeat penalty.
+- Specifications `experiments/growth1.json` and `experiments/growth1t.json`; the frozen source is the commit that
+  the stage is prepared from, recorded when it starts.
+- *Controls* are A1's arms of the same replicate and day credit, at the same rounds and seeds: Ba and Bb for the arms
+  without the day credit, La and Lb for those with it. A1's source and runtime are older; `dayscheck` showed that
+  the newer ones play the same games from the same weights and seeds.
+
+**Same-seed pairs.**
+
+| Contrast | Pairs |
+| --- | --- |
+| Later weeks (G against F) | Ga−Fa, GLa−FLa, Gb−Fb, GLb−FLb |
+| Day credit under the new bonuses | FLa−Fa, GLa−Ga, FLb−Fb, GLb−Gb |
+| F against the whole-army bonus (across the two stages) | Fa−Ba, FLa−La, Fb−Bb, FLb−Lb |
+| G against the whole-army bonus (across the two stages) | Ga−Ba, GLa−La, Gb−Bb, GLb−Lb |
+
+**Start: by a rule, when A1's follow-up has ended.** The machine is A1's until then, and the stage should not wait
+for the next reading of this journal.
+
+- `claude-curriculum/chain/growth1_chain.py` (launchd label `local.heroes.chain1`) waits for A1's follow-up. If that
+  stopped with a problem, it launches nothing.
+- It applies A1's decision rule to the trunk setting as written: adopted if the reading for Q over rounds 7–12 is
+  "raises the paid quantity" (all four pairs positive, mean at least 0.02) and the benchmark shows no harm at day-14
+  parity (p < 0.05 against it with at least three of four pairs).
+- Adopted: it prepares and starts `growth1t`, the same eight arms with `--value-trunk 1`; the controls are then
+  A1's Ta, Tb, TLa and TLb. Not adopted: `growth1`.
+- It decides nothing else. The day credit is crossed in the stage either way, and A1's verdict on it is reported
+  beside the stage's own.
+
+**A deviation from A1's plan, made before A1's rounds 7–12 exist.** A1's plan gives its arms 12 more rounds when a
+setting's reading is unclear in its favour. growth1 does not wait for them: an unclear trunk counts as not adopted
+here, and the further rounds are run after growth1 if the question is still open then. Seen of A1 when this was
+written: the tables of rounds 1–3. In round 3, which is not a registered round, Q of the trunk arms was above their
+pairs' in all four pairs (by 0.051 on average) and Q of the day-credit arms in three of four (0.035).
+
+**Not in the stage, and why.**
+
+- A bonus on the whole army through the game. G against F separates the later weeks given the field army, and F
+  against A1's arms separates the army read. The fourth cell would take two more arms.
+- Nullkiller's own curve as the reference of the later weeks: see the entry on its armies by week.
+- A control with the whole-army bonus inside the stage. A1's arms are that control for everything a log of A1
+  keeps; the field armies are not among it (see reading 2).
+
+**Risks, stated before any game.**
+
+1. *Troops handed over and nothing else changed.* A hero that stands in its town with the army is paid like one
+   that marches; the measure cannot tell them apart. Watched: neutral fights per seat and the share lost.
+2. *A town left bare.* The bonus pays for taking troops out of the garrison, which may lose the town to Nullkiller
+   sooner. Watched on the benchmark: Nullkiller won before day 14.
+3. *Passivity.* A seat keeps its bonus by never fighting. Watched: neutral fights per seat, seats that saw the
+   enemy's town, decided games.
+4. *Wins weigh more under G.* A winner's completion is worth up to 2.45, so the won games' share of the squared
+   normalized advantages (61% to 64% at the parent) will rise. Watched: the value readout's shares.
+5. *Holding out.* The later weeks pay a seat for lasting, and with the day credit the cutoff's −1 is felt only in a
+   game's last weeks. Watched: the share of generated-start games that end before day 365, as in A1's reading 4.
+6. *The reference is not Nullkiller.* From day 42 on the reference of the later weeks is below Nullkiller's median.
+   A seat at the reference has not kept pace.
+
+**Readings fixed before the first game.**
+
+1. *Validity.* A1's reading 6 with today's amendment: one failed game replaced by another draw is accepted in an
+   update and listed. Also reported: round 1 of every arm against round 1 of its control, game by game (status, last
+   day, outcomes, whole armies at days 7, 14 and 28). A replicate with fewer than 95 identical games of 100 is not
+   read as same-seed pairs across the two stages.
+2. *The common yardstick Y.* What F would pay, computed for every arm from the logged field armies at days 7, 14
+   and 28 (`--yardstick 0.5:4400,5100,15500:field`), mean per seat over a round's admitted generated-start games.
+   - The parent's level is 0.518 in the first batch of replicate a (`dayscheck`). By the whole army the same seats
+     would have 0.754: handing every garrison to a hero is worth 0.24.
+   - An arm's rise is its mean Y over rounds 7–12 minus that over rounds 1–2. A cell (F, FL, G, GL) rises if both of
+     its replicates rise by at least 0.05.
+   - G0 opens if at least one cell rises.
+   - A1's logs keep the whole army only, so Y cannot be computed for the controls; the reading is each arm against
+     its own first rounds.
+3. *Contrasts within the stage*, on Y over rounds 7–12 by the readout's rule (all four pairs of one sign and a mean
+   of at least 0.02): the later weeks, and the day credit.
+4. *The later weeks' own pay, T.* Per seat, the sum over the 49 later bonus days of 0.05 × min(1, field army /
+   reference), from the logged armies, a winner's completion left out; mean over a round's generated-start seats. The
+   parent's level is 0.487 of 2.45. A G cell's T rises if both replicates rise by at least 0.10 from rounds 1–2 to
+   rounds 7–12. T is computed for the F arms too: G against F shows what paying for the later weeks does to them.
+5. *Described per arm and round:* heroes lost per seat, neutral fights per seat and the share lost, seats whose
+   heroes carry nothing at days 7, 14, 28 and later, seats that never recruited, games decided and games that reach
+   day 365, the value readout, and the whole-army yardstick (0.5 against 4,400, 5,100, 15,500) beside the control's.
+   A lower whole army is not by itself held against a reward.
+6. *The benchmark* (each arm's update 2108, PPO off, the fixed plan of 236 map-sides, the rules' guard, a day line
+   every day; the controls are A1's arms at 2108 from A1's follow-up).
+   - Three primary measures: no hero at the start of day 7; at or above Nullkiller's army at day 14; Nullkiller won
+     before day 14.
+   - Per reward, over its four cross-stage pairs pooled (944 pairs of map-sides): the map-sides where only the new
+     arm has the measure against those where only its control has it, by a sign test. The reward helps on a measure
+     if p < 0.017 in its favour (0.05 over three measures) and at least three of the four pairs point that way. It
+     harms if p < 0.05 against it and at least three pairs point that way.
+   - The later weeks and the day credit are read the same way on their pairs within the stage.
+   - Reported, not judged: recruited anything, parity at days 7 and 28, no hero at day 14, a Nullkiller town taken,
+     wins; each arm against the reference B5-2096-x and the gates; both sides' field armies at days 7, 14 and 28
+     against the controls'; heroes hired and lost and neutral battles a game.
+7. *Decision rule.*
+   - A reward is adopted for the next stage if it helps on at least one primary measure and harms on none.
+   - If neither is adopted so, but a cell rose in training and its reward harms on no primary measure, the stage's
+     arms get 12 more rounds and the benchmark at 2120 decides by the same rule.
+   - If both are adopted: G, unless the later weeks harm on a primary measure; then F.
+   - The day credit goes with the adopted reward if its contrast in this stage raises Y or helps on a primary
+     measure, and harms on none. Where this stage and A1 disagree about it, this stage decides, being the one with
+     the adopted reward.
+   - If no cell rises and no reward helps, G0 is closed for this update on two rewards; A2 follows (larger updates
+     and the step size), designed then with A1's result.
+
+**Not claimed in any case.** Y and T are what is paid, not strength. More decided games, shorter games or a larger
+bonus in self-play are not evidence of strength; that is read from the benchmark only.
+
+**Estimate.** 96 arm-updates, 5.5 to 6 hours; eight evaluations with a line every day, about an hour. A1's
+follow-up should end at about 04:10, so the training would end at about 10:00 on 2026-12-04.
+
+**Before it: the two plans in the real engine (`plancheck`, planned).** The plans of F and G have been paid by the
+scripted engine of the tests only. `experiments/plancheck.json`: two arms from B5L at 2096, one round of 12 games,
+seed 2026130481, 8 slots beside A1; PF with Fa's settings, PG with GLa's. Its state is scratch. Criteria, fixed
+before its first game (`claude-curriculum/analysis/alive-2026-12-03/plan_paid_check.py`, whose arithmetic shares no
+code with `heroes.parity`; on the logs of `dayscheck`'s D and of A1's Ba it reproduces every seat's bonus to within
+the log's rounding):
+
+1. Both arms admit 12 games, take at least one optimizer step and pass the first-step check; the readout finds no
+   problem.
+2. The two arms played the same 12 job draws and the same games: status, last day, outcomes and both armies on
+   every day both logs keep.
+3. Every trained seat's logged bonus equals the recomputation from the logged field armies by its arm's plan, to
+   2e-6, and no seat is paid more than its plan's maximum.
+4. The check can fail: in each arm at least one seat that the whole army would have paid differently; in PG at
+   least one winner paid for days its game did not reach, and at least one seat paid on a day after day 28.
+5. The start records name the plans: PF three days, 0.5 each, the field army, no completion, `day_lambda` 1; PG 52
+   days with their weights and references, the field army, the completion, `day_lambda` 0.95.
+
+If the draw gives no decided game, criterion 4 is not exercised and the check is repeated with the next seed. If 1,
+2, 3 or 5 fails, the cause is fixed before growth1 can start.

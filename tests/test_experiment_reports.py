@@ -49,6 +49,18 @@ def write_arm(root, arm, parent, rounds, *, seed=100, lam=1.0, break_chain=False
     (folder / "log.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
 
 
+def replace_a_failed_game(path, update, number):
+    """In an arm's log: the engine of one game of ``update`` failed, and another draw was played in its place."""
+    lines = [json.loads(line) for line in Path(path).read_text().splitlines()]
+    played = next(line for line in lines if line["event"] == "game" and line["update"] == update
+                  and line["number"] == number and line["status"] != "failed")
+    failed = {**played, "status": "failed", "reason": "unclean_exit", "parity_bonuses": {}}
+    played["engine_seed"] += 1000
+    next(line for line in lines if line["event"] == "update" and line["update"] == update)["failed"] += 1
+    lines.insert(lines.index(played), failed)
+    Path(path).write_text("".join(json.dumps(line) + "\n" for line in lines))
+
+
 def test_the_training_readout_reads_rounds_checks_updates_and_contrasts_same_seed_pairs(tmp_path, capsys):
     import training_readout
 
@@ -100,6 +112,40 @@ def test_the_training_readout_reports_an_update_that_is_not_valid(tmp_path, caps
     assert "B update 11: 1 failed games" in printed
     assert "C update 12: 1 games for 2 asked" in printed
     assert "A and C round 2: the same seed and other job draws" in printed
+
+
+def test_a_failed_game_that_was_replaced_is_a_note_within_the_allowance(tmp_path, capsys):
+    import training_readout
+
+    rounds = [[(0.2, 0.4), (0.6, 0.8), (1.5, 1.5)]] * 2
+    write_arm(tmp_path, "A", 10, rounds)
+    write_arm(tmp_path, "T", 10, rounds)
+    replace_a_failed_game(tmp_path / "arms/T/log.jsonl", 11, 1)
+    out = tmp_path / "out.json"
+    arguments = [str(tmp_path), "--parent-updates", "10", "--games", "3", "--json", str(out)]
+    assert training_readout.main(arguments) == 1  # without the allowance a failed game is a problem, as before
+    printed = capsys.readouterr().out
+    assert "T update 11: 1 failed games" in printed and "A and T round 1: the same seed and other job draws" in printed
+    assert json.loads(out.read_text())["notes"] == []
+    assert training_readout.main(arguments + ["--failed-allowed", "1"]) == 0
+    report, printed = json.loads(out.read_text()), capsys.readouterr().out
+    assert report["problems"] == [] and report["notes"] == [
+        "T update 11: 1 failed games, other draws played in their place",
+        "A and T round 1: the same seed; 1 of their draws differ, where failed games were replaced"]
+    assert "validity: every update passed; 2 notes" in printed and report["notes"][1] in printed
+    assert report["arms"]["T"]["1"]["games"] == 3  # the failed game is in no column
+    # Two failed games in an update are more than one allowed, and draws apart beyond the replaced ones stay a problem.
+    replace_a_failed_game(tmp_path / "arms/T/log.jsonl", 11, 0)
+    assert training_readout.main(arguments + ["--failed-allowed", "1"]) == 1
+    printed = capsys.readouterr().out
+    assert "T update 11: 2 failed games" in printed and "A and T round 1: the same seed and other job draws" in printed
+    assert training_readout.main(arguments + ["--failed-allowed", "2"]) == 0
+    assert "2 of their draws differ" in capsys.readouterr().out
+    lines = [json.loads(line) for line in (tmp_path / "arms/T/log.jsonl").read_text().splitlines()]
+    next(line for line in lines if line["event"] == "game" and line["update"] == 11 and line["number"] == 2)["engine_seed"] += 5
+    (tmp_path / "arms/T/log.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+    assert training_readout.main(arguments + ["--failed-allowed", "2"]) == 1
+    assert "A and T round 1: the same seed and other job draws" in capsys.readouterr().out
 
 
 def test_a_yardstick_reads_every_arm_by_the_same_armies_and_other_start_mixes_draw_other_games(tmp_path, capsys):
@@ -336,6 +382,17 @@ def test_the_follow_up_reads_the_training_and_stops_on_what_is_wrong(tmp_path, m
     (folder / "job.log").write_text("...\nLAUNCHD-RUN-EXIT 1\n")
     assert stage.after(folder, poll=0.01) == 1
     assert "stopped: the training job did not exit with 0" in (folder / "after.status").read_text()
+    # and so does a failed game that the trainer replaced, unless the specification allows for it
+    (folder / "job.log").write_text("...\nLAUNCHD-RUN-EXIT 0\n")
+    replace_a_failed_game(folder / "arms/Lb/log.jsonl", 11, 1)
+    assert stage.after(folder, poll=0.01) == 1
+    assert (folder / "after.status").read_text().splitlines()[-1].endswith(
+        "stopped: the training readout found problems (analysis/training_readout.txt)")
+    spec["readout"]["failed_allowed"] = 1
+    (folder / "spec.json").write_text(json.dumps(spec))
+    assert stage.after(folder, poll=0.01) == 0
+    assert "training readout: exit 0; validity: every update passed; 2 notes" in (folder / "after.status").read_text()
+    assert len(json.loads((folder / "analysis/training_readout.json").read_text())["notes"]) == 2
 
 
 def test_the_benchmark_command_names_the_checkpoint_the_guard_and_the_plan(tmp_path):
@@ -372,3 +429,40 @@ def test_the_tracked_stage_specifications_are_valid(tmp_path):
     command = stage.pipeline_command(signal, Path("/stage"), Path("/source"))
     assert "TLb=--value-trunk 1 --day-lambda 0.95" in command and "TLb=20" in command and "Ba=20" not in command
     assert str(artifacts) in signal["common"] and "{" not in signal["common"]
+
+
+def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, monkeypatch):
+    """Each arm's settings parse into a configuration, and its bonus plan is one the trainer can pay."""
+    import shlex
+
+    import heroes.train
+    import stage
+    from heroes.__main__ import main
+
+    seen = []
+    monkeypatch.setattr(heroes.train, "train", lambda config, games, **options: seen.append((config, games, options)))
+    artifacts = tmp_path / "artifacts"
+    plans, trunks = {}, {}
+    for path in sorted((REPOSITORY / "experiments").glob("*.json")):
+        spec = stage.read_spec(path, artifacts, artifacts / "claude-curriculum")
+        for arm in spec["arms"]:
+            main(["train", str(spec["games"]), "--games-per-update", str(spec["games"]), "--seed", "1", "--state",
+                  str(tmp_path / "state"), *shlex.split(spec["common"]), *shlex.split(arm["settings"])])
+            config = seen[-1][0]
+            plans[(spec["name"], arm["name"])] = config.parity_plan()
+            trunks[(spec["name"], arm["name"])] = config.ppo.value_trunk
+            assert config.battle_record and config.parity_plan().day_weights()
+    later, field, base = plans[("growth1", "GLa")], plans[("growth1", "Fb")], plans[("signal1", "Ba")]
+    assert (base.measure, base.days, base.day_weights(), base.complete, base.every_day) == (
+        "whole", (7, 14, 28), (0.5, 0.5, 0.5), False, False)
+    assert (field.measure, field.days, field.day_weights(), field.scales, field.complete, field.every_day) == (
+        "field", (7, 14, 28), (0.5, 0.5, 0.5), base.scales, False, True)
+    assert later.measure == "field" and later.complete and later.every_day and later.days == tuple(range(7, 365, 7))
+    weights = dict(zip(later.days, later.day_weights()))
+    scales = dict(zip(later.days, later.scales))
+    assert all(weights[day] == (0.5 if day in (7, 14, 28) else 0.05) for day in later.days)
+    assert (scales[7], scales[14], scales[21], scales[28], scales[56], scales[364]) == (4400, 5100, 10300, 15500,
+                                                                                        31000, 201500)
+    assert plans[("growth1t", "GLa")] == later
+    assert {trunks[(name, arm)] for name, arm in trunks if name == "growth1t"} == {1.0}
+    assert {trunks[(name, arm)] for name, arm in trunks if name == "growth1"} == {0.0}
