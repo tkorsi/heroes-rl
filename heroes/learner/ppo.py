@@ -207,6 +207,70 @@ def targets(item, config):
                lambdas=day_factors(item.days, config.day_lambda) if by_day else None)
 
 
+def value_readout(trajectories, config, day_limit=None):
+    """For the log, never for the update: what the recorded value estimates explain, and where the update's weight falls.
+
+    ``explained`` is the share of the variance of the plain returns (undiscounted, with the win discount) that the
+    behaviour's values account for: over all decisions, and over those through game days 14 and 28. A ``weight`` is a
+    share of the squared normalized advantages as ``config`` computes them, with the share of the decisions beside it:
+    on decisions through day 28, in won games, and after day 28 of games lost at ``day_limit`` or later (the day-limit
+    draws, when the limit is given). Entries that cannot be computed are None.
+    """
+    import numpy as np
+    values, returns, advantages, days, won, drawn, first = [], [], [], [], [], [], []
+    for item in trajectories:
+        count = len(item.decisions)
+        dated = len(item.days) == count
+        rewards = np.asarray(item.step_rewards(), dtype=np.float64)
+        if config.win_discount != 1 and item.reward > 0 and dated:
+            rewards[-1] += item.reward * (config.win_discount ** (item.days[-1] - 1) - 1)
+        plain = np.cumsum(rewards[::-1])[::-1] + float(item.bootstrap)
+        recorded = np.asarray(item.values, dtype=np.float64)
+        returns.append(plain)
+        values.append(recorded)
+        advantages.append(np.asarray(targets(item, config).advantages, dtype=np.float64))
+        days.append(np.asarray(item.days, dtype=np.int64) if dated else np.zeros(count, dtype=np.int64))
+        won.append(np.full(count, item.reward > 0))
+        drawn.append(np.full(count, bool(dated and day_limit is not None and item.reward < 0
+                                         and item.days[-1] >= day_limit)))
+        first.append((recorded[0], plain[0]))
+    if not values:
+        return {"decisions": 0}
+    values, returns, advantages, days = (np.concatenate(group) for group in (values, returns, advantages, days))
+    won, drawn = np.concatenate(won), np.concatenate(drawn)
+    dated = days > 0
+
+    def number(value):
+        return round(float(value), 4) if math.isfinite(value) else None
+
+    def explained(mask):
+        if mask.sum() < 2 or np.var(returns[mask]) == 0:
+            return None
+        return number(1 - np.var(returns[mask] - values[mask]) / np.var(returns[mask]))
+
+    spread = advantages.std()
+    squares = ((advantages - advantages.mean()) / spread) ** 2 if spread > 0 else None
+
+    def weight(mask):
+        return None if squares is None else number(squares[mask].sum() / squares.sum())
+
+    def share(mask):
+        return number(mask.mean())
+
+    early, late_draw = dated & (days <= 28), drawn & (days > 28)
+    first_values, first_returns = (np.asarray(column) for column in zip(*first))
+    related = len(first) > 1 and first_values.std() > 0 and first_returns.std() > 0
+    return {"decisions": int(len(values)),
+            "explained": explained(np.ones(len(values), dtype=bool)),
+            "explained_to_day_14": explained(dated & (days <= 14)),
+            "explained_to_day_28": explained(early),
+            "first_value_sd": number(first_values.std()),
+            "first_value_correlation": number(np.corrcoef(first_values, first_returns)[0, 1]) if related else None,
+            "weight_to_day_28": weight(early), "decisions_to_day_28": share(early),
+            "weight_in_wins": weight(won), "decisions_in_wins": share(won),
+            "weight_late_in_draws": weight(late_draw), "decisions_late_in_draws": share(late_draw)}
+
+
 @dataclass(frozen=True)
 class LossWindow:
     rollout_index: int

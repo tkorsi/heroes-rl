@@ -5,7 +5,7 @@ import math
 import pytest
 import torch
 
-from heroes.learner.ppo import PPOConfig, Trajectory, gae, prepare, update
+from heroes.learner.ppo import PPOConfig, Trajectory, gae, prepare, update, value_readout
 from heroes.model.policy import ContextualActorCritic, encode_history
 
 
@@ -82,6 +82,34 @@ def test_a_day_lambda_cuts_later_value_changes_by_the_day():
     # Lambda 1 per day and per decision gives the plain return less the value.
     assert prepare([game], PPOConfig(normalize_advantages=False, day_lambda=1.0)).targets[0].advantages == \
         pytest.approx((0.8, 0.5, 0.1))
+
+
+def test_the_value_readout_says_what_the_values_explain_and_where_the_weight_falls():
+    def game(reward, days, values=(0.0, 0.0, 0.0)):
+        return Trajectory(decisions=(0, 1, 2), log_probs=(0.0,) * 3, values=values, reward=reward, bootstrap=0.0, days=days)
+
+    config = PPOConfig()
+    won, lost = game(1, (1, 14, 29)), game(-1, (1, 20, 40))
+    found = value_readout([won, lost], config, day_limit=40)
+    # A constant value explains nothing, and every decision carries the same weight.
+    assert found["decisions"] == 6 and found["explained"] == 0 and found["explained_to_day_14"] == 0
+    assert (found["first_value_sd"], found["first_value_correlation"]) == (0, None)
+    assert (found["weight_in_wins"], found["decisions_in_wins"]) == (0.5, 0.5)
+    assert (found["weight_to_day_28"], found["decisions_to_day_28"]) == (pytest.approx(4 / 6, abs=1e-4),) * 2
+    # The lost game ran to the limit: one of its decisions comes after day 28.
+    assert (found["weight_late_in_draws"], found["decisions_late_in_draws"]) == (pytest.approx(1 / 6, abs=1e-4),) * 2
+    assert value_readout([won, lost], config)["decisions_late_in_draws"] == 0  # no limit given: no draw is known
+    # Values equal to the returns explain everything; the advantages are then zero and carry no weight.
+    exact = value_readout([game(1, (1, 14, 29), (1.0,) * 3), game(-1, (1, 20, 40), (-1.0,) * 3)], config, day_limit=40)
+    assert exact["explained"] == 1 and exact["weight_in_wins"] is None and exact["first_value_correlation"] == 1
+    # The returns are the plain ones with the win discount, whatever lambda the update uses.
+    late = PPOConfig(win_discount=0.9, day_lambda=0.5)
+    half = value_readout([game(1, (1, 2, 3), (0.81,) * 3), game(-1, (1, 2, 3), (-1.0,) * 3)], late)
+    assert half["explained"] == 1
+    # Without days nothing is dated, and an empty batch gives an empty readout.
+    undated = value_readout([game(1, ()), game(-1, ())], config, day_limit=40)
+    assert undated["explained"] == 0 and undated["explained_to_day_28"] is None and undated["decisions_to_day_28"] == 0
+    assert value_readout([], config) == {"decisions": 0}
 
 
 def test_trajectories_carry_the_day_of_each_decision(play_fake):

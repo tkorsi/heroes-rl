@@ -38,7 +38,7 @@ import torch
 from . import checkpoint, priority
 from .actor import Game, Job, compact_recipe, compile_recipe, play, play_builtin
 from .engine.env import COLORS, Env, NativeEnv
-from .learner.ppo import WINDOW_REPEAT_PENALTY
+from .learner.ppo import WINDOW_REPEAT_PENALTY, value_readout
 from .model.policy import weights_sha256
 
 
@@ -804,6 +804,10 @@ def _train(config, games, update_policy, fresh, out, seed=None):
                      "window_memory_weight_before": state.model.window_memory.weight.item(),
                      "played_with": sorted({str(game.weights) for game in batch}), "trajectories": len(trajectories),
                      "trajectory_samples": sum(len(trajectory.decisions) for trajectory in trajectories)}
+            try:  # a readout for the log; it is no part of the update and must never stop one
+                audit["value_readout"] = value_readout(trajectories, config.ppo, config.limits.max_days)
+            except Exception as error:  # noqa: BLE001
+                audit["value_readout"] = {"error": repr(error)}
             # Against the built-in opponent with a teacher: the round's examples of its army requests, kept apart from
             # the trajectories, and the imitation term's weight in this update (Config.imitation_weight).
             imitation = config.imitation_weight(update)

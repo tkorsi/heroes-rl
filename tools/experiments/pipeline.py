@@ -2,11 +2,14 @@
 
     python tools/experiments/pipeline.py ROOT --arms A B --first 1 --last 6 --seed-base 2026130300 \
         --parent-updates 2096 --common "--seat-relative --both-seats ..." --arm A="--defeat-penalty 0.25" [--sequential]
+        [--seed-offset B=20]
 
 An update needs the GPU and little else; a batch of games needs the CPUs. ``heroes train`` does one after the other,
 so with one run at a time the GPU waits during the games and the CPUs during the update. Here every (round, arm)
 is still its own ``heroes train GAMES`` run from ``ROOT/arms/ARM`` with seed ``seed-base + round``, exactly as
-``run_stage.sh`` starts it, but the next run starts as soon as the run before it has played its games. Each arm stays
+``run_stage.sh`` starts it, but the next run starts as soon as the run before it has played its games.
+``--seed-offset ARM=N`` adds N to that arm's seeds: arms with the same offset play the same job draws, and replicate
+runs get other ones. Each arm stays
 on-policy: its next run starts only after its own update was saved. ``--sequential`` starts each run when the one
 before has exited, which is the old schedule under the same driver.
 
@@ -90,6 +93,17 @@ class Run:
         return self
 
 
+def seed_offsets(items, arms):
+    """``NAME=N`` items as a dict; every name must be one of the arms."""
+    offsets = {}
+    for item in items:
+        name, _, number = item.partition("=")
+        if name not in arms:
+            raise SystemExit(f"--seed-offset {item}: {name} is not one of the arms")
+        offsets[name] = int(number)
+    return offsets
+
+
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("root", type=Path)
@@ -101,6 +115,8 @@ def main(arguments=None):
     parser.add_argument("--games", type=int, default=100)
     parser.add_argument("--common", default="", help="settings of every arm, as one string")
     parser.add_argument("--arm", action="append", default=[], metavar="NAME=SETTINGS", help="an arm's own settings")
+    parser.add_argument("--seed-offset", action="append", default=[], metavar="NAME=N",
+                        help="added to the seeds of that arm (default 0): replicate runs get draws of their own")
     parser.add_argument("--python", default=sys.executable)
     parser.add_argument("--source", type=Path, default=Path.cwd(), help="the source folder the trainers run from")
     parser.add_argument("--start-on", choices=("handed", "collected", "exit"), default="collected",
@@ -119,6 +135,7 @@ def main(arguments=None):
     if options.start_on == "handed" and not options.slots:
         parser.error("--start-on handed needs --slots: two runs' actors would otherwise all play at once")
     own = dict(item.split("=", 1) for item in options.arm)
+    offsets = seed_offsets(options.seed_offset, options.arms)
     root = options.root
     (root / "logs").mkdir(parents=True, exist_ok=True)
     record = (root / "pipeline.jsonl").open("a")
@@ -139,7 +156,7 @@ def main(arguments=None):
     note("pipeline", arms=options.arms, first=options.first, last=options.last, seed_base=options.seed_base,
          start_on=options.start_on, slots=options.slots, actor_nice=options.actor_nice,
          update_qos=options.update_qos, updates_at_once=options.updates_at_once,
-         source=str(options.source), common=options.common, own=own)
+         source=str(options.source), common=options.common, own=own, seed_offsets=offsets)
     last_of = {}  # arm -> its latest run
     before = None  # the run started just before
     running = []
@@ -189,7 +206,7 @@ def main(arguments=None):
                 if at != expected:
                     note("skipped", arm=arm, round=round_number, at=at, expected=expected)
                     continue
-                seed = options.seed_base + round_number
+                seed = options.seed_base + offsets.get(arm, 0) + round_number
                 command = [options.python, "-m", "heroes", "train", str(options.games), "--state", str(state),
                            "--seed", str(seed), *shlex.split(options.common), *shlex.split(own.get(arm, ""))]
                 run = Run(arm, round_number, state, expected + 1, options.games, command, options.source,

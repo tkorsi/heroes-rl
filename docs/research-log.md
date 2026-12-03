@@ -17833,3 +17833,185 @@ part of this work.
 **The rule since.** Launchd jobs are removed by their exact label and processes are stopped by their process
 numbers, never by a name pattern. (An earlier `pkill -f` with a pattern had matched its own shell.)
 The header of `tools/experiments/launchd_run.sh` and the performance tools' guide now say so.
+
+### 2026-12-03 — Back to the goal: three read-only measurements and a proposed tree of experiments (proposed; nothing launched)
+
+**Instruction** (user, at 20:41): "We're coming back to original goal, make a list of experiments, a tree
+rather, that gets us to a final goal". It asks for a plan. It authorizes no game, training or evaluation, and
+none was started; heroless1 stays parked.
+
+**Measurements** (saved data only: no engine, no model pass, no update). Scripts and outputs are in
+`claude-curriculum/analysis/tree-2026-12-03/`.
+
+1. *How long1's self-play games ended, by kind of start* (`selfplay_endings.py` on both arms' `log.jsonl`, updates
+   2079–2096, 1,800 admitted games an arm).
+
+   | Start | Share of games | Share of decisions | Decided | Reached day 365 | Seats that saw the enemy's town | Took an enemy town | Never recruited |
+   | --- | --- | --- | --- | --- | --- | --- | --- |
+   | Generated maps, B5L / D5L | 71% | 89% / 92% | 11.5% / 14.0% | 87.9% / 85.1% | 31% / 32% | 14% / 19% | 22% / 26% |
+   | Control map | 16% | 7% / 5% | 97% / 98% | 3% / 2% | 99% / 100% | 81% / 87% | 0% |
+   | Stage-2 layouts | 13% | 4% / 3% | 98% / 98% | 2% / 2% | 100% | 74% / 83% | 0% |
+
+   On the maps that resemble the benchmark, seven self-play games in eight end at the day limit with −1 for both
+   seats, and two seats in three never see the other's town.
+2. *What the value head explains* (`critic_readout.py` on the saved batches of D5L at 2096: `claude-perf/runs/ub`
+   under the standard guard, 13.72 million decisions, and `runs/xb` under the guard rules, 3.68 million; 200
+   trajectories each; returns as the update computes them, with the win discount 0.97).
+   - The recorded values explain 7.7% of the variance of the returns under the standard guard and 9.6% under the
+     rules; within days 1–14 they explain none (−0.007 to −0.019). The value at a game's first decision is −0.65
+     with a standard deviation of 0.02.
+   - So an advantage is, to a good approximation, the game's whole return minus a constant. The 45 and 47 winning
+     trajectories hold 13.6% and 12.2% of the decisions and 61% and 64% of the squared normalized advantages.
+   - Decisions after day 28 in games that end at day 365 are 71.9% of all decisions (75.7% under the rules) and carry
+     24.7% (26.6%) of the squared normalized advantages. Their return is −1 apart from later penalties, whatever
+     they do.
+   - Decisions through day 28 are 8.8% (9.5%) of the decisions and carry 29.7% (34.5%).
+   - The rules cut the decisions 3.7 times and leave these shares about where they were.
+3. *The quantity the parity bonus pays for, per update of long1* (`probe_baseline.py`, generated starts).
+   - Mean bonus paid per seat (of at most 1.5): B5L 0.702 over its first nine updates and 0.710 over its last nine;
+     D5L 0.682 and 0.699. The standard deviation across updates is 0.030 and 0.037.
+   - Mean own army at the start of days 7, 14 and 28: about 2,350, 3,050 and 6,100, against the references 4,400,
+     5,100 and 15,500.
+   - The reward has paid for a larger early army since update 2072, and the amount paid has not risen.
+
+**Reading.**
+
+- The outcome reward is nearly silent on generated maps, because the seats seldom meet. What is left there is the
+  parity bonus and the penalties.
+- The update cannot climb even that directly paid quantity, and the value head gives it no help: each decision is
+  credited with its whole game's return, and most of the weight goes to decisions that change nothing.
+- So the first question is not which skill to teach but whether any update setting makes a paid quantity rise
+  within a day. Every skill experiment since update 2072 was read through an update that shows no such rise.
+
+**The proposed tree** (for the user's decision; gates are counts on the fixed benchmark of 236 map-sides, with
+the values of B5L and D5L at 2096 in brackets).
+
+| Gate | Reached when | Experiments, in order | If it fails |
+| --- | --- | --- | --- |
+| G0 learning shows | a paid quantity rises in training in every replicate within 12 updates [flat for 18] | A1: a value head that learns and credit by game day (`--value-trunk 1 --day-lambda 0.95`), crossed with the guard rules; two runs a cell, 12 updates, from B5L at 2096. A2, only if A1 is flat: 400 games an update and the step size | X1 a larger network, X2 coarser actions |
+| G1 alive at day 14 | Nullkiller wins before day 14 on at most 24 [53–58]; no hero at day 7 on at most 12 [43–50]; recruits in at least 212 games [125–131] | B1: heroless practice starts (heroless1 as planned, three runs an arm). B2 or B3 by its four readings. B4: the penalty for lost neutral fights, on and off | X3 opponents that punish |
+| G2 keeps pace | at or above Nullkiller's army at day 14 on at least 118 [46–47] and at day 28 on at least 118 [34–35] | C1 (read-only): where the gap opens. C2: a growth reward that keeps paying after day 28. C3: armies joined before an advance | X1, X2 |
+| G3 wins appear | at least 24 wins [0]; a Nullkiller town taken on at least 60 [16] | D1: contact in self-play on generated maps (direction-balanced search, lighter guards first). D2: a share of games against frozen earlier selves. D3: take-and-hold practice starts | X3 |
+| G4 the goal | more wins than losses (sign test p < 0.05), repeated on a second set of fresh maps | E1: a long run with a gate every 12 updates, two replicates. E2: the final evaluation | — |
+
+- Only A1 and B1 are specified to the point of a launch. C to E name their questions; each is designed when the
+  gate before it opens, because its design depends on what that gate showed.
+- X1 to X3 change agreed constraints (the network, the action interface, training opponents other than the policy
+  itself) and are the user's decisions. No branch shortens training games.
+- A1's read: the mean bonus paid on generated starts over updates 7–12, with runs as the unit (four runs with a
+  factor against four without), the value head's explained variance from a saved last batch of each run, and the
+  benchmark for harm.
+
+**Status.** A proposal. Nothing is launched.
+
+### 2026-12-03 — The tree is to be carried out; A1, a learning critic and credit by game day (planned)
+
+**Instruction** (user, at 20:54): "Implement! Launch everything don't ask untill we have a bot that purely by
+selfplay is better then nullkillelr".
+
+**How it is read.**
+
+- It authorizes the assistant to implement and launch the experiments of the tree: training, self-play, and
+  evaluation games against Nullkiller. At each gate the assistant takes the next branch without asking, until a
+  policy trained purely by self-play is better than Nullkiller on the benchmark (gate G4).
+- "Purely by selfplay" removes X3, training opponents other than the policy itself. Games against frozen earlier
+  versions of the policy (D2) remain self-play. Nullkiller stays a benchmark and is never a training opponent.
+- X1 (a larger network) and X2 (coarser actions) were marked as the user's decisions. Under this instruction the
+  assistant takes them if a gate fails, and records the reasons before the first game.
+- Unchanged: no training game is shortened below 365 days; nothing is merged or pushed to `main`; the question and
+  the criteria of every experiment are recorded before its first game; every attempt is recorded, failed ones too.
+
+**Tools added for A1** (in the commit that adds this entry; the suite passes, 181 tests).
+
+- `value_readout` (`heroes/learner/ppo.py`), written into every update record by `heroes/train.py`. It gives the
+  share of the variance of the returns that the recorded values explain (all decisions, through day 14, through
+  day 28), the spread of the value at a game's first decision, and the shares of the squared normalized advantages
+  that fall on decisions through day 28, on won games, and on decisions after day 28 of games that end at day 365.
+  It reads what the update is given and takes no part in it; an error in it is logged and never stops an update.
+- `pipeline.py --seed-offset ARM=N`: arms with the same offset play the same job draws, replicates get others.
+
+**A1 (stage `signal1`): the question.** Since update 2072 the reward has paid for a larger army at days 7, 14 and
+28, and over long1's 18 updates the amount paid did not rise (0.70 of 1.5 on generated starts). Does a value head
+that trains the trunk, or credit by game day, make that paid quantity rise within 12 updates?
+
+**A change from the tree as proposed.** The proposal crossed the two update settings, taken together, with the
+guard (standard, rules), two runs a cell. The guard is now fixed to the rules (`--reorders 2 --useful-windows`).
+They were checked against Nullkiller on the frozen policy today, an arm-update under them costs 2.4 times less,
+and a standard-guard cell answers a question that is not on the way to the goal. The freed arms separate the two
+update settings, which the proposal would have confounded.
+
+**Design.** Eight arms, each from B5L at 2096 (weights `e425a5d5…`, file SHA-256 `69eb077e…`) with the checkpoint's
+Adam state. 12 rounds of 100 games each (updates 2097–2108), side by side under `pipeline.py --start-on handed
+--slots 24 --update-qos --updates-at-once 2`, through launchd, `HEROES_SEGMENT_WINDOWS=512`.
+
+| Arms | Own settings | Seeds of round r |
+| --- | --- | --- |
+| Ba, Bb | none (the long1 update: `value_trunk` 0, `day_lambda` 1) | a: 2026130400 + r; b: 2026130420 + r |
+| Ta, Tb | `--value-trunk 1` | as above |
+| La, Lb | `--day-lambda 0.95` | as above |
+| TLa, TLb | `--value-trunk 1 --day-lambda 0.95` | as above |
+
+- Common settings, those of px2's arm B: `--seat-relative --both-seats --epochs 2 --games-per-minibatch 20
+  --learning-rate 3e-3 --target-kl 0.02 --win-discount 0.97 --starts maps/parity1/train-mix.json --parity-bonus 0.5
+  --parity-scales 4400,5100,15500 --stack-sizes --reorders 2 --useful-windows`, runtime `claude-nk-bands-v1`, no
+  defeat penalty.
+- The four arms of a replicate play the same job draws in every round, so each setting has four same-seed pairs:
+  for the trunk Ta−Ba, TLa−La, Tb−Bb, TLb−Lb; for the day credit La−Ba, TLa−Ta, Lb−Bb, TLb−Tb.
+- Round 1 is the same batch in the four arms of a replicate: the weights and the seeds are the same before the
+  first update.
+
+**What the settings do.**
+
+- `--value-trunk 1`: the value loss's gradient reaches the recurrent trunk. With 0, the value head reads features
+  that only the policy loss built; today's readout found that its values explain under a tenth of the variance of
+  the returns.
+- `--day-lambda 0.95`: an advantage counts a later change of the value by 0.95 per game day between. While the
+  value is nearly constant, a reward n days after a decision counts about 0.95^n there: the bonus of day 7 counts
+  0.74 on day 1, and a draw at day 365 counts nothing before about day 300.
+- The earlier arm with both (2026-11-27, six rounds on the fixed map, with the symmetric day discount) was not
+  stronger than its parent; the two settings were never tried apart, in this regime or under the rules.
+
+**A known risk, stated before any game.** The symmetric day discount paid the losing seat for delaying its loss
+(2026-11-27). A day credit below 1 does the same for as long as the value does not see the loss coming. It is
+watched as the share of generated-start games that reach day 365.
+
+**Readings fixed before any game.**
+
+1. *The paid quantity.* Q of an arm and round is the mean parity bonus per seat over the admitted generated-start
+   games of that round. For each same-seed pair, d is the mean over rounds 7–12 of Q with the setting minus Q
+   without it.
+   - A setting raises the paid quantity if all four d are positive and their mean is at least 0.02; it lowers it by
+     the mirror rule. Under no effect, four of one sign has probability 1/16 a side.
+   - If all four are positive with a mean below 0.02, or three are positive with a mean of at least 0.02, the arms
+     get 12 more rounds before a decision.
+   - Also reported, not judged: Q by round, the own army at days 7, 14 and 28, the share of seats that never
+     recruited, and each arm's rise from rounds 1–2 to rounds 7–12.
+2. *G0, learning shows.* It opens if a setting raises the paid quantity, or if the base arms rise on their own: Q
+   over rounds 7–12 above Q over rounds 1–2 by at least 0.05 in both replicates.
+3. *The value head* (described, not a gate): `explained` of the update records by round. The trunk setting gives a
+   learning value head if rounds 7–12 average at least 0.20 in all four of its arms and above the paired arm in
+   all four pairs.
+4. *Holding out.* For the day credit: the share of generated-start games that end before day 365, rounds 7–12. If
+   it is lower in all four pairs and by at least 5 points on average, that counts against adopting the setting
+   unless the benchmark shows a benefit.
+5. *The benchmark* (each arm's update 2108, PPO off, the fixed plan of 236 map-sides, the rules' guard). Reference:
+   the parent under the same guard (B5-2096-x: 1 win, 213 losses, 22 cutoffs; at or above Nullkiller's army at day
+   14 on 40; Nullkiller won before day 14 on 50; recruited anything on 146; no hero at day 7 on 61; took a
+   Nullkiller town on 16).
+   - Per setting, over its four same-seed pairs pooled (944 pairs of map-sides): map-sides at or above parity at
+     day 14 with the setting only against without it only, by a sign test. The setting harms if p < 0.05 against it
+     and at least three of the four pairs point that way; it helps by the mirror rule.
+   - Reported the same way: Nullkiller won before day 14, recruited anything, no hero at day 7, a Nullkiller town
+     taken, wins; and each arm against the reference.
+6. *Validity.* Every update admitted 100 games, none failed, took at least one optimizer step, passed its first-step
+   check and chained its weights; the arms of a replicate played the same job draws; each arm's start records
+   carry its own settings.
+
+**Decision rule.** A setting is adopted for the stages that follow if it raises the paid quantity and does not harm
+on the benchmark. A setting that raises it and harms is not adopted, and the reason is looked for first. If
+neither raises it and the base arms do not rise, A2 follows (larger updates and the step size), designed then.
+
+**Not claimed in any case.** A larger bonus, shorter games or more decided games in self-play are not evidence of
+strength. Strength is read from the benchmark only.
+
+**Estimate.** 96 arm-updates at about 17.7 an hour: 5.4 hours; the eight evaluations about 35 minutes.

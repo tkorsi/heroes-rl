@@ -132,7 +132,9 @@ def test_the_day_discount_reaches_the_update_and_the_log(config):
     records = _log(config)
     assert (records[0]["ppo"]["day_discount"], records[0]["ppo"]["day_lambda"], records[0]["ppo"]["win_discount"]) == \
         (0.98, 0.9, 0.99)
-    assert any(record["event"] == "update" for record in records)
+    update = next(record for record in records if record["event"] == "update")
+    # The update's record carries the readout of the values it started from (heroes.learner.ppo.value_readout).
+    assert update["value_readout"]["decisions"] == update["trajectory_samples"] and "explained" in update["value_readout"]
     for bad in (["--day-discount", "0"], ["--day-discount", "1.5"], ["--day-lambda", "-0.1"], ["--win-discount", "0"],
                 ["--win-discount", "1.01"]):
         with pytest.raises(SystemExit) as refused:
@@ -451,6 +453,17 @@ def test_the_battle_record_alone_logs_parity_without_changing_rewards(fake_engin
     assert (records[0]["battle_record"], records[0]["parity_bonus"]) == (True, 0.0)
     for game in (record for record in records if record["event"] == "game"):
         assert game["parity"]["red"] == {"7": [1800, 1950]} and set(game["parity_bonuses"].values()) == {0}
+
+
+def test_the_pipeline_driver_gives_replicate_arms_seeds_of_their_own():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "experiments"))
+    import pipeline
+    assert pipeline.seed_offsets(["B=20", "C=40"], ["A", "B", "C"]) == {"B": 20, "C": 40}
+    assert pipeline.seed_offsets([], ["A"]) == {}
+    with pytest.raises(SystemExit):
+        pipeline.seed_offsets(["Z=1"], ["A"])
 
 
 def test_runs_side_by_side_share_play_slots_and_take_turns_updating(config, tmp_path, monkeypatch):
