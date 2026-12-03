@@ -18367,7 +18367,7 @@ Nullkiller.
 
 ### 2026-12-03 — Correction to the criteria of `dayscheck`, made before its result exists
 
-Written at 22:50, while D's round is being played (started 22:43:40; no game of it has been read).
+Written at 22:49, while D's round is being played (started 22:43:40; no game of it has been read).
 
 - *What was wrong.* Criteria 1 and 2 of the entry "The every-day line in the real engine ..." ask for the same
   number of decisions in every game and for Ba's weight hash after the update. The pipeline is known not to give
@@ -18382,3 +18382,77 @@ Written at 22:50, while D's round is being played (started 22:43:40; no game of 
   within the few decisions criterion 1 allows. The weight hash is reported and not expected to match; KL, value
   loss and clip fraction are reported side by side.
 - Criterion 3 is unchanged.
+
+### 2026-12-03 — `dayscheck` observed: the new source and runtime replay A1's round; the parent's army stays at home all game
+
+**What ran** (22:43:40–22:57:42, launchd label `local.heroes.dayscheck`; stage `claude-curriculum/stages/dayscheck`,
+source `src-dayscheck` at commit `ead950d`, runtime `claude-nk-days-v1`, 8 slots beside A1 and the end of temp1).
+Arm D from B5L at 2096, one round, seed 2026130401, with `--day-lines`: 100 games admitted, none failed, 20 steps,
+the first-step check passed; collection 651 s, the round 841 s. The follow-up's validity check passed. Evidence:
+`analysis/alive-2026-12-03/dayscheck_compare.txt` (against Ba's log), `stages/dayscheck/analysis/selfplay_*.txt`,
+`analysis/alive-2026-12-03/plan_dry_run_D.txt`.
+
+**Criterion 1, the same games: met for everything that is trained or measured; one count differs more than allowed.**
+
+- The 100 job draws are Ba's. In all 100 games the status, reason, last day, outcomes, armies at days 7, 14 and 28
+  of both seats, bonuses, training rewards, event tallies, window repeats and their penalties, and the number of
+  decisions trained on (`samples`) are identical. The batch has 4,851,406 decisions in both, and the value readout
+  of the two update records is identical field by field.
+- The number of decisions a seat *answered* (`choices`) differs by one in 10 games, more than the five the
+  corrected criterion allows. In every one of them it is the losing seat of a decided game that answered one
+  decision fewer in D. In Ba the loser answered a last decision that the game's end left unplayed and untrained
+  (answered decisions exceed trained ones by one there); in D it was not handed that decision.
+- Among A1's own four copies of this batch (Ba, Ta, La, TLa) the same count differs in 0 to 2 games a pair. So the
+  end of a decided game races with the loser's last decision, and D's conditions shift that race. Which of the
+  three differences does it (the line every day, the newer source, 8 slots instead of 24) was not separated: none
+  of the three changes a trained decision, a reward or a measurement, so no fix is made.
+- *Correction to the note of 2026-11-30* ("about 2–3% of games gain or lose one decision"): in this batch the
+  differing decision is each time one that is not trained on. Whether that was so then was not checked.
+
+**Criterion 2, the update: the same data, other steps.** Games 100, decisions 4,851,406 and steps 20 as in Ba. The
+weights differ (`a8dd87bd…` against Ba's `6835ce53…`), as expected. The steps' own sizes differ too (the first step
+has 418,063 decisions against 333,421), so the minibatches were not the same groups of games; the two logs list
+the games in different orders, and the likely cause is that a batch is ordered by when its games finish. KL 0.0061
+against 0.0053, value loss 0.070 against 0.064, clip fraction 0.017 against 0.026. Two updates on identical data
+differ by this much; a difference of that size between two arms after one round says nothing about their settings.
+
+**Criterion 3, the lines: met.** All 200 seats have both measures at every week's start up to the day before their
+game's last, a figure in each, and no field army above its whole army.
+
+**Verdict.** The source and the runtime are usable for the stages after A1: play, rewards and measurements are the
+same, and the every-day line is complete.
+
+**The parent's self-play armies by week** (described; generated starts, 140 seats, 128 still playing at day 364;
+quartiles).
+
+| Start of day | Whole army, q1 / median / q3 | Field army, q1 / median / q3 | Seats whose heroes carry nothing |
+| --- | --- | --- | --- |
+| 7 | 1,350 / 2,528 / 3,922 | 0 / 1,861 / 3,430 | 26% |
+| 14 | 1,260 / 3,054 / 5,256 | 0 / 1,402 / 4,455 | 41% |
+| 28 | 1,106 / 4,456 / 8,588 | 0 / 0 / 4,484 | 59% |
+| 56 | 1,393 / 10,338 / 21,360 | 0 / 0 / 9,494 | 58% |
+| 112 | 3,468 / 20,230 / 47,516 | 0 / 0 / 14,898 | 53% |
+| 182 | 3,479 / 38,508 / 88,340 | 0 / 0 / 27,422 | 52% |
+| 364 | 8,946 / 84,084 / 206,310 | 0 / 0 / 34,690 | 51% |
+
+- The policy does raise an army over a year: the median whole army grows by about 1,660 a week after day 28 and
+  the upper quartile by about 4,100. It keeps it in its towns. From day 21 to day 364 the median field army is
+  zero, and at every week after the second about half of the seats have heroes that carry nothing, or no hero.
+- A quarter of the seats have nothing in the field at day 7 in self-play, the same share as the map-sides without a
+  hero at day 7 against Nullkiller (61 of 236). The early loss is the policy's own doing and shows in self-play.
+- This fits the reading of the entry above: a bonus on the whole army pays for troops wherever they are, heroes are
+  lost over and over, and the troops that stay at home are the ones that are still there on a bonus day.
+
+**A dry run of the candidate plan on these seats** (read-only arithmetic on the logged armies; a winner's
+completion left out). The plan: 0.5 on days 7, 14 and 28 against 4,400, 5,100 and 15,500 as now, and 0.05 on day 21
+and on every seventh day from 35 to 364 against 10,300 and 15,500 × day / 28.
+
+| Read by | Days 7, 14, 28 (at most 1.5), mean | The other 49 weeks (at most 2.45), mean; q1 / median / q3 | SD of the sum over seats |
+| --- | --- | --- | --- |
+| The whole army | 0.754 (what Ba was paid) | 1.053; 0.17 / 0.90 / 1.90 | 1.15 |
+| The field army | 0.518 | 0.487; 0.00 / 0.09 / 0.69 | 1.00 |
+
+- The reference 15,500 × day / 28 reaches 201,500 at day 364, about the upper quartile of what the seats hoard by
+  then: a quarter of them could reach it if their heroes carried their armies.
+- With these weights the later weeks would pay the parent about as much as the three early days, and the spread
+  between seats is large: a seat is paid for what it carries or not at all.
