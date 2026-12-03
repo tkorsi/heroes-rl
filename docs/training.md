@@ -103,6 +103,8 @@ Start it through `tools/experiments/launchd_run.sh`, not from an assistant's ses
 
 Measured on 2026-12-01 with long1's settings (journal, runs p0 to p2): a run alone spent about 53.6 s per million decisions (4.1 updates an hour at 16.4 million decisions each). Three arms side by side reached about 30 s per million at a steady pace, 1.8 times, and two arms about 1.75 times. The processors set that pace: every core is busy, and more than 24 games in play add nothing. Three arms kept at least 50 GB of 128 GB free.
 
+With the guard rules `--reorders 2 --useful-windows` in every arm's settings, three arms made 16.3 updates an hour (2026-12-03, run px), 3.99 times the 4.09 of a single run under the standard guard. The rules leave out window and stack steps that cannot change the game, which were about four fifths of the policy's decisions at update 2096; two frozen policies played Nullkiller no worse under them. They are another training condition all the same: a batch has about a third of the decisions, and an update moves the policy further at the same learning rate. `--updates-at-once 2` lets two updates share the GPU.
+
 ## Benchmark against Nullkiller
 
 The project's goal is to beat Nullkiller, VCMI's adventure AI, at Pawn difficulty on a Small map. This command plays a frozen checkpoint against it without PPO:

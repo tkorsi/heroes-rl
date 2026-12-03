@@ -17716,3 +17716,71 @@ check for all the rules (`x`), and for all the rules with a stack-move budget of
   the first-minibatch check.
 - *What this figure is and is not.* It is the speed of training under another guard. The guard was checked on frozen
   policies only; what a policy learns under it has not been tested.
+
+### 2026-12-03 — The final measurement: 16.3 arm-updates an hour, 3.99 times the baseline (observed)
+
+**What ran** (launched through launchd at 17:32:28; `claude-perf/runs/px`, source `src-g3`, commit `1e06e16`). As
+planned in the entry above: arms D, B and D2 from long1's 2096 checkpoints, three rounds, seeds 2026130321–323,
+`--reorders 2 --useful-windows`, `HEROES_SEGMENT_WINDOWS=512`, `pipeline.py --start-on handed --slots 24
+--update-qos`. Nothing was stopped by hand; it ended at 18:05:36.
+
+**Validity.** All nine updates admitted 100 games, none failed, with 200 trajectories and 20 optimizer steps, chained
+their weights and passed the first-minibatch check; every run exited with status 0. Free memory stayed above 48 GB,
+compressed memory reached 14.8 GB, swap was not used, and an updating trainer held at most 26.4 GB.
+
+| Run | Decisions | Games played (own clock) | Update | Approximate KL |
+| --- | --- | --- | --- | --- |
+| D round 1 | 4.44 M | 218.2 s | 170.5 s | 0.0033 |
+| B round 1 | 4.38 M | 258.2 s | 203.0 s (20 s of it waiting for the GPU) | 0.0032 |
+| D2 round 1 | 4.44 M | 352.8 s | 169.2 s | 0.0043 |
+| D round 2 | 5.79 M | 392.5 s | 204.6 s | 0.0033 |
+| B round 2 | 5.06 M | 349.3 s | 175.9 s | 0.0056 |
+| D2 round 2 | 5.18 M | 368.1 s | 166.1 s | 0.0028 |
+| D round 3 | 5.39 M | 364.9 s | 159.6 s | 0.0016 |
+| B round 3 | 5.43 M | 324.1 s | 173.0 s | 0.0011 |
+| D2 round 3 | 5.15 M | 267.3 s | 117.4 s, alone at the end | 0.0017 |
+
+**The figure.** 1,988 s from the first start to the last exit for nine arm-updates: 220.9 s each, 16.30 an hour.
+The baseline is 4.086 an hour (long1, 881 s per arm-update). That is 3.99 times; the goal was 2.5 times (10.2 an
+hour).
+
+- A new arm started every 213–249 s once all three were running.
+- The processes used 12.7 cores on average. An update beside the games took 160–205 s, against 87–93 s alone on a
+  batch three quarters this size: the update is held back mostly by its own processor thread, which runs slower on a
+  full machine. Neither the processors nor the GPU were idle for long, so the two are now about balanced.
+- A batch averaged 5.03 million decisions here; long1's averaged 16.4 million under the standard guard.
+
+**Where the factor comes from.**
+
+| Step | Kind | Measured |
+| --- | --- | --- |
+| Arms side by side, started through launchd | exact: the same games and updates | 1.8 times at a steady pace (p2) |
+| The update's scan group (now the default) and segment size | exact arithmetic, another grouping | the update alone 270 s → 199 s |
+| The guard rules `--reorders 2 --useful-windows` | another guard: other games are sampled | 3.7 times fewer decisions a batch |
+| All together | | 3.99 times (this run) |
+
+- *A single run under the rules,* without anything beside it: 132 s of games and 87 s of update for the 3.68-million
+  batch (`runs/xb`), about 220 s, against 705–715 s for the same job draws under the standard guard.
+- *An evaluation against Nullkiller* takes 236–249 s under the rules, against 460–534 s.
+
+**What this is, and what it is not.**
+
+- The exact part (1.8 times, and the faster update) changes nothing in what is trained and can be used at once.
+- The rules are another training condition. They remove only steps that cannot change the game, and two frozen
+  policies played Nullkiller no worse under them. But a policy samples other games under them, a batch has about a
+  third of the decisions, and an update moves the policy about ten times further in KL at the same learning rate
+  (0.001–0.006 here, 0.0003 before). Nothing has been trained under them beyond these timing batches, whose
+  checkpoints are by-products.
+- So the goal's number is met for training under the rules. Whether training under them learns as well or better is
+  a learning question that has not been asked yet.
+
+**Unresolved.**
+
+- p3 was lost to a restart of the Mac on 2026-12-01 whose cause was not found.
+- Day-14 parity of the frozen policies is lower under the rules by four to eight map-sides in each of four
+  evaluations, never significantly.
+- The remaining decisions are still mostly windows and stack moves (a stack opened once per change of the world, a
+  dwelling with nothing to recruit, moves between two armies in a town). Further rules of the same kind could
+  remove more; each needs the same checks.
+- Two updates at once on the GPU (`pipeline.py --updates-at-once 2`, commit `3f7c308`) is being measured in run px2
+  (launched at 18:09:01, same seeds).
