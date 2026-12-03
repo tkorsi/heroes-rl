@@ -45,9 +45,9 @@ Told EXPLORER_RL_BATTLE_RECORD=1, each seat writes the engine's battle record
 (ExplorerRL's BattleRecord.cpp) for its scripted battles to
 battles-p<player>.jsonl in VCMI_EXPERIMENT_DIR: a "start" and an "end" line per
 battle, in the record's shape, with fixed armies, and at the start of days 7, 14
-and 28, before either seat decides, a "day" line with both players' whole
-armies: red's heroes 1000 + 100 per day, blue's 800 + 150, a garrison of 100
-each, so red is behind from day 5 on.
+and 28 (of every day with EXPLORER_RL_DAY_LINES=1), before either seat decides,
+a "day" line with both players' whole armies: red's heroes 1000 + 100 per day,
+blue's 800 + 150, a garrison of 100 each, so red is behind from day 5 on.
 
 A full map (``map``) with ``"stacks": true`` also shows two neutral stacks
 (object kind 54). Told EXPLORER_RL_STACK_SIZE=1, a full map always shows them,
@@ -102,6 +102,7 @@ EVENTS = SCRIPT.get("events", False)
 CAPTURED = SCRIPT.get("captured", False)
 DEFEATS = SCRIPT.get("defeats", False)
 BATTLES = os.environ.get("EXPLORER_RL_BATTLE_RECORD") == "1"
+DAY_LINES = os.environ.get("EXPLORER_RL_DAY_LINES") == "1"  # the record's day line every day, not on three days
 BANDS = os.environ.get("EXPLORER_RL_STACK_SIZE") == "1"
 
 
@@ -161,7 +162,7 @@ class Seat:
 
     def day_line(self, day):
         """The battle record's line at the start of a measured day, when the engine was told to record battles."""
-        if self.record is None or day not in (7, 14, 28):
+        if self.record is None or not (DAY_LINES or day in (7, 14, 28)):
             return
         totals = [{"player": player, "heroes": 1, "towns": 1, "hero_army_strength": base,
                    "hero_total_strength": base + step * day, "garrison_strength": 100}

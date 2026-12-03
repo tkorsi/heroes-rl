@@ -255,6 +255,8 @@ void ExplorerRL::initGameInterface(std::shared_ptr<Environment> ENV, std::shared
 	// EXPLORER_RL_BATTLE_RECORD=1: every battle of this seat, both sides, in a side file the policy never reads
 	// (BattleRecord.cpp).
 	battleRecord = environmentInteger("EXPLORER_RL_BATTLE_RECORD", 0, 0, 1) == 1;
+	// EXPLORER_RL_DAY_LINES=1: the record's "day" line at the start of every day, not of days 7, 14 and 28 alone.
+	dayLines = environmentInteger("EXPLORER_RL_DAY_LINES", 0, 0, 1) == 1;
 	if(battleRecord)
 		openBattleRecord();
 	worker = std::thread([this] { run(); });

@@ -20,6 +20,12 @@ def test_lost_neutral_battles_become_penalties_after_their_day():
     many = [[day, 30, "lost"] for day in (1, 2, 2, 3, 4, 5, 6)]
     assert defeats.penalties(days, many, 0.25) == ((2, -0.25), (3, -0.25), (3, -0.25), (3, -0.25))
     assert defeats.MAX_PENALIZED_DEFEATS == 4 and len(defeats.penalties(days, many, 0.25, limit=2)) == 2
+    # Without a limit every lost battle costs the weight, the late ones at the last decision.
+    assert defeats.penalties(days, many, 0.25, limit=None) == (
+        (2, -0.25), (3, -0.25), (3, -0.25), (3, -0.25), (5, -0.25), (5, -0.25), (5, -0.25))
+    for bad in (0, -1, 2.0):
+        with pytest.raises(ValueError, match="limit"):
+            defeats.penalties(days, many, 0.25, limit=bad)
     assert defeats.penalties(days, battles, 0) == () and defeats.penalties((), battles, 0.25) == ()
     for bad in (-0.1, math.inf, math.nan):
         with pytest.raises(ValueError, match="positive"):
@@ -84,8 +90,16 @@ def test_the_defeat_penalty_reaches_the_log_and_bad_settings_are_refused(fake_en
                                    "blue": {"lost": 1, "penalized": 1, "penalty": -0.25}}
         assert "parity_bonuses" not in game  # the rewards' other terms are untouched
     assert Config().defeat_penalty == 0.0  # off by default
+    assert records[0]["defeat_limit"] == 4 and Config().defeat_limit == 4  # the first four battles, unless told
+    main(["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--both-seats",
+          "--defeat-penalty", "0.25", "--defeat-limit", "0", "--state", str(tmp_path / "every"), "--legacy",
+          str(tmp_path / "legacy2"), "--vcmi", str(engine.binary), "--game-data", str(engine.data), "--backend", "torch"])
+    every = [json.loads(line) for line in (tmp_path / "every" / "log.jsonl").read_text().splitlines()]
+    assert every[0]["defeat_limit"] is None  # 0 on the command line: every lost battle
+    assert all(game["defeats"]["red"]["penalized"] == 1 for game in every if game["event"] == "game")
     for bad in (["--defeat-penalty", "0"], ["--defeat-penalty", "-1"], ["--defeat-penalty", "nan"],
-                ["--defeat-penalty", "0.2", "--opponent", "Nullkiller"]):
+                ["--defeat-penalty", "0.2", "--opponent", "Nullkiller"], ["--defeat-limit", "3"],
+                ["--defeat-penalty", "0.2", "--defeat-limit", "-1"]):
         with pytest.raises(SystemExit) as refused:
             main(["train", "2", *bad, "--state", str(tmp_path / "unused")])
         assert refused.value.code == 2

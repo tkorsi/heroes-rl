@@ -28,8 +28,9 @@
 // "delivered" true belongs to the n-th battle_start event the seat received. The seat's handles for the participants
 // are looked up and never assigned, since assigning one would change the handles the policy is shown later.
 //
-// The same file gets a "day" line at the start of days 7, 14 and 28: both baseline players' whole armies, as a start
-// line's totals give them. The start of day D is the first turn start the server announces on that day
+// The same file gets a "day" line at the start of days 7, 14 and 28, or of every day with EXPLORER_RL_DAY_LINES=1:
+// both baseline players' whole armies, as a start line's totals give them, with their hero and town counts. The
+// start of day D is the first turn start the server announces on that day
 // (PlayerStartsTurn, which reaches every player's interface): the server has applied its new-day processing (income,
 // creature growth, movement and mana) and the first player's turn-start events, and no request of day D has been
 // applied yet. Every seat writes the same moment, whichever colour it plays. A day the game does not reach has no line.
@@ -350,7 +351,7 @@ void ExplorerRL::recordStartOfDay(PlayerColor first) noexcept
 		if(day == startOfDayChecked)
 			return; // a later player's turn start of the same day
 		startOfDayChecked = day;
-		if(std::find(PARITY_DAYS.begin(), PARITY_DAYS.end(), day) == PARITY_DAYS.end())
+		if(!dayLines && std::find(PARITY_DAYS.begin(), PARITY_DAYS.end(), day) == PARITY_DAYS.end())
 			return;
 		JsonNode record;
 		record["kind"].String() = "day";

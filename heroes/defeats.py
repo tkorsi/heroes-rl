@@ -8,7 +8,9 @@ when there is none so late. Without discounting, it then enters the return of th
 of every decision before it.
 
 The limit keeps a game's penalties near the size of its outcome: a self-play seat that keeps hiring heroes can lose a
-hundred neutral battles in a 365-day game, nearly all after day 28.
+hundred neutral battles in a 365-day game, nearly all after day 28. ``limit`` None lifts it: every such battle then
+costs ``weight``, on whatever day (journal, 2026-12-03: with credit by game day a penalty reaches the days around its
+battle and no longer every decision before it).
 
 Nothing else is read: not the opponent, not town ownership, not the stack's size or strength. The policy is never
 shown it. Journal, 2026-11-30, "A penalty for neutral battles lost (implemented, planned)".
@@ -21,11 +23,14 @@ MAX_PENALIZED_DEFEATS = 4  # the first four lost battles of a game: at most 4 x 
 
 
 def penalties(days, neutral_battles, weight, limit=MAX_PENALIZED_DEFEATS):
-    """``((decision index, -weight), ...)`` for a trajectory whose decisions fall on game ``days``."""
+    """``((decision index, -weight), ...)`` for a trajectory whose decisions fall on game ``days``: one for each of
+    the first ``limit`` neutral battles lost, or for every one with ``limit`` None."""
     if not weight or not days:
         return ()
     if not (math.isfinite(weight) and weight > 0):
         raise ValueError("The defeat penalty needs a positive, finite weight")
+    if limit is not None and (type(limit) is not int or limit < 1):
+        raise ValueError("The defeat penalty's limit is a number of battles, at least 1, or None")
     found = []
     for day, _, result in neutral_battles or ():
         if result != "lost":

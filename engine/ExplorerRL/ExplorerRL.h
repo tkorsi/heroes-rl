@@ -194,8 +194,11 @@ private:
 	JsonNode battleHandles(const std::array<int, 4> & ids) const; ///< stateMutex held; looks handles up, never assigns one
 	void writeBattleRecord(const JsonNode & record); ///< stateMutex held
 	int startOfDayChecked = 0; ///< the last day whose first turn start was seen; network thread only
-	/// Network thread, never throws: at the first turn start of days 7, 14 and 28, a "day" line with both players'
-	/// whole armies.
+	/// EXPLORER_RL_DAY_LINES=1 (with the battle record): the record's "day" line at the start of every day instead
+	/// of days 7, 14 and 28 alone. Set before the game's first pack, read-only afterwards.
+	bool dayLines = false;
+	/// Network thread, never throws: at the first turn start of days 7, 14 and 28, or of every day with dayLines, a
+	/// "day" line with both players' whole armies.
 	void recordStartOfDay(PlayerColor first) noexcept;
 	void run() noexcept;
 	void runTurn(QueryID queryID);

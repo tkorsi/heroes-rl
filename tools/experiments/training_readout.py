@@ -1,7 +1,8 @@
 """What the arms of a stage did in training, round by round, with same-seed contrasts between arms (read-only).
 
     python tools/experiments/training_readout.py ROOT --parent-updates 2096 [--games 100] [--early 1-2] [--late 7-12]
-        [--starts nk-] [--contrast NAME=WITH:WITHOUT,WITH:WITHOUT...] [--threshold 0.02] [--json OUT]
+        [--starts nk-] [--contrast NAME=WITH:WITHOUT,WITH:WITHOUT...] [--threshold 0.02]
+        [--yardstick 0.5:4400,5100,15500] [--json OUT]
 
 ``ROOT/arms/<ARM>/log.jsonl`` are the arms' training logs, as ``pipeline.py`` leaves them. Round ``r`` of an arm is
 its update ``parent-updates + r``; its games are the ones logged for that update.
@@ -11,6 +12,14 @@ generated maps): the mean parity bonus paid per seat (``Q``, the quantity the re
 the start of days 7, 14 and 28, the share of seats that never recruited, the shares of games decided and stopped at
 the day limit, the mean last day and the share of seats that saw the enemy's town; and from the update record its
 KL, optimizer steps, value loss and value readout. Then each arm's mean ``Q`` over the early and the late rounds.
+A second table per arm is about what its seats did with their heroes: the mean number of heroes a seat lost, the
+mean number of battles with neutral stacks it fought and the share of them it lost, and, from logs that keep it, the
+mean field army (the heroes' alone, without the towns' garrisons) at the start of days 7, 14 and 28.
+
+Arms that are paid on different days or by different scales cannot be compared by what they were paid. With
+``--yardstick WEIGHT:SCALE7,SCALE14,SCALE28`` ``Q`` is instead computed for every arm from the logged armies: the
+weight times min(1, own army / scale), summed over days 7, 14 and 28 (a day the game did not reach gives nothing),
+whatever the arm's own bonus was.
 
 ``--contrast`` names a setting and the pairs of arms that differ in it only and played the same job draws. For each
 pair it prints the mean over the late rounds of the difference, with the setting minus without it, for ``Q`` and the
@@ -20,7 +29,8 @@ every pair's difference is positive and their mean is at least ``--threshold``, 
 It also checks every update: the games asked for were admitted and none failed, at least one optimizer step was
 taken and counted by Adam, the first-step check passed, the weights chain from the update before, and the arm's runs
 all had the same settings. Arms whose runs had the same seeds must have played the same job draws. Problems are
-listed and make the exit status 1; the tables are printed either way.
+listed and make the exit status 1; the tables are printed either way. (Arms with different start mixes draw
+different games from the same seed; they are not held to the same draws.)
 """
 from __future__ import annotations
 
@@ -32,8 +42,8 @@ import sys
 
 SEATS = ("red", "blue")
 DAYS = ("7", "14", "28")
-COLUMNS = ("Q", "army7", "army14", "army28", "never_recruited", "decided", "day_limit", "days", "saw_town", "kl",
-           "explained")
+COLUMNS = ("Q", "army7", "army14", "army28", "field7", "field14", "field28", "heroes_lost", "fights", "fights_lost",
+           "never_recruited", "decided", "day_limit", "days", "saw_town", "kl", "explained")
 
 
 def load(path):
@@ -57,27 +67,41 @@ def mean(values):
     return statistics.fmean(values) if values else None
 
 
-def round_metrics(games, update, prefix):
-    """One round of one arm: what its admitted games from ``prefix`` starts show, and its update's own figures."""
+def round_metrics(games, update, prefix, yardstick=None):
+    """One round of one arm: what its admitted games from ``prefix`` starts show, and its update's own figures.
+
+    ``yardstick`` is None for ``Q`` as paid, or ``(weight, scales)`` for ``Q`` from the logged armies of days 7, 14
+    and 28, the same for every arm."""
     admitted = [game for game in games if game.get("status") != "failed"]
     chosen = [game for game in admitted if (game.get("start") or "").startswith(prefix)]
-    bonuses, armies, seats = [], {day: [] for day in DAYS}, []
+    bonuses, armies, fields, seats = [], {day: [] for day in DAYS}, {day: [] for day in DAYS}, []
     for game in chosen:
         for seat in SEATS:
             paid = (game.get("parity_bonuses") or {}).get(seat)
-            if paid is not None:
+            measured = (game.get("parity") or {}).get(seat) or {}
+            if paid is not None and yardstick is None:
                 bonuses.append(float(paid))
-            for day, pair in ((game.get("parity") or {}).get(seat) or {}).items():
-                if pair is not None and day in armies:
-                    armies[day].append(pair[0])
+            elif paid is not None:  # the seats that were trained on, by the yardstick
+                weight, scales = yardstick
+                bonuses.append(sum(weight * min(1.0, max(0.0, measured[day][0]) / scale) for day, scale in zip(DAYS, scales)
+                                   if measured.get(day) and measured[day][0] is not None))
+            for found, source in ((armies, measured), (fields, (game.get("field") or {}).get(seat) or {})):
+                for day, pair in source.items():
+                    if pair is not None and pair[0] is not None and day in found:
+                        found[day].append(pair[0])
             mechanics = (game.get("mechanics") or {}).get(seat)
             if mechanics is not None:
                 seats.append(mechanics)
     readout = (update or {}).get("value_readout") or {}
+    fights = [battle for seat in seats for battle in seat.get("neutral_battles") or ()]
     row = {
         "games": len(admitted), "chosen": len(chosen), "seats": len(bonuses),
         "Q": mean(bonuses),
         **{f"army{day}": mean(armies[day]) for day in DAYS},
+        **{f"field{day}": mean(fields[day]) for day in DAYS},
+        "heroes_lost": mean((seat.get("events") or {}).get("hero_lost", 0) for seat in seats),
+        "fights": len(fights) / len(seats) if seats else None,
+        "fights_lost": mean(battle[2] == "lost" for battle in fights),
         "never_recruited": mean(not seat.get("recruited") for seat in seats),
         "saw_town": mean(seat.get("enemy_town_seen_day") is not None for seat in seats),
         "took_town": mean(bool(seat.get("enemy_town_captures")) for seat in seats),
@@ -99,7 +123,9 @@ def round_metrics(games, update, prefix):
 def settings(start):
     """What must stay the same over an arm's runs: the update's settings, the guard and the rewards."""
     names = ("ppo", "guard", "both_seats", "seat_relative", "stack_sizes", "parity_bonus", "parity_scales",
-             "defeat_penalty", "starts_file", "games", "games_per_update", "limits", "opponent", "backend")
+             "parity_days", "parity_complete", "parity_measure", "day_lines", "defeat_penalty", "defeat_limit",
+             "starts_file", "games",
+             "games_per_update", "limits", "opponent", "backend")
     return {name: start.get(name) for name in names}
 
 
@@ -205,23 +231,33 @@ def main(arguments=None):
     parser.add_argument("--starts", default="nk-", help="prefix of the starts the game columns are read on")
     parser.add_argument("--contrast", action="append", default=[], metavar="NAME=WITH:WITHOUT,...")
     parser.add_argument("--threshold", type=float, default=0.02)
+    parser.add_argument("--yardstick", metavar="WEIGHT:SCALE7,SCALE14,SCALE28",
+                        help="compute Q for every arm from the logged armies of days 7, 14 and 28 instead of from "
+                             "what the arm was paid")
     parser.add_argument("--json", type=Path)
     options = parser.parse_args(arguments)
     early, late = span(options.early), span(options.late)
+    yardstick = None
+    if options.yardstick:
+        weight, _, listed = options.yardstick.partition(":")
+        yardstick = (float(weight), tuple(float(item) for item in listed.split(",")))
+        if len(yardstick[1]) != len(DAYS) or not yardstick[0] > 0 or any(not scale > 0 for scale in yardstick[1]):
+            raise SystemExit("--yardstick takes a positive weight and a positive army for each of days 7, 14 and 28")
     arms, problems, seeds, drawn, kinds = {}, [], {}, {}, {}
     for folder in sorted(path for path in (options.root / "arms").iterdir() if (path / "log.jsonl").is_file()):
         starts, games, updates = load(folder / "log.jsonl")
         arm = folder.name
         problems.extend(check(arm, starts, games, updates, options.parent_updates, options.games))
-        arms[arm] = {number - options.parent_updates: round_metrics(games.get(number, []), update, options.starts)
+        arms[arm] = {number - options.parent_updates: round_metrics(games.get(number, []), update, options.starts,
+                                                                    yardstick)
                      for number, update in sorted(updates.items())}
         seeds[arm] = {start["progress"]["updates"] + 1 - options.parent_updates: start.get("seed") for start in starts
                       if "progress" in start}
         drawn[arm] = {number - options.parent_updates: jobs(games.get(number, [])) for number in updates}
         kinds[arm] = settings(starts[-1]) if starts else {}
-    for arm in arms:  # arms with a round's seed in common must have drawn the same jobs
+    for arm in arms:  # arms with a round's seed and the start mix in common must have drawn the same jobs
         for other in arms:
-            if arm < other:
+            if arm < other and kinds[arm].get("starts_file") == kinds[other].get("starts_file"):
                 for r in drawn[arm].keys() & drawn[other].keys():
                     if seeds[arm].get(r) == seeds[other].get(r) and drawn[arm][r] != drawn[other][r]:
                         problems.append(f"{arm} and {other} round {r}: the same seed and other job draws")
@@ -239,6 +275,11 @@ def main(arguments=None):
                   f"{show(row['saw_town'], '9.1%')} {show(row.get('kl'), '8.5f')} {show(row.get('steps'), '5d')} "
                   f"{show(row.get('value_loss'), '6.4f')} {show(row.get('explained'), '6.3f')} "
                   f"{show(row.get('weight_to_day_28'), '6.3f')} {show(row.get('weight_late_in_draws'), '6.3f')}")
+        print("  round  heroes lost  neutral fights    lost   field 7     14     28")
+        for r, row in rows.items():
+            print(f"  {r:5d} {show(row['heroes_lost'], '12.1f')} {show(row['fights'], '15.1f')} "
+                  f"{show(row['fights_lost'], '7.1%')} {show(row['field7'], '9.0f')} {show(row['field14'], '6.0f')} "
+                  f"{show(row['field28'], '6.0f')}")
         a, b = over(rows, early, "Q"), over(rows, late, "Q")
         print(f"  Q over rounds {options.early}: {show(a, '.3f')}; over rounds {options.late}: {show(b, '.3f')}; rise "
               f"{show(None if a is None or b is None else b - a, '+.3f')}")

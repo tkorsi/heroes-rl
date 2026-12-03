@@ -101,10 +101,21 @@ class Config:
     battle_record: bool = False
     parity_bonus: float = 0.0
     parity_scales: tuple = ()
+    # The bonus days, when they are not the engine's three (journal, 2026-12-03), with one scale each. Any other
+    # day needs ``day_lines``: the record's line at the start of every day (Engine.day_lines), of which the log
+    # then also keeps each week's. With ``parity_complete`` a seat that wins is paid the whole bonus of every
+    # bonus day its game did not reach, so that winning early is never worth less than holding out.
+    parity_days: tuple = (7, 14, 28)
+    parity_complete: bool = False
+    day_lines: bool = False
+    # What the bonus reads: the "whole" army, or the "field" army, the heroes' alone (heroes.parity). The log keeps
+    # both in every game with the record, as ``parity`` and ``field``.
+    parity_measure: str = "whole"
     # With ``defeat_penalty`` above 0, each of the first four battles a trained seat's hero starts against a neutral
     # stack and loses costs that much, from the seat's own event tally (heroes.defeats; journal, 2026-11-30).
     # Self-play only; 0, the default, leaves the rewards as they are.
     defeat_penalty: float = 0.0
+    defeat_limit: int | None = 4  # the battles of a game that cost it; None: every one (journal, 2026-12-03)
     # Every visible neutral stack shows the policy its size band (Engine.stack_sizes; temporary restriction "No
     # neutral stack size"). A checkpoint shown bands for the first time starts with those inputs' weights at zero
     # (tools/experiments/stack_size_parent.py).
@@ -126,4 +137,12 @@ class Config:
     def engine(self):
         return Engine(self.vcmi, self.game_data, self.game_map, replay_ledger=self.keep_game_files,
                       mirrored=(1,) if self.mirror_blue else (), seat_relative=self.seat_relative,
-                      battle_record=self.battle_record, stack_sizes=self.stack_sizes)
+                      battle_record=self.battle_record, day_lines=self.day_lines, stack_sizes=self.stack_sizes)
+
+    def parity_plan(self):
+        """What the start-of-day record is used for (heroes.parity.Plan); None without the record."""
+        from .parity import Plan
+        if not self.battle_record:
+            return None
+        return Plan(self.parity_bonus, tuple(self.parity_scales), tuple(self.parity_days), self.parity_complete,
+                    self.day_lines, self.parity_measure)

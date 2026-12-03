@@ -1,8 +1,8 @@
 """How a frozen policy fares against VCMI's Nullkiller AI at Pawn difficulty. No PPO.
 
     python tools/experiments/nullkiller.py --policy NAME=PATH [--policy NAME=PATH ...] --maps DIR_OR_MAP [...]
-        --seed 7 --out DIR [--seat-relative] [--turned NAME ...] [--trace [--battles]] [--temperature [NAME=]T ...]
-        [--max-days 365] [--workers 16]
+        --seed 7 --out DIR [--seat-relative] [--turned NAME ...] [--trace [--battles [--day-lines]]]
+        [--temperature [NAME=]T ...] [--max-days 365] [--workers 16]
 
 The project's goal is to beat Nullkiller at Pawn difficulty in a one-against-one game on a Small (36x36) map with
 automatic tactical combat. Here the policy plays one seat and the engine's built-in Nullkiller the other
@@ -59,7 +59,8 @@ events by order, ``battle_of_loss`` names the battle that cost a hero, and ``str
 read the strengths at the battles that ended an advance after the route's clearance
 (``tools/experiments/battle_report.py``). The same record has a "day" line at the start of days 7, 14 and 28 with both
 players' whole armies (``PARITY_DAYS``); ``parity_outcome`` reads where a game stood then, keeping a game that had
-already ended, by its result, apart from a measurement that is missing.
+already ended, by its result, apart from a measurement that is missing. ``--day-lines`` asks for that line at the
+start of every day (``tools/experiments/day_curve.py`` reads them).
 
 ``--temperature [NAME=]T`` is a diagnostic of how a policy is played, not of what it has learned. Training samples
 every choice of an action (its kind, its target, a quantity) from the policy's probabilities; here the named policy
@@ -608,6 +609,8 @@ def _play(task):
     engine = config.engine()
     if spec.get("battles"):  # --battles: the engine records the seat's battles in a file the policy never reads
         engine = replace(engine, battle_record=True)
+    if spec.get("day_lines"):  # --day-lines: the record's day line at the start of every day
+        engine = replace(engine, day_lines=True)
     if spec.get("stack_sizes"):  # --stack-sizes: the seat is shown each visible neutral stack's size band
         engine = replace(engine, stack_sizes=True)
     battles = (None, 0)
@@ -832,6 +835,10 @@ def main(argv=None):
                         help="with --trace: the engine also records each of the seat's battles, both sides' armies and "
                              "both players' totals, never shown to the policy, and the trace lines carry it (needs an "
                              "engine that can record battles); off by default")
+    parser.add_argument("--day-lines", action="store_true",
+                        help="with --battles: the engine's record gets both players' whole armies and hero and town "
+                             "counts at the start of every day, not of days 7, 14 and 28 alone (needs an engine "
+                             "that can record every day)")
     parser.add_argument("--stack-sizes", action="store_true",
                         help="show every policy each visible neutral stack's size band, as its hover text names it "
                              "(needs an engine that can; for policies trained with heroes train --stack-sizes)")
@@ -856,6 +863,12 @@ def main(argv=None):
             raise SystemExit("--battles adds the engine's battle record to the trace: give --trace too")
         if not records_battles(vcmi):
             raise SystemExit(f"This engine cannot record battles (its ExplorerRL plugin has no EXPLORER_RL_BATTLE_RECORD): {vcmi}")
+    if arguments.day_lines:
+        from heroes.engine.process import records_every_day
+        if not arguments.battles:
+            raise SystemExit("--day-lines adds to the engine's battle record: give --trace --battles too")
+        if not records_every_day(vcmi):
+            raise SystemExit(f"This engine cannot record every day (its ExplorerRL plugin has no EXPLORER_RL_DAY_LINES): {vcmi}")
     for game_map in maps:
         replace(config, game_map=game_map, vcmi=vcmi, seat_relative=arguments.seat_relative,
                 stack_sizes=arguments.stack_sizes).engine().check()
@@ -872,7 +885,7 @@ def main(argv=None):
     spec = {"vcmi": str(vcmi), "max_days": arguments.max_days, "max_actions": arguments.max_actions,
             "idle_seconds": arguments.idle_seconds, "guard": arguments.guard, "seat_relative": arguments.seat_relative,
             "turned": sorted(set(arguments.turned)), "trace": arguments.trace, "battles": arguments.battles,
-            "stack_sizes": arguments.stack_sizes, "temperatures": temperatures,
+            "stack_sizes": arguments.stack_sizes, "temperatures": temperatures, "day_lines": arguments.day_lines,
             "opponent": {"module": "Nullkiller", "difficulty": 0, "difficulty_name": "pawn", "cheats": False,
                          "combat": "BattleAI"},
             "work": str(out / "work"), "kept": str(out / "failed-games"), "checkpoints": policies}

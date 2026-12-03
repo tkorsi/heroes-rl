@@ -1,21 +1,57 @@
-"""Early army parity in training: the engine's start-of-day army record, as telemetry and as an optional bonus.
+"""Army parity in training: the engine's start-of-day army record, as telemetry and as an optional bonus.
 
 With the engine's battle record on (``Config.battle_record``, ``Engine.battle_record``), each policy seat writes a
-"day" line at the start of days 7, 14 and 28 to ``engine/battles-p<player>.jsonl`` in its game's folder. The line
-holds both players' whole armies (every hero's total strength and every town's own garrison, by VCMI's AI values) at
-the first turn start of that day (the ExplorerRL plugin's BattleRecord.cpp). ``read`` gives one seat's measurements of
-a game. ``bonuses`` turns them into rewards for that seat's trajectory (journal, 2026-11-30, "Early army parity: a
-controlled shaping experiment (planned)"): at its first decision on or after each measured day, ``weight × min(1, own
-/ scale)``, ``scale`` being that day's reference army. The bonus reads the seat's own army alone, never the
-opponent's, and town ownership plays no part in it. The policy is never shown any of it.
+"day" line at the start of days 7, 14 and 28 to ``engine/battles-p<player>.jsonl`` in its game's folder, and with
+``Engine.day_lines`` at the start of every day. The line holds both players' whole armies (every hero's total strength
+and every town's own garrison, by VCMI's AI values) at the first turn start of that day (the ExplorerRL plugin's
+BattleRecord.cpp). ``read`` gives one seat's measurements of a game. ``bonuses`` turns them into rewards for that
+seat's trajectory (journal, 2026-11-30, "Early army parity: a controlled shaping experiment (planned)"): at its first
+decision on or after each bonus day, ``weight × min(1, own / scale)``, ``scale`` being that day's reference army. The
+bonus reads the seat's own army alone, never the opponent's, and town ownership plays no part in it. The policy is
+never shown any of it.
+
+A ``Plan`` names the bonus days, which need not be the engine's three (journal, 2026-12-03). With bonus days through
+the whole game, a seat that ends the game early by winning would give up the days it did not reach; ``complete``
+pays a winner the whole weight of each of them, so that winning is never worth less than holding out. Its
+``measure`` is what the bonus reads: the "whole" army, or the "field" army alone, the heroes' total strengths
+without the towns' garrisons. Troops left at home then earn nothing, and a hero lost with its army costs the bonus.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
 import math
 from pathlib import Path
 
-DAYS = (7, 14, 28)  # the days whose start the engine measures
+DAYS = (7, 14, 28)  # the days whose start the engine measures by itself, and the bonus days unless a plan names others
+WEEK = 7  # with a line for every day, the log keeps each week's start beside the bonus days
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What a game's start-of-day record is used for: the bonus (``weight`` 0: none) and what the log keeps."""
+    weight: float = 0.0
+    scales: tuple = ()  # one reference army per bonus day
+    days: tuple = DAYS  # the bonus days, ascending
+    complete: bool = False  # a seat that won is paid the whole weight of every bonus day after the game's last
+    every_day: bool = False  # the engine wrote a line every day (Engine.day_lines)
+    measure: str = "whole"  # the army the bonus reads: "whole", or "field" for the heroes' alone
+
+    def __post_init__(self):
+        if self.measure not in MEASURES:
+            raise ValueError(f"The bonus reads one of {tuple(MEASURES)}")
+        days = tuple(self.days)
+        if (not days or any(type(day) is not int or day < 1 for day in days)
+                or any(later <= day for day, later in zip(days, days[1:]))):
+            raise ValueError("Bonus days are game days in ascending order")
+        if not self.every_day and not set(days) <= set(DAYS):
+            raise ValueError(f"A bonus day other than {DAYS} needs the engine's line for every day")
+        if self.weight and len(self.scales) != len(days):
+            raise ValueError("The parity bonus needs a reference army for each bonus day")
+
+    def kept(self, day):
+        """Whether the log keeps ``day``'s measurement: a bonus day, one of the engine's three, or a week's start."""
+        return day in self.days or day in DAYS or (self.every_day and day % WEEK == 0)
 
 
 def whole(totals):
@@ -25,9 +61,21 @@ def whole(totals):
     return totals["hero_total_strength"] + totals["garrison_strength"]
 
 
-def read(directory, player):
-    """``{day: [own whole army, opponent's]}`` from ``player``'s battle record in a game folder, a figure the engine
-    could not give being None; empty without the record."""
+def field(totals):
+    """A player's field army in a day line's totals: its heroes' total strengths, without its towns' garrisons."""
+    if not totals or totals.get("hero_total_strength") is None:
+        return None
+    return totals["hero_total_strength"]
+
+
+MEASURES = {"whole": whole, "field": field}
+
+
+def read(directory, player, days=DAYS, measure="whole"):
+    """``{day: [own army, opponent's]}`` from ``player``'s battle record in a game folder, a figure the engine could
+    not give being None; empty without the record. Only ``days`` are read; None reads every day there is. ``measure``
+    names the army: "whole", or "field" for the heroes' alone."""
+    army = MEASURES[measure]
     try:
         lines = (Path(directory) / "engine" / f"battles-p{player}.jsonl").read_text().splitlines()
     except OSError:
@@ -38,25 +86,32 @@ def read(directory, player):
             line = json.loads(text)
         except ValueError:
             continue  # a last line cut off when the engine was stopped
-        if line.get("kind") != "day" or line.get("day") not in DAYS or line.get("player") != player:
+        if line.get("kind") != "day" or line.get("player") != player or type(line.get("day")) is not int:
+            continue
+        if days is not None and line["day"] not in days:
             continue
         totals = {item.get("player"): item for item in line.get("totals") or ()}
-        found.setdefault(line["day"], [whole(totals.get(player)), whole(totals.get(1 - player))])
+        found.setdefault(line["day"], [army(totals.get(player)), army(totals.get(1 - player))])
     return found
 
 
-def bonuses(days, measured, weight, scales):
+def bonuses(days, measured, weight, scales, bonus_days=DAYS, complete_after=None):
     """``((decision index, bonus), ...)`` for a trajectory whose decisions fall on game ``days``.
 
-    Each measured day's bonus, ``weight × min(1, own / scale)``, goes to the trajectory's first decision on or after
+    Each bonus day's bonus, ``weight × min(1, own / scale)``, goes to the trajectory's first decision on or after
     that day, or to its last decision when it has none so late. A day without a measurement or a figure gives none.
+    ``complete_after`` is the last day of a game this seat won, else None: every bonus day after it then pays the
+    whole ``weight`` at the seat's last decision.
     """
     if not weight or not days:
         return ()
-    if len(scales) != len(DAYS) or any(not (math.isfinite(scale) and scale > 0) for scale in scales):
-        raise ValueError(f"The parity bonus needs a positive reference army for each of days {DAYS}")
+    if len(scales) != len(bonus_days) or any(not (math.isfinite(scale) and scale > 0) for scale in scales):
+        raise ValueError(f"The parity bonus needs a positive reference army for each of days {tuple(bonus_days)}")
     found = []
-    for day, scale in zip(DAYS, scales):
+    for day, scale in zip(bonus_days, scales):
+        if complete_after is not None and day > complete_after:
+            found.append((len(days) - 1, float(weight)))
+            continue
         own = (measured.get(day) or (None,))[0]
         if own is None:
             continue

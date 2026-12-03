@@ -26,19 +26,41 @@ def _config(arguments):
                  "battle_record", "stack_sizes"):
         if getattr(arguments, name, False):
             changes[name] = True
+    if getattr(arguments, "day_lines", False):
+        changes.update(battle_record=True, day_lines=True)
     if getattr(arguments, "parity_bonus", None) is not None:
         scales = tuple(float(item) for item in (getattr(arguments, "parity_scales", None) or "").split(",") if item.strip())
-        if not arguments.parity_bonus > 0 or len(scales) != 3 or any(scale <= 0 for scale in scales):
-            raise ValueError("--parity-bonus takes a positive weight and --parity-scales three positive armies")
-        changes.update(battle_record=True, parity_bonus=arguments.parity_bonus, parity_scales=scales)
-    elif getattr(arguments, "parity_scales", None) is not None:
-        raise ValueError("--parity-scales goes with --parity-bonus")
+        days = config.parity_days
+        if getattr(arguments, "parity_days", None) is not None:
+            try:
+                days = tuple(int(item) for item in arguments.parity_days.split(",") if item.strip())
+            except ValueError:
+                raise ValueError("--parity-days takes game days, comma separated") from None
+            if not days or days[0] < 1 or any(later <= day for day, later in zip(days, days[1:])):
+                raise ValueError("--parity-days takes game days in ascending order")
+        if not arguments.parity_bonus > 0 or len(scales) != len(days) or any(scale <= 0 for scale in scales):
+            raise ValueError(f"--parity-bonus takes a positive weight and --parity-scales {len(days)} positive armies, "
+                             "one for each bonus day")
+        changes.update(battle_record=True, parity_bonus=arguments.parity_bonus, parity_scales=scales, parity_days=days,
+                       parity_complete=bool(getattr(arguments, "parity_complete", False)),
+                       parity_measure=getattr(arguments, "parity_measure", None) or config.parity_measure)
+        if not set(days) <= set(config.parity_days):  # a day the engine does not measure by itself
+            changes["day_lines"] = True
+    elif (getattr(arguments, "parity_scales", None) is not None or getattr(arguments, "parity_days", None) is not None
+          or getattr(arguments, "parity_complete", False) or getattr(arguments, "parity_measure", None) is not None):
+        raise ValueError("--parity-scales, --parity-days, --parity-complete and --parity-measure go with --parity-bonus")
     if getattr(arguments, "defeat_penalty", None) is not None:
         if not (math.isfinite(arguments.defeat_penalty) and arguments.defeat_penalty > 0):
             raise ValueError("--defeat-penalty takes a positive weight")
         if getattr(arguments, "opponent", None) is not None:
             raise ValueError("--defeat-penalty is for self-play")
         changes["defeat_penalty"] = arguments.defeat_penalty
+        if getattr(arguments, "defeat_limit", None) is not None:
+            if arguments.defeat_limit < 0:
+                raise ValueError("--defeat-limit takes a number of battles, or 0 for every battle")
+            changes["defeat_limit"] = arguments.defeat_limit or None
+    elif getattr(arguments, "defeat_limit", None) is not None:
+        raise ValueError("--defeat-limit goes with --defeat-penalty")
     if getattr(arguments, "opponent", None) is not None:
         changes["opponent"] = arguments.opponent
         # The built-in opponent can hang the engine: such a game fails after this silence and is played again.
@@ -209,11 +231,26 @@ def main(argv=None):
                                  help="with the battle record: each trained seat gets this times min(1, its own whole "
                                       "army / the day's reference) at the start of days 7, 14 and 28 (heroes.parity)")
             command.add_argument("--parity-scales",
-                                 help="with --parity-bonus: the reference whole armies of days 7, 14 and 28, comma "
-                                      "separated")
+                                 help="with --parity-bonus: the reference whole armies of days 7, 14 and 28, or of "
+                                      "each of --parity-days, comma separated")
+            command.add_argument("--parity-days",
+                                 help="with --parity-bonus: the bonus days instead of 7, 14 and 28, ascending and "
+                                      "comma separated; any other day needs an engine that can record every day")
+            command.add_argument("--parity-complete", action="store_true",
+                                 help="with --parity-bonus: a seat that wins is paid the whole bonus of every bonus "
+                                      "day after the game's last, so that winning is never worth less than waiting")
+            command.add_argument("--parity-measure", choices=("whole", "field"),
+                                 help="with --parity-bonus: the army the bonus reads, the whole one (default) or the "
+                                      "field army alone, the heroes' without the towns' garrisons")
+            command.add_argument("--day-lines", action="store_true",
+                                 help="the battle record with both players' whole armies at the start of every day; "
+                                      "the log keeps each week's (needs an engine that can record every day)")
             command.add_argument("--defeat-penalty", type=float,
                                  help="self-play: each of the first four battles a trained seat's hero starts "
                                       "against a neutral stack and loses costs this much (heroes.defeats)")
+            command.add_argument("--defeat-limit", type=int,
+                                 help="with --defeat-penalty: how many of a game's lost battles cost it (default 4); "
+                                      "0: every one")
             command.add_argument("--stack-sizes", action="store_true",
                                  help="show the policy each visible neutral stack's size band, as its hover text "
                                       "names it (needs an engine that can; start from a checkpoint whose band "
@@ -237,8 +274,9 @@ def main(argv=None):
                      "--momentum from 0 to below 1, the window "
                      "counts do not go with --games-per-minibatch or --target-kl, the daily budgets "
                      "--stack-moves, --windows and --decisions must be at least 1, --parity-bonus takes a "
-                     "positive weight with three positive --parity-scales, and --defeat-penalty a positive weight, "
-                     "in self-play")
+                     "positive weight with one positive army in --parity-scales for each bonus day (three, or those "
+                     "of --parity-days, which are ascending), and --defeat-penalty a positive weight, in self-play, "
+                     "with --defeat-limit from 0")
     if arguments.command == "train" and arguments.games < 1:
         parser.error("games must be positive")
     if config.workers < 1 or (config.games_per_update is not None and config.games_per_update < 1):

@@ -18170,3 +18170,73 @@ another one.
 
 **Estimate.** 944 games: about 16 minutes on an idle machine. It runs with 8 workers beside A1, for about an hour;
 A1 is slowed by perhaps a fifth meanwhile, and none of its readings depend on timing.
+
+### 2026-12-03 — Where the policy's army is; tools for a bonus on the field army and through the whole game (observed read-only; implemented, tested, unused)
+
+**Read-only: the reference's heroes and armies** (B5-2096-x, the parent under the rules against Nullkiller, 236
+games; script and output `claude-curriculum/analysis/alive-2026-12-03/reference_heroes.py` and
+`reference_heroes_B5-2096-x.txt`; saved data only).
+
+- The policy hired 1,323 heroes and lost 1,497: 5.6 hired and 6.3 lost a game, in games with a median last day of 39.
+- Battles against neutral stacks: 261 won and 321 lost through day 28 (55% lost); 99 won and 562 lost later (85%).
+- Of the 61 games without a hero at the start of day 7, a tavern was built in 26, a hero hired in 25 and anything
+  recruited in 21. Of the 49 of them that reached day 14, the policy had a hero again in 8.
+- Each side's army, split into its heroes' (total strengths) and its towns' own garrisons, at the start of a day:
+
+  | Day | Games | Policy: heroes, mean | Policy: hero armies, q1 / median / q3 | Policy: garrisons | Nullkiller: heroes, mean | Nullkiller: hero armies | Nullkiller: garrisons |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | 7 | 231 | 1.02 | 0 / 1,641 / 3,062 | 0 / 0 / 1,041 | 1.66 | 2,813 / 4,022 / 5,624 | 0 / 0 / 560 |
+  | 14 | 186 | 0.92 | 0 / 1,311 / 4,565 | 0 / 0 / 1,426 | 1.68 | 2,786 / 4,658 / 6,406 | 0 / 320 / 1,120 |
+  | 28 | 147 | 1.24 | 0 / 573 / 7,338 | 0 / 880 / 3,927 | 1.80 | 4,678 / 9,336 / 13,486 | 0 / 1,120 / 3,734 |
+
+- Nullkiller carries its army: the median share of its whole army that is in heroes is 1.00, 0.95 and 0.94. The
+  policy's is 1.00, 0.83 and 0.59, and in more than a quarter of the games its heroes carry nothing at all on each
+  of the three days. Where the policy does keep an army in the field, its upper quartile at day 28 (7,338) is near
+  Nullkiller's median.
+- The whole-army medians by this reading are 2,343 / 2,835 / 5,323 for the policy and 4,610 / 5,430 / 11,019 for
+  Nullkiller. They differ a little from the table of the entry above ("where Nullkiller's lead comes from"): this one
+  counts a hero's total strength, as the bonus does, the earlier one its army's strength alone.
+
+**Reading.**
+
+- The bonus of days 7, 14 and 28 pays for the whole army, so troops left in a town earn as much as troops a hero
+  carries, and after day 28 no army earns anything. Both fit what is seen: the policy's army drifts home, and the
+  hero that goes out carries little and is lost.
+- A loss costs the same −1 as the day-365 cutoff, so nothing in the reward speaks for defending a town either.
+- Two reward changes follow as candidates, and neither tells the policy how to play: pay for the army the heroes
+  carry, and keep paying through the whole game. They are designed with the stage that uses them; the tools are
+  below.
+
+**Implemented and tested; used in no game yet.**
+
+- *A day line every day.* The ExplorerRL plugin writes its start-of-day line (both players' heroes, towns, hero
+  armies, garrisons) on every day with `EXPLORER_RL_DAY_LINES=1`, and on days 7, 14 and 28 as before without it
+  (`engine/ExplorerRL/BattleRecord.cpp`, `ExplorerRL.cpp`, `ExplorerRL.h`; `prepare_vcmi.py --check` passes).
+  - Runtime `claude-nk-days-v1`, frozen from this build. It differs from `claude-nk-bands-v1` in
+    `bin/AI/libExplorerRL.dylib` only (SHA-256 `24d27af9…` against `6f43d69f…`).
+  - `Engine.day_lines` asks for it and refuses an engine whose plugin cannot. `heroes train --day-lines` and
+    `nullkiller.py --day-lines` switch it on.
+- *The bonus plan* (`heroes.parity.Plan`, `heroes train`):
+  - `--parity-days D1,D2,…` names the bonus days, with a reference army for each; a day other than 7, 14 and 28
+    needs the line for every day.
+  - `--parity-complete` pays a seat that won the whole weight of every bonus day its game did not reach. Without
+    it, bonus days through the game would make an early win worth less than holding out.
+  - `--parity-measure field` pays for the heroes' total strengths alone, without the garrisons.
+  - The game log keeps both measures (`parity`, `field`) on the bonus days, the engine's three days and, with a line
+    for every day, each week's start; the start record names the plan.
+- *The penalty for lost neutral fights:* `--defeat-limit N` (0: every lost fight; default 4, as before).
+- *Report tools.*
+  - `tools/experiments/day_curve.py`: armies by day (whole or field) from an evaluation or a training log.
+  - `training_readout.py --yardstick WEIGHT:S7,S14,S28`: one measure for arms that are paid differently, computed
+    from the logged armies (it reproduces Ba's paid 0.754 in A1's round 1). New columns: heroes lost per seat,
+    neutral fights per seat and the share lost, field armies. Arms with different start mixes are no longer held to
+    the same job draws.
+- *Tests.* The suite passes: 204 tests (`tests/test_parity.py`, `test_train.py`, `test_defeats.py`,
+  `test_experiment_reports.py` hold the new ones; the scripted engine writes a line every day when asked).
+
+**Not yet done.** The every-day line has not run in the real engine. It is checked before any stage uses it.
+
+**A1 while this was written** (22:06; not a reading: rounds 7–12 are the registered ones). Twelve arm-updates are
+done, all valid; the machine is shared with temp1, so a round takes about twice as long as planned. The readout's
+new columns on replicate a, rounds 1 and 2: 25.8 and 18.2 heroes lost per seat in Ba, 21.7 and 15.7 neutral fights
+per seat, 87% and 85% of them lost.

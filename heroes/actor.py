@@ -51,6 +51,7 @@ class Game:
     teacher_report: dict | None = None  # what its record held and what became of it (heroes.teacher.Report)
     engine: dict | None = None  # against the built-in opponent: who the engine says controlled each seat, and how
     parity: dict | None = None  # with the engine's battle record: each seat's start-of-day armies (heroes.parity)
+    field: dict | None = None  # the same for the field armies alone: the heroes', without the garrisons
     defeats: dict | None = None  # with the defeat penalty: each trained seat's neutral battles lost and penalty sum
 
     @property
@@ -277,19 +278,19 @@ def compact_recipe(trajectory):
 
 
 def play(env, model, job, directory, *, guard, on_progress=None, both_seats=False, record=False, parity=None,
-         defeat_penalty=0.0):
+         defeat_penalty=0.0, defeat_limit=4):
     """Play one game to its end and return it with the learner's trajectory (see ``_play`` for the rest).
 
     A job with a day limit of its own is played under that limit and the
     environment has its own again afterwards: a mix of start positions that
     are stopped early and ordinary games that are not is one batch.
 
-    ``parity`` is ``(weight, scales)`` when the engine records its battles (``heroes.parity``): the game's
-    ``parity`` then holds each seat's start-of-day armies, and with a weight above 0 each trajectory gets its
-    seat's bonuses. It is read from the game's folder before anything removes it.
+    ``parity`` is a ``heroes.parity.Plan``, or ``(weight, scales)`` for the engine's three days, when the engine
+    records its battles: the game's ``parity`` then holds each seat's start-of-day armies, and with a weight above
+    0 each trajectory gets its seat's bonuses. It is read from the game's folder before anything removes it.
 
     With ``defeat_penalty`` above 0 each trained seat's trajectory gets its penalties for the neutral battles it lost
-    (``heroes.defeats``), from the game's own tallies.
+    (``heroes.defeats``), from the game's own tallies: for the first ``defeat_limit`` of them, or all with None.
     """
     limits = env.limits
     if job.max_days is not None:
@@ -304,13 +305,14 @@ def play(env, model, job, directory, *, guard, on_progress=None, both_seats=Fals
     finally:
         env.limits = limits
     if parity is not None:
-        _add_parity(game, directory, *parity)
+        from .parity import Plan
+        _add_parity(game, directory, parity if isinstance(parity, Plan) else Plan(*parity))
     if defeat_penalty:
-        _add_defeats(game, defeat_penalty)
+        _add_defeats(game, defeat_penalty, defeat_limit)
     return game
 
 
-def _add_defeats(game, weight):
+def _add_defeats(game, weight, limit=4):
     """Each trained seat's penalties for neutral battles lost into its trajectory, and into ``game.defeats`` per seat
     the battles it lost, how many of them were penalized and the penalties' sum. Without tallies, ``game.defeats``
     stays None and no penalty is given."""
@@ -322,23 +324,31 @@ def _add_defeats(game, weight):
         if trajectory is None:
             continue
         battles = game.mechanics[player].get("neutral_battles") or ()
-        trajectory.penalties = defeats.penalties(trajectory.days, battles, weight)
+        trajectory.penalties = defeats.penalties(trajectory.days, battles, weight, limit)
         game.defeats[COLORS[player]] = {"lost": sum(1 for battle in battles if battle[2] == "lost"),
                                         "penalized": len(trajectory.penalties),
                                         "penalty": round(sum(value for _, value in trajectory.penalties), 6)}
 
 
-def _add_parity(game, directory, weight, scales):
-    """Each seat's start-of-day armies into ``game.parity``, and with ``weight`` its bonuses into its trajectory."""
+def _add_parity(game, directory, plan):
+    """Each seat's start-of-day armies into ``game.parity``, and with a weight its bonuses into its trajectory."""
     from . import parity
-    measured = {player: parity.read(directory, player) for player in (0, 1)}
-    game.parity = {COLORS[player]: {str(day): values for day, values in sorted(found.items())}
-                   for player, found in measured.items()}
+    days = None if plan.every_day else parity.DAYS
+    measured = {player: parity.read(directory, player, days) for player in (0, 1)}
+    fielded = {player: parity.read(directory, player, days, "field") for player in (0, 1)}
+    game.parity, game.field = (
+        {COLORS[player]: {str(day): values for day, values in sorted(found.items()) if plan.kept(day)}
+         for player, found in source.items()} for source in (measured, fielded))
+    if plan.measure == "field":
+        measured = fielded
     if game.job.learner is None:
         return
     for player, trajectory in ((game.job.learner, game.trajectory), (1 - game.job.learner, game.other)):
         if trajectory is not None:
-            trajectory.bonuses = parity.bonuses(trajectory.days, measured[player], weight, scales)
+            won = (plan.complete and game.status == "completed" and game.outcomes is not None
+                   and game.outcomes[player] == "win")
+            trajectory.bonuses = parity.bonuses(trajectory.days, measured[player], plan.weight, plan.scales, plan.days,
+                                                complete_after=game.day if won else None)
 
 
 def _play(env, model, job, directory, *, guard, on_progress=None, both_seats=False, record=False):

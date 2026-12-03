@@ -305,7 +305,7 @@ def smoke(run, out=print):
     every game, at least one battle was joined, and the record's contents were read: some start line gives both
     players' totals with a town each, and some gives every figure ``strength_case`` needs. Every game that went on past
     day 7, 14 or 28 has that day's line, with its figures; at least one day was measured; and no day line is irregular:
-    each names the seat's own player and one of those days, once per game."""
+    each names the seat's own player and one of those days (any day in a run with ``--day-lines``), once per game."""
     plan, rows, traces, summary = load(run)
     failed = [row["number"] for row in rows if row["result"] == "failed"]
     refused = sum((row.get("opponent_turns") or {}).get("refused", 0) for row in rows)
@@ -326,7 +326,9 @@ def smoke(run, out=print):
         lines = [line for line in traces.get(row["number"], {}).get("battles") or () if line.get("kind") == "day"]
         seat = 0 if row["focal"] == "red" else 1
         counts = collections.Counter(line.get("day") for line in lines)
-        irregular += sum(line.get("player") != seat or line.get("day") not in nullkiller.PARITY_DAYS for line in lines)
+        every_day = plan["spec"].get("day_lines")  # --day-lines: a line at the start of every day
+        irregular += sum(line.get("player") != seat or not (every_day or line.get("day") in nullkiller.PARITY_DAYS)
+                         for line in lines)
         irregular += sum(count - 1 for count in counts.values() if count > 1)
     measured = days["ahead"] + days["behind"]
     passed = (summary and len(rows) == len(plan["jobs"]) and not failed and not refused and turned > 0 and not unrecorded

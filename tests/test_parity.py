@@ -34,6 +34,60 @@ def test_the_record_is_read_per_seat_and_turned_into_bonuses(tmp_path):
         parity.bonuses(days, measured, 0.2, (1, 2))
 
 
+def test_bonus_days_can_be_named_and_a_winner_is_paid_the_days_its_game_did_not_reach(tmp_path):
+    (tmp_path / "engine").mkdir()
+    lines = [_day(day, 0, 1000 * day, 500 * day) for day in range(1, 11)] + [_day(4, 1, 9, 9)]
+    (tmp_path / "engine" / "battles-p0.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+    assert parity.read(tmp_path, 0) == {7: [7000, 3500]}  # the engine's three days unless others are asked for
+    assert parity.read(tmp_path, 0, (3, 9, 30)) == {3: [3000, 1500], 9: [9000, 4500]}
+    measured = parity.read(tmp_path, 0, None)
+    assert sorted(measured) == list(range(1, 11)) and measured[4] == [4000, 2000]
+    days = (1, 2, 4, 4, 9, 10)  # the seat's decisions; its game ended on day 10
+    found = parity.bonuses(days, measured, 0.2, (6000, 9000, 50000), (3, 9, 30))
+    assert found == ((2, pytest.approx(0.1)), (4, pytest.approx(0.2)))  # day 30 was not reached: nothing
+    won = parity.bonuses(days, measured, 0.2, (6000, 9000, 50000), (3, 9, 30), complete_after=10)
+    assert won == (*found, (5, 0.2))  # the winner's last decision gets day 30's whole weight
+    # A day the game reached pays what was measured, also for a winner; a day without a figure pays nothing.
+    assert parity.bonuses(days, {3: [None, 1]}, 0.2, (6000, 9000, 50000), (3, 9, 30), complete_after=10) == ((5, 0.2),)
+    with pytest.raises(ValueError, match="reference army"):
+        parity.bonuses(days, measured, 0.2, (6000, 9000), (3, 9, 30))
+
+
+def test_the_field_army_is_the_heroes_alone(tmp_path):
+    (tmp_path / "engine").mkdir()
+    lines = [{"kind": "day", "player": 0, "day": day, "totals": [
+        {"player": 0, "hero_total_strength": own, "garrison_strength": home},
+        {"player": 1, "hero_total_strength": 700, "garrison_strength": 300}]}
+        for day, own, home in ((7, 1000, 4000), (14, 0, 9000))]
+    lines.append({"kind": "day", "player": 0, "day": 28, "totals": [{"player": 0, "hero_total_strength": 50}]})
+    (tmp_path / "engine" / "battles-p0.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+    assert parity.read(tmp_path, 0) == {7: [5000, 1000], 14: [9000, 1000], 28: [None, None]}
+    # The garrison does not count; a seat whose heroes are gone has a field army of zero, not an unknown one.
+    measured = parity.read(tmp_path, 0, measure="field")
+    assert measured == {7: [1000, 700], 14: [0, 700], 28: [50, None]}
+    found = parity.bonuses((7, 14, 28), measured, 0.2, (2000, 5000, 100))
+    assert found == ((0, pytest.approx(0.1)), (1, 0.0), (2, pytest.approx(0.1)))
+    assert parity.Plan(measure="field").measure == "field" and parity.Plan().measure == "whole"
+    with pytest.raises(ValueError, match="reads one of"):
+        parity.Plan(measure="garrison")
+    with pytest.raises(KeyError):
+        parity.read(tmp_path, 0, measure="garrison")
+
+
+def test_a_plan_names_ascending_days_the_engine_measures():
+    assert parity.Plan().days == parity.DAYS and not parity.Plan().complete
+    plan = parity.Plan(0.2, (1, 2, 3, 4), (7, 14, 28, 56), complete=True, every_day=True)
+    assert [day for day in range(1, 60) if plan.kept(day)] == [7, 14, 21, 28, 35, 42, 49, 56]
+    assert [day for day in range(1, 60) if parity.Plan(0.2, (1, 2), (3, 14), every_day=True).kept(day)] == [
+        3, 7, 14, 21, 28, 35, 42, 49, 56]
+    assert [day for day in range(1, 60) if parity.Plan().kept(day)] == [7, 14, 28]
+    for bad in (dict(days=()), dict(days=(14, 7)), dict(days=(7, 7)), dict(days=(0, 7)), dict(days=(7.0, 14)),
+                dict(days=(7, 56)),  # a day the engine writes only with a line for every day
+                dict(weight=0.2, scales=(1, 2), days=(7, 14, 28))):
+        with pytest.raises(ValueError):
+            parity.Plan(**bad)
+
+
 def test_bonuses_reach_the_step_rewards_and_bad_ones_are_refused():
     trajectory = Trajectory(decisions=(1, 2, 3), log_probs=(0.0,) * 3, values=(0.0,) * 3, reward=-1, bootstrap=0.0,
                             bonuses=((0, 0.1), (2, 0.05)))

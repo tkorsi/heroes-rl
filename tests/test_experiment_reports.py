@@ -10,16 +10,20 @@ def game(update, number, start, bonuses, *, status="truncated", recruited=(True,
     """A training game record as the trainer logs it, with what the readout reads."""
     seats = {seat: {"recruited": {"0": 5} if has else {}, "enemy_town_seen_day": None, "enemy_town_captures": []}
              for seat, has in zip(("red", "blue"), recruited)}
+    seats["red"].update(events={"hero_lost": 3}, neutral_battles=[[3, 10, "lost"], [5, 10, "won"], [9, 40, "lost"]])
+    seats["blue"].update(events={"turn_end": 9}, neutral_battles=[[4, 10, "won"]])
     return {"event": "game", "number": number, "engine_seed": seed + number, "policy_seeds": [number, number + 1],
             "learner": "red", "status": status, "reason": "game_day_limit" if status == "truncated" else "natural_terminal",
             "day": 366 if status == "truncated" else 40, "update": update, "start": start,
             "parity_bonuses": dict(zip(("red", "blue"), bonuses)),
             "parity": {"red": {"7": [1000, 2000], "14": [2000, 3000], "28": None},
                        "blue": {"7": [2000, 1000], "14": [3000, 2000], "28": None}},
+            "field": {"red": {"7": [400, 1800], "14": [0, 2600], "28": None},
+                      "blue": {"7": [1800, 400], "14": [2600, 0], "28": None}},
             "mechanics": seats}
 
 
-def write_arm(root, arm, parent, rounds, *, seed=100, lam=1.0, break_chain=False, failed=0):
+def write_arm(root, arm, parent, rounds, *, seed=100, lam=1.0, break_chain=False, failed=0, mix=None):
     """An arm's log: per round a start record, its games and the update. ``rounds``: per round a list of bonus pairs."""
     folder = root / "arms" / arm
     folder.mkdir(parents=True)
@@ -27,6 +31,7 @@ def write_arm(root, arm, parent, rounds, *, seed=100, lam=1.0, break_chain=False
     for index, bonuses in enumerate(rounds, 1):
         update = parent + index
         lines.append({"event": "start", "seed": seed + index, "weights": weights, "guard": "g", "parity_bonus": 0.5,
+                      "starts_file": mix,
                       "progress": {"updates": update - 1}, "ppo": {"value_trunk": 0.0, "day_lambda": lam,
                                                                     "learning_rate": 0.003}})
         for number, pair in enumerate(bonuses):
@@ -62,6 +67,9 @@ def test_the_training_readout_reads_rounds_checks_updates_and_contrasts_same_see
     assert abs(first["Q"] - 0.5) < 1e-9 and first["army7"] == 1500 and first["army28"] is None
     assert first["never_recruited"] == 0.25 and first["decided"] == 0.5 and first["day_limit"] == 0.5
     assert first["explained"] == 0.1 and first["kl"] == 0.001 and first["steps"] == 20
+    # What the seats did with their heroes: red lost three heroes and two of its three fights, blue won its one.
+    assert first["heroes_lost"] == 1.5 and first["fights"] == 2.0 and first["fights_lost"] == 0.5
+    assert (first["field7"], first["field14"], first["field28"]) == (1100, 1300, None)
     day = report["contrasts"]["day"]
     assert [round(pair["differences"]["Q"], 9) for pair in day["pairs"]] == [0.15, 0.15]
     assert day["columns"]["Q"]["positive"] == 2 and day["reading"] == "raises the paid quantity"
@@ -92,6 +100,71 @@ def test_the_training_readout_reports_an_update_that_is_not_valid(tmp_path, caps
     assert "B update 11: 1 failed games" in printed
     assert "C update 12: 1 games for 2 asked" in printed
     assert "A and C round 2: the same seed and other job draws" in printed
+
+
+def test_a_yardstick_reads_every_arm_by_the_same_armies_and_other_start_mixes_draw_other_games(tmp_path, capsys):
+    import training_readout
+
+    rounds = [[(0.2, 0.4), (0.6, 0.8), (1.5, 1.5)]] * 2
+    write_arm(tmp_path, "A", 10, rounds)
+    write_arm(tmp_path, "B", 10, [[(9.0, 9.0), (9.0, 9.0), (1.5, 1.5)]] * 2)  # paid on other days, by other scales
+    write_arm(tmp_path, "H", 10, [[(0.2, 0.4), (0.6, 0.8)]] * 2, mix="heroless.json")  # the same seeds, another mix
+    out = tmp_path / "out.json"
+    status = training_readout.main([str(tmp_path), "--parent-updates", "10", "--games", "0", "--early", "1-1",
+                                    "--late", "2-2", "--yardstick", "0.5:2000,4000,9000", "--json", str(out)])
+    report = json.loads(out.read_text())
+    assert status == 0 and report["problems"] == []  # H's other draws are its mix's, not a problem
+    # Red has 1000 and 2000 on days 7 and 14, blue 2000 and 3000; day 28 was not reached.
+    expected = (0.5 * 1000 / 2000 + 0.5 * 2000 / 4000 + 0.5 * 1.0 + 0.5 * 3000 / 4000) / 2
+    for arm in "ABH":
+        assert abs(report["arms"][arm]["1"]["Q"] - expected) < 1e-9
+    capsys.readouterr()
+    for bad in ("0.5:1,2", "0:1,2,3", "0.5:1,0,3"):
+        try:
+            training_readout.main([str(tmp_path), "--parent-updates", "10", "--yardstick", bad])
+        except SystemExit as refused:
+            assert "yardstick" in str(refused)
+        else:
+            raise AssertionError(bad)
+
+
+def test_the_day_curve_reads_evaluations_and_training_logs(tmp_path, capsys):
+    import day_curve
+
+    def line(day, own, other, heroes=1):
+        return {"kind": "day", "day": day, "player": 1, "totals": [
+            {"player": 0, "heroes": 2, "towns": 2, "hero_total_strength": other, "garrison_strength": 0},
+            {"player": 1, "heroes": heroes, "towns": 1, "hero_total_strength": own - 100, "garrison_strength": 100}]}
+
+    folder = tmp_path / "nk-run"
+    folder.mkdir()
+    traces = [{"number": 1, "policy": "p", "battles": [line(1, 1000, 2000), line(2, 1200, 2400), {"kind": "start"},
+                                                      line(2, 9, 9), {"kind": "day", "day": 3, "player": 1, "failure": "x"}]},
+              {"number": 2, "policy": "p", "battles": [line(1, 3000, 4000, heroes=0)]},
+              {"number": 3, "policy": "p", "battles": None}]
+    (folder / "traces.jsonl").write_text("".join(json.dumps(trace) + "\n" for trace in traces))
+    (folder / "games.jsonl").write_text("")
+    write_arm(tmp_path, "A", 10, [[(0.2, 0.4), (0.6, 0.8), (1.5, 1.5)]])
+    out = tmp_path / "curve.json"
+    assert day_curve.main([str(folder), str(tmp_path / "arms" / "A"), "--starts", "nk-", "--json", str(out)]) == 0
+    report = json.loads(out.read_text())
+    first = report["nk-run:p"]["1"]
+    assert first["games"] == 2 and first["policy"][1] == 2000 and first["nullkiller"][1] == 3000
+    assert first["heroless"] == 1 and first["towns"] == [1.0, 2.0]
+    assert report["nk-run:p"]["2"] == {"games": 1, "policy": [1200] * 3, "nullkiller": [2400] * 3, "heroless": 0,
+                                       "towns": [1.0, 2.0]}  # a day's first line counts; a failure has no figure
+    assert "3" not in report["nk-run:p"]
+    log = report[str(tmp_path / "arms" / "A" / "log.jsonl")]
+    assert log["7"]["seats"] == 4 and log["7"]["own"][1] == 1500 and "28" not in log  # the two nk- games, both seats
+    assert "against Nullkiller" in capsys.readouterr().out
+    assert day_curve.main([str(folder), str(tmp_path / "arms" / "A"), "--measure", "field", "--json", str(out)]) == 0
+    report = json.loads(out.read_text())  # the heroes alone: 100 less than the whole in the evaluation's lines
+    assert report["nk-run:p"]["1"]["policy"][1] == 1900 and report["nk-run:p"]["1"]["nullkiller"][1] == 3000
+    assert report[str(tmp_path / "arms" / "A" / "log.jsonl")]["14"]["own"] == [0, 1300, 2600]
+    assert "field armies" in capsys.readouterr().out
+    assert day_curve.main([str(folder), "--days", "2"]) == 0
+    rows = capsys.readouterr().out.split("towns\n")[1].splitlines()
+    assert len(rows) == 1 and rows[0].split()[:2] == ["2", "1"]  # only the day asked for: day 2, one game
 
 
 def write_evaluation(root, policy, rows):

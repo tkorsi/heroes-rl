@@ -122,8 +122,8 @@ def _play_job(env, model, job, config, report):
             else:
                 game = play(env, model, job, directory, guard=config.guard, on_progress=report,
                             both_seats=config.both_seats, record=record,
-                            parity=(config.parity_bonus, config.parity_scales) if config.battle_record else None,
-                            defeat_penalty=config.defeat_penalty)
+                            parity=config.parity_plan(),
+                            defeat_penalty=config.defeat_penalty, defeat_limit=config.defeat_limit)
             if config.backend == "mlx":
                 compiling = time.monotonic()
                 for trajectory in game.trajectories:
@@ -585,7 +585,7 @@ class Batch:
                        window_repeats={seat: len(t.window_repeat_indices) for seat, t in seat_trajectories.items()},
                        window_penalties={seat: t.window_penalty for seat, t in seat_trajectories.items()},
                        **({} if game.parity is None else {
-                           "parity": game.parity,
+                           "parity": game.parity, "field": game.field,
                            "parity_bonuses": {seat: round(sum(bonus for _, bonus in t.bonuses), 6)
                                               for seat, t in seat_trajectories.items()}}),
                        gold_mine_captures=(dict(zip(COLORS, game.gold_mine_captures))
@@ -756,7 +756,9 @@ def _train(config, games, update_policy, fresh, out, seed=None):
               imitation_start=config.imitation_start, battle_record=config.battle_record,
               stack_sizes=config.stack_sizes,
               parity_bonus=config.parity_bonus, parity_scales=list(config.parity_scales),
-              defeat_penalty=config.defeat_penalty,
+              parity_days=list(config.parity_days), parity_complete=config.parity_complete, day_lines=config.day_lines,
+              parity_measure=config.parity_measure,
+              defeat_penalty=config.defeat_penalty, defeat_limit=config.defeat_limit,
               **({} if starts is None else {"starts": starts.shares(), "starts_file": str(config.starts)}))
     # Failed and discarded games keep their numbers, so a number never names two games.
     numbers = itertools.count(max(state.progress["games"], log.last_game) + 1)

@@ -56,6 +56,9 @@ class Engine:
     # whole armies at the start of days 7, 14 and 28. The policy is never shown it, so its game is the same with or
     # without it. Meant for diagnostics (nullkiller.py --battles).
     battle_record: bool = False
+    # With the battle record: its "day" line at the start of every day instead of days 7, 14 and 28 alone
+    # (EXPLORER_RL_DAY_LINES=1). Like the rest of the record it is never shown to the policy.
+    day_lines: bool = False
     # Every visible neutral stack carries its size band, the "few" to "legion" its hover text names to any player
     # (EXPLORER_RL_STACK_SIZE=1, ``ObjectView.quantity``). Unlike the battle record, this changes what the policy is
     # shown: only a checkpoint whose band inputs start at zero (policy.BAND_BIT) plays as it did without it.
@@ -83,6 +86,11 @@ class Engine:
                 raise RuntimeError(f"This engine cannot turn the map (its ExplorerRL plugin has no EXPLORER_RL_VIEW_): {binary}")
         if self.battle_record and not records_battles(binary):
             raise RuntimeError(f"This engine cannot record battles (its ExplorerRL plugin has no EXPLORER_RL_BATTLE_RECORD): "
+                               f"{binary}")
+        if self.day_lines and not self.battle_record:
+            raise ValueError("A line for every day is part of the battle record: ask for the record too")
+        if self.day_lines and not records_every_day(binary):
+            raise RuntimeError(f"This engine cannot record every day (its ExplorerRL plugin has no EXPLORER_RL_DAY_LINES): "
                                f"{binary}")
         if self.stack_sizes and not shows_stack_sizes(binary):
             raise RuntimeError(f"This engine cannot show stack sizes (its ExplorerRL plugin has no EXPLORER_RL_STACK_SIZE): "
@@ -183,6 +191,8 @@ class Engine:
             environment["EXPLORER_RL_TEACHER"] = "1"
         if self.battle_record:  # read by the policy's seats only; the built-in opponent's recorder ignores it
             environment["EXPLORER_RL_BATTLE_RECORD"] = "1"
+        if self.day_lines:
+            environment["EXPLORER_RL_DAY_LINES"] = "1"
         if self.stack_sizes:  # the policy's seats only; the built-in opponent reads the engine's state itself
             environment["EXPLORER_RL_STACK_SIZE"] = "1"
         inherited = {key: value for key, value in os.environ.items() if not key.startswith(_OWNED_VARIABLES)}
@@ -240,6 +250,14 @@ def shows_stack_sizes(binary):
     would ignore EXPLORER_RL_STACK_SIZE and show none, so the request is refused before any game instead."""
     plugins = Path(binary).resolve().parent / "AI"
     return any(b"EXPLORER_RL_STACK_SIZE" in path.read_bytes() for path in plugins.glob("*ExplorerRL*"))
+
+
+@functools.lru_cache(maxsize=None)
+def records_every_day(binary):
+    """Whether the engine at ``binary`` can write its record's day line every day (``Engine.day_lines``). One that
+    cannot would ignore EXPLORER_RL_DAY_LINES and write days 7, 14 and 28 alone, so the request is refused instead."""
+    plugins = Path(binary).resolve().parent / "AI"
+    return any(b"EXPLORER_RL_DAY_LINES" in path.read_bytes() for path in plugins.glob("*ExplorerRL*"))
 
 
 @functools.lru_cache(maxsize=None)
