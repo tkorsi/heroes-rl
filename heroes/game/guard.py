@@ -25,6 +25,17 @@ has only the first, at 32:
   stack, a capability) per hero or town
 * ``decisions``: answers of the whole seat; past it the seat may only close
   what is open, answer what it must and end its turn
+
+Two further rules can be set the same way. They take nothing from a seat that
+it could use, only steps that lead nowhere, and they too change the games a
+policy samples (journal, 2026-12-03: such steps were four fifths of all
+decisions):
+
+* ``useful-windows``: a building may be opened in the hall only while it can
+  be built (its panel offers nothing else), and a stack whose window showed no
+  upgrade may not be opened again until the visible world changes
+* ``reorders``: swaps of two slots of one and the same army per day; moving a
+  stack between armies, splitting and merging are not counted
 """
 from collections import Counter
 from dataclasses import dataclass
@@ -35,31 +46,50 @@ VERSION = "visible-interaction-budget-hero-relative-stack-cycle-v1"
 NAVIGATION_LIMIT = 2
 MANAGEMENT_LIMIT = 32
 _BUDGETS = ("stack-moves", "windows", "decisions")
+_RULES = ("reorders", "useful-windows")  # after the budgets in a name; "useful-windows" is on or absent (1)
 
 
-def version(*, stack_moves=None, windows=None, decisions=None):
-    """The guard's name with these daily budgets: ``VERSION`` itself for the standard ones."""
+def version(*, stack_moves=None, windows=None, decisions=None, reorders=None, useful_windows=False):
+    """The guard's name with these daily budgets and rules: ``VERSION`` itself for the standard guard."""
     name = VERSION
     for label, value in zip(_BUDGETS, (stack_moves, windows, decisions)):
         if value is not None and (label, value) != ("stack-moves", MANAGEMENT_LIMIT):
             if type(value) is not int or value < 1:
                 raise ValueError("A daily budget is a positive integer")
             name += f"+{label}-{value}"
+    if reorders is not None:
+        if type(reorders) is not int or reorders < 1:
+            raise ValueError("A daily budget is a positive integer")
+        name += f"+reorders-{reorders}"
+    if useful_windows:
+        name += "+useful-windows-1"
     return name
 
 
-def budgets(name):
-    """``(stack moves, windows, decisions)`` of a guard name; None where the guard sets no budget."""
+def _parsed(name):
     base, *parts = name.split("+")
-    values = dict.fromkeys(_BUDGETS)
+    values = dict.fromkeys(_BUDGETS + _RULES)
     for part in parts:
         label, _, value = part.rpartition("-")
         values[label] = int(value) if value.isdigit() else None
     found = (values["stack-moves"] or MANAGEMENT_LIMIT, values["windows"], values["decisions"])
+    rules = (values["reorders"], values["useful-windows"] == 1)
     # Only the one spelling ``version`` gives is a name: the same guard never has two.
-    if base != VERSION or 0 in found or version(stack_moves=found[0], windows=found[1], decisions=found[2]) != name:
+    if (base != VERSION or 0 in found or 0 in rules[:1] or version(
+            stack_moves=found[0], windows=found[1], decisions=found[2], reorders=rules[0],
+            useful_windows=rules[1]) != name):
         raise ValueError(f"Unsupported interaction guard {name!r}; this code implements {VERSION}")
-    return found
+    return found, rules
+
+
+def budgets(name):
+    """``(stack moves, windows, decisions)`` of a guard name; None where the guard sets no budget."""
+    return _parsed(name)[0]
+
+
+def rules(name):
+    """``(reorders, useful windows)`` of a guard name: the daily limit or None, and whether the rule is on."""
+    return _parsed(name)[1]
 
 
 NAVIGATION_KINDS = frozenset({
@@ -259,6 +289,8 @@ class GuardSupport:
     blocked_swaps: tuple[tuple[str, int, str, int], ...] = ()
     blocked_window_subjects: tuple[str, ...] = ()  # heroes and towns past their daily window budget
     exhausted: bool = False  # the seat is past its daily decision budget
+    blocked_reorders: tuple[str, ...] = ()  # armies past their daily swaps within themselves
+    useful_windows: bool = False  # a building is opened only while it can be built
 
     def permits(self, action, observation, offers):
         kind = action.kind if type(action) is c.Action else None
@@ -270,6 +302,13 @@ class GuardSupport:
             subjects = {army.subject for army, _ in (army_slot(offers.armies, action.selection),
                                                      army_slot(offers.armies, action.destination)) if army is not None}
             if (subjects or {action.subject}) & set(self.blocked_management_subjects):
+                return False
+        if kind == "swap_stacks" and self.blocked_reorders and offers.armies and not _mandatory(offers):
+            # A swap inside one army changes only its order: past the army's daily number of them it is excluded.
+            left, _ = c.army_slot(offers.armies, action.selection)
+            right, _ = c.army_slot(offers.armies, action.destination)
+            if (left is not None and right is not None and left.subject == right.subject
+                    and left.subject in self.blocked_reorders):
                 return False
         swap_key = None
         if kind == "swap_stacks" and self.blocked_swaps and offers.armies and not _mandatory(offers):
@@ -301,6 +340,10 @@ class GuardSupport:
             # Nothing is blocked: no subject can be. Otherwise the subjects charged, as management_subjects lists them.
             return not self.blocked_management_subjects or not set(
                 management_subjects(action, observation, offers)).intersection(self.blocked_management_subjects)
+        if self.useful_windows and action.kind == "open_building":
+            # The panel of a building that cannot be built offers nothing but the way back.
+            if next(item for item in offers.panel.buildings if item.ref == action.selection).status != "allowed":
+                return False
         key = nav_key(action, observation, offers)
         return key not in self.blocked_navigation and (key is None or key[1] not in self.blocked_window_subjects)
 
@@ -411,6 +454,10 @@ class Tracker:
     def __init__(self, version=None):
         self.management_limit, self.window_limit, self.decision_limit = (
             (MANAGEMENT_LIMIT, None, None) if version is None else budgets(version))
+        self.reorder_limit, self.useful_windows = (None, False) if version is None else rules(version)
+        self.reorders = Counter()  # swaps inside one army today, by army
+        self.empty_windows = set()  # navigation that showed a window with nothing to do, since the last progress
+        self.navigated = None  # the navigation key of the action consumed last
         self.version = version
         self.windows = Counter()  # optional navigation today, by hero or town
         self.decisions = 0  # answers the engine consumed today
@@ -433,6 +480,7 @@ class Tracker:
 
     def _progress(self):
         self.navigation.clear()
+        self.empty_windows.clear()
         self.failed_coordinates.clear()
         self.army_layouts.clear()
         self.epoch += 1
@@ -452,6 +500,7 @@ class Tracker:
             self.day = frame.day
             self.management.clear()
             self.windows.clear()
+            self.reorders.clear()
             self.decisions = 0
             self._progress()
         if frame.observation is not None:
@@ -463,12 +512,18 @@ class Tracker:
                 self._progress()
             self.world = world
         if frame.kind == "decision":
+            if (self.useful_windows and self.consumed and self.action is not None and self.navigated is not None
+                    and self.action.kind == "open_stack" and frame.offers.context.kind == "stack"
+                    and frame.offers.context.panel == "overview" and not frame.offers.stack_panel.offers):
+                # The stack's window is open and offers no upgrade: nothing can be done in it until something changes.
+                self.empty_windows.add(self.navigated)
             self.decision, self.action, self.consumed = frame, None, False
             movable = tuple(sorted(h.handle for h in frame.observation.heroes if h.movement > 0 and not h.in_garrison))
             blocked = self.failed_coordinates | {(h.handle, h.position[0], h.position[1]) for h in frame.observation.heroes}
             if self.previous_move is not None:
                 blocked.add(self.previous_move)
             navigation = {key for key, count in self.navigation.items() if count >= NAVIGATION_LIMIT}
+            navigation.update(self.empty_windows)
             if self.town_reopen_blocked:
                 navigation.update(("open_town", subject) for subject in frame.offers.town_refs)
             self.army_layouts.add(_army_layout(frame.observation, frame.offers.armies or ()))
@@ -479,7 +534,10 @@ class Tracker:
                 movable, tuple(sorted(blocked)), self.previous_command, blocked_swaps,
                 () if self.window_limit is None else
                 tuple(sorted(subject for subject, count in self.windows.items() if count >= self.window_limit)),
-                self.decision_limit is not None and self.decisions >= self.decision_limit)
+                self.decision_limit is not None and self.decisions >= self.decision_limit,
+                () if self.reorder_limit is None else
+                tuple(sorted(subject for subject, count in self.reorders.items() if count >= self.reorder_limit)),
+                self.useful_windows)
         if frame.kind == "submitted":
             self.action = frame.action
         elif frame.kind == "consumed":
@@ -492,6 +550,7 @@ class Tracker:
             self.previous_move = ((self.action.subject, self.action.x, self.action.y)
                                   if self.action.kind == "move_to" else None)
             key = nav_key(self.action, obs, offers)
+            self.navigated = key
             if key is not None:
                 self.navigation[key] += 1
                 self.windows[key[1]] += 1
@@ -499,6 +558,11 @@ class Tracker:
             if not _mandatory(offers):
                 for subject in management_subjects(self.action, obs, offers):
                     self.management[subject] += 1
+                if self.action.kind == "swap_stacks" and offers.armies:
+                    left, _ = c.army_slot(offers.armies, self.action.selection)
+                    right, _ = c.army_slot(offers.armies, self.action.destination)
+                    if left is not None and right is not None and left.subject == right.subject:
+                        self.reorders[left.subject] += 1
         elif frame.kind == "event" and frame.event.kind in ("battle_start", "battle_complete", "hero_lost", "level_gained"):
             self._progress()
         elif frame.kind == "result" and self.action is not None and self.consumed:

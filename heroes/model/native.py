@@ -165,6 +165,8 @@ def seat(policy, model, producer, seed, guard, record):
     limits = None
     if guard is not None:
         management, windows, decisions = interaction_guard.budgets(guard)
-        limits = (management, -1 if windows is None else windows, -1 if decisions is None else decisions)
+        reorders, useful_windows = interaction_guard.rules(guard)
+        limits = (management, -1 if windows is None else windows, -1 if decisions is None else decisions,
+                  -1 if reorders is None else reorders, bool(useful_windows))
     weight = float(model.window_memory.weight.detach()[0])
     return module().Seat(producer, policy, policy.net, addresses, seed, limits, weight, model.config.max_map_side, bool(record))

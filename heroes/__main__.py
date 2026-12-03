@@ -53,10 +53,11 @@ def _config(arguments):
             raise ValueError("--imitation takes nonnegative weights and needs --imitation-start")
         changes["imitation"] = weights
         changes["imitation_start"] = arguments.imitation_start
-    budgets = {name: getattr(arguments, name, None) for name in ("stack_moves", "windows", "decisions")}
-    if any(value is not None for value in budgets.values()):
+    budgets = {name: getattr(arguments, name, None) for name in ("stack_moves", "windows", "decisions", "reorders")}
+    useful_windows = bool(getattr(arguments, "useful_windows", False))
+    if useful_windows or any(value is not None for value in budgets.values()):
         from .game import guard
-        changes["guard"] = guard.version(**budgets)
+        changes["guard"] = guard.version(**budgets, useful_windows=useful_windows)
     ppo = {name: getattr(arguments, name) for name in ("windows_per_minibatch", "windows_per_game", "learning_rate",
                                                          "games_per_minibatch", "epochs", "target_kl", "value_trunk", "momentum",
                                                          "gae_lambda", "day_discount", "day_lambda", "win_discount")
@@ -113,6 +114,12 @@ def main(argv=None):
             command.add_argument("--decisions", type=int,
                                  help="decisions a seat may take per game day before it can only close windows "
                                       "and end its turn (default: no budget)")
+            command.add_argument("--reorders", type=int,
+                                 help="swaps of two slots inside one army per game day; moving stacks between "
+                                      "armies, splitting and merging are not counted (default: no limit of its own)")
+            command.add_argument("--useful-windows", action="store_true",
+                                 help="open a building only while it can be built, and do not reopen a stack whose "
+                                      "window showed no upgrade until something changes")
             command.add_argument("--games-per-minibatch", type=int,
                                  help="trajectories per optimizer step, 0 for every one of the batch (default 10): "
                                       "a step uses all loss windows of its games; a game gives one trajectory, "

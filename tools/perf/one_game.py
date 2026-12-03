@@ -132,6 +132,9 @@ def main(arguments=None):
     parser.add_argument("--parity-scales")
     parser.add_argument("--defeat-penalty", type=float)
     parser.add_argument("--games-per-minibatch", type=int, default=20)
+    for name in ("--stack-moves", "--windows", "--decisions", "--reorders"):
+        parser.add_argument(name, type=int)
+    parser.add_argument("--useful-windows", action="store_true")
     parser.add_argument("--label")
     parser.add_argument("--out", type=Path)
     options = parser.parse_args(arguments)
