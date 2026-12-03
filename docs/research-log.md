@@ -18946,3 +18946,57 @@ fixed before its first game:
    start before that is understood.
 6. Reported, no criterion: the factors with the trunk under one norm (PFt, PNt) and apart (PFu, PNu); KL and value
    loss of all six.
+
+### 2026-12-04 — `plancheck3` observed: the setting parts the two gradients, and nearly all of a step's norm is the value head's; growth1's start is armed (observed)
+
+**What ran** (00:18:47–00:27:00, launchd label `local.heroes.plancheck3`; stage `claude-curriculum/stages/plancheck3`,
+source `src-plancheck3` at commit `b79f1dc`, runtime `claude-nk-days-v1`, 8 slots beside A1). Six arms from B5L at
+2096, one round of 12 games, seed 2026130481, none failed. Evidence: `stages/plancheck3/analysis/arms_compared.txt`
+(`analysis/alive-2026-12-03/arms_compare.py`), `plan_paid_check.txt`, `training_readout.txt`.
+
+**Criteria 1 to 5: met.**
+
+1. Each arm admitted 12 games, took two to four steps and passed the first-step check; the readout finds no problem.
+2. All six played the 12 games of `plancheck2`: status, reason, last day, outcomes, armies, tallies and trained
+   decisions identical in 12 of 12.
+3. Every trained seat's logged bonus equals the recomputation (largest difference 5.0e-7).
+4. The start records name the settings as planned. The four arms with `--clip-apart` hold one pair of norms a step,
+   whose squares sum to the whole norm's to 1e-7 of it; PFt and PNt hold none.
+5. In PNs the policy's factor is 1.00 in all four steps, where PN's mean was 0.49, and the value head's norm is the
+   larger in each.
+
+| Arm | Bonus | Trunk | Clip | Whole norm of the steps | Policy side | Value head | Factor: policy, value head | KL | Value loss |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| PF (`plancheck2`) | F | 0 | one norm | 0.18 to 0.45 | | | 1.00, 1.00 | 0.0013 | 0.027 |
+| PFs | F | 0 | apart | 0.10 to 0.31 | 0.002 to 0.015 | 0.10 to 0.31 | 1.00, 1.00 | 0.0042 | 0.025 |
+| PN (`plancheck2`) | G | 0 | one norm | 0.69 to 2.09 | | | 0.49, 0.49 | 0.0010 | 0.384 |
+| PNs | G | 0 | apart | 0.65 to 2.14 | 0.002 to 0.046 | 0.65 to 2.14 | 1.00, 0.55 | 0.0101 | 0.414 |
+| PFt | F | 1 | one norm | 0.11 to 6.36 | | | 0.45, 0.45 | 0.0070 | 0.671 |
+| PNt | G | 1 | one norm | 1.68 to 5.53 | | | 0.20, 0.20 | 0.0083 | 0.641 |
+| PFu | F | 1 | apart | 0.14 to 1.73 | 0.010 to 0.27 | 0.14 to 1.72 | 1.00, 0.54 | 0.0004 | 0.056 |
+| PNu | G | 1 | apart | 1.67 to 6.03 | 0.13 to 1.41 | 1.66 to 5.86 | 0.78, 0.18 | 0.0166 | 1.054 |
+
+**What it shows.**
+
+- Without the trunk the policy's own gradient has a norm of 0.002 to 0.05, a twentieth or less of the value head's,
+  in F as in G. The norm that the update has been clipping is the value head's nearly alone: whenever it crossed
+  0.5, the policy's step was set by how far the value head was from its targets.
+- With the setting PNs moved the policy by a KL of 0.010 in four steps, PN by 0.001. PFs and PF, neither clipped,
+  show 0.0042 and 0.0013 (and 0.0018 in `plancheck`) on the same games: that much is the minibatches' doing.
+- With the trunk (reported, no criterion): under one norm the policy's factor is 0.45 with F and 0.20 with G, and
+  the value loss rises to 0.67 and 0.64 within the update, as in the first update of A1's arms with the trunk.
+  Clipped apart it is 1.00 and 0.78, and the value loss stays at 0.06 with F: most of the norm is the value head's
+  own with the trunk too. PFu and PNu ended after two steps, PNu at the KL target.
+- growth1t keeps one norm, as fixed before this result, for the sake of its controls. That its Ga and Gb would step
+  a fifth as far at first is now measured, not only expected. Clipping apart with the trunk is a candidate for a
+  later stage, not for this one.
+
+**Limits.** Twelve games and two to four steps an arm; the minibatches differ from run to run. The table says how
+the clip acts, not how the arms learn.
+
+**growth1's start.** `claude-curriculum/chain/growth1_chain.py` (SHA-256 `cba714048d364772…`) is started under the
+launchd label `local.heroes.chain1` with the commit of this entry. It waits for A1's follow-up
+(`stages/signal1/after2.status`). If that stopped, or A1's amended readout lists a problem, it launches nothing. It
+prepares `growth1t` if A1's trunk reading is "raises the paid quantity" and the benchmark shows no harm, otherwise
+`growth1`, and starts the stage's training job and follow-up. Tried in its dry mode on stand-in files for the three
+cases on 2026-12-03; a launchd job starting another through `launchd_run.sh` was tried with two echo jobs.
