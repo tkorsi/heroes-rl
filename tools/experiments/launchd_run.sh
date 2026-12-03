@@ -11,6 +11,10 @@
 # The command runs from the current folder with the current PYTHONPATH and HEROES_* variables; its output goes to
 # LOGFILE, which ends with "LAUNCHD-RUN-EXIT <status>". This script returns at once: the job runs on its own. It
 # starts whatever COMMAND starts, so the launch rule of AGENTS.md applies to the caller.
+#
+# A job that has ended stays listed until it is removed or started again under the same label. Remove it by its
+# exact label, `launchctl bootout gui/$(id -u)/local.heroes.LABEL`, and never by a pattern over `launchctl list`:
+# other launch agents on the machine can carry "heroes" in their labels (journal, 2026-12-03).
 set -eu
 LABEL=local.heroes.$1; LOG=$2; shift 2
 FOLDER=${HEROES_ARTIFACTS:-$HOME/Projects/Heroes-artifacts}/launchd

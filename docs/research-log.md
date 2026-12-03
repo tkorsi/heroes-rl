@@ -17814,3 +17814,22 @@ one update at a time (px) it was 220.9 s, 16.30 an hour, 3.99 times.
 
 The goal of 2.5 times is met under the guard rules, by a wide margin; without them the exact changes alone give 1.8
 times.
+
+### 2026-12-03 — After the performance runs: what is left, and a cleanup mistake (observed)
+
+**State at 18:44.** No trainer, actor, engine, driver or sampler is running. The work is on the local branch
+`claude/perf-updates-per-hour`; nothing was pushed or merged. The evidence of every run is under
+`claude-perf/runs/` (p0 to p3, ub, ln, cg, bg, xb, px, px2), the frozen sources under `claude-perf/src-*`, and each
+launchd job's script and property list under `Heroes-artifacts/launchd/`. No learning experiment was started and
+heroless1 stays parked. The checkpoints the timing runs wrote are by-products and are not candidates for anything.
+
+**A mistake in the cleanup.** At 18:39:50 I removed "every launchd job whose label contains heroes" with a loop over
+`launchctl list`. The runs' own one-shot jobs were no longer listed, so the pattern matched exactly one job: a
+launch agent of the user's that has nothing to do with these runs. It was unloaded. I loaded it again from its own
+property list, unchanged, at 18:40:09, and told the user. It was listed with exit status 78 and without a process
+before the mistake, and is listed the same way after it; why it exits with 78 was not looked into, because it is not
+part of this work.
+
+**The rule since.** Launchd jobs are removed by their exact label and processes are stopped by their process
+numbers, never by a name pattern. (An earlier `pkill -f` with a pattern had matched its own shell.)
+The header of `tools/experiments/launchd_run.sh` and the performance tools' guide now say so.

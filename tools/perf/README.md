@@ -195,3 +195,7 @@ switched off (`MallocNanoZone=0` in that environment). Start timed runs with `to
 LOG COMMAND...`, which runs the command as the user's own launchd job. `tools/experiments/procwatch.py` samples the
 processor time and memory of trainers, actors and engines, and `tools/experiments/sample_report.py` summarises a
 macOS `sample` report by thread.
+
+A job that has ended stays listed until it is removed. Remove it by its exact label (`launchctl bootout
+gui/$(id -u)/local.heroes.LABEL`), and stop processes by their process numbers. Never do either by a name pattern:
+a pattern on "heroes" also matches launch agents that have nothing to do with a run.
