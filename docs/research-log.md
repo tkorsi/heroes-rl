@@ -18015,3 +18015,63 @@ neither raises it and the base arms do not rise, A2 follows (larger updates and 
 strength. Strength is read from the benchmark only.
 
 **Estimate.** 96 arm-updates at about 17.7 an hour: 5.4 hours; the eight evaluations about 35 minutes.
+
+### 2026-12-03 — A1 launched; its first updates; a smoke test of the heroless starts (observed, planned)
+
+**Launch** (21:12:17, launchd label `local.heroes.signal1`). Stage `claude-curriculum/stages/signal1`, frozen source
+`src-signal1` at commit `15916a0` (78 files, `SOURCE.sha256` verified by the job before it starts), arms `Ba Ta La
+TLa Bb Tb Lb TLb` from B5L's `update-002096.pt` (SHA-256 `69eb077e…`), `job.sh` as planned. The follow-up job
+(`local.heroes.signal1ev`, started 21:18:28) waits for the training job, then runs the training readout, the eight
+evaluations at 2108 with their battle reports, and the gate quantities against B5-2096-x.
+
+**Tools written while it runs** (commits `8915698`, `e5b23ef`; 7 new tests pass).
+
+- `tools/experiments/training_readout.py`: per arm and round the paid quantity and the other training readings of
+  A1's plan, the same-seed contrasts with the reading fixed there, and the validity checks of every update.
+- `tools/experiments/gates.py`: the counts the tree's gates are stated in, from finished evaluations and their battle
+  reports; each policy against a reference; settings pooled over pairs of policies. On B5-2096-x it gives the
+  figures quoted in A1's plan (1 win, 213 losses, 22 cutoffs; day 14 at or above parity 40; Nullkiller won before
+  day 14 on 50; recruited anything 146; no hero at day 7 on 61; a Nullkiller town taken on 16).
+- `tools/experiments/stage.py`: a stage from one specification (`prepare`: frozen source, arms, job script;
+  `after`: the follow-up job). signal1 was made by hand before it existed; later stages use it.
+
+**First updates** (round 1, replicate a; the four arms played the same batch, 4,851,406 decisions, 64 of 100 games
+to day 365).
+
+| Arm | Steps | KL | Clip fraction | Value loss, mean of steps | Gradient norm before clipping, median / largest |
+| --- | --- | --- | --- | --- | --- |
+| Ba | 20 | 0.0053 | 0.026 | 0.064 | 0.35 / 0.96 |
+| Ta | 20 | 0.0091 | 0.060 | 0.455 | 1.12 / 7.88 |
+
+- *The trunk setting starts with a jolt.* In Ta the value loss went from 0.062 before the first step to 2.73 after
+  it and 1.97 after the third, then fell to 0.02–0.04 by steps 15–18 (Ba: 0.03–0.11 throughout). One minibatch
+  showed a KL of 0.044 from the playing policy at the third step; by the last steps it was 0.002–0.005.
+- *The likely cause:* the checkpoint's Adam state has second moments from 2,096 updates in which no value gradient
+  reached the trunk, so the first steps with one are large there. The gradient is clipped at norm 0.5, which bounds
+  them. Whether later updates repeat the jolt is read from the value loss and KL by round.
+- *The KL limit* is checked at the start of an epoch only (`games.py`), so a step inside an epoch can pass it.
+- The value readout of this batch, the parent's play under the rules: the recorded values explain 27% of the
+  variance of the returns (2% through day 14, 10% through day 28); 76% of the squared normalized advantages fall on
+  the 9% of decisions that are in won games, and 13% on the 82% that come after day 28 in games ending at day 365.
+
+**Read-only, for branch C: where Nullkiller's lead comes from** (the day lines of B5-2096-x, 236 games).
+
+| Start of day | Games measured | Policy without a hero | Whole army, policy / Nullkiller (medians) | The same where the policy has a hero | Nullkiller with two or more towns |
+| --- | --- | --- | --- | --- | --- |
+| 7 | 231 | 61 | 2,268 / 4,319 | 2,876 / 4,331 (170 games) | 102 |
+| 14 | 186 | 73 | 2,800 / 5,184 | 4,604 / 5,546 (113 games) | 89 |
+| 28 | 147 | 69 | 5,192 / 10,581 | 8,252 / 10,654 (78 games) | 65 |
+
+- Where the policy still has a hero its army is 66%, 83% and 77% of Nullkiller's; the games without a hero, a
+  quarter at day 7 and nearly half at day 28, make most of the gap in the medians. This supports branch B before C.
+- Nullkiller holds a second town by day 7 in 44% of the games; the policy in 2%.
+- At day 28 the policy's median hero army is 560 and its median garrison 880, against Nullkiller's 8,604 in heroes:
+  what army the policy has is not in the field. Nullkiller takes the policy's town at a median day of 31.
+
+**Smoke test of the heroless starts (planned; a gate for branch B).** The 124 heroless map copies were never
+played. Four games, one from each of four heroless copies (two with red, two with blue heroless), whole games with
+the 365-day limit, both seats, under the guard rules, from a scratch copy of B5L at 2096 with the long1 update, 4
+actors, from `src-signal1`; then the update on them. It passes if all four games are admitted, none failed, the
+update takes a step, and each heroless seat has a trajectory. It runs beside A1: A1's games do not depend on timing,
+and its updates only wait a little longer. The earlier plan capped these games at day 8; the cap is dropped because
+training games are not shortened.
