@@ -17564,3 +17564,155 @@ them?
   between D5-2096 and D5-2096-r2.
 - *Limits.* A frozen policy trained without the budgets; one evaluation per setting; games against Nullkiller are not
   deterministic. It says nothing yet about learning under the budgets.
+
+### 2026-12-03 — Daily budgets hurt the frozen policy (observed); rules against steps that lead nowhere do not (implemented, observed so far)
+
+**The budgets' check on play** (the plan of the entry above, as planned; `claude-perf/runs/bg/evals`, launched
+through launchd at 15:58:40, source `src-p5`).
+
+| Evaluation of D5L or B5L at 2096 | Wins | Losses | Cutoffs | Failed | Took a Nullkiller town | Day-14 parity at or above | Lost before day 14 | Median day of a loss | Seconds |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| D5-2096 (long1, standard guard) | 0 | 217 | 19 | 0 | 16 | 46/236 | 53 | 35 | 534 |
+| D5-2096-r2 (the same again) | 0 | 215 | 21 | 0 | 16 | 45/236 | 55 | 34 | 468 |
+| D5-2096-b46 (stack moves 4, windows 6) | 0 | 208 | 28 | 0 | 15 | 5/236 | 92 | 15 | 126 |
+| B5-2096 (long1, standard guard) | 0 | 212 | 24 | 0 | 16 | 47/236 | 58 | 38 | 460 |
+| B5-2096-b46 | 0 | 208 | 28 | 0 | 6 | 9/236 | 100 | 15 | 125 |
+
+- *The same policy evaluated twice under the standard guard agrees almost game for game:* day-14 parity differs on
+  three map-sides, "recruited anything" on six. One evaluation of a frozen policy is a sharp measurement; the large
+  run-to-run differences of this campaign come from training, not from evaluating.
+- *The budgets make the frozen policy much weaker early.* Paired, D5-2096-b46 recruited anything on 21 map-sides
+  where the standard evaluation did not and failed to on 75 (p < 0.001); a dwelling 22 against 69 (p < 0.001).
+- *Verdict by the reading fixed in advance:* the budgets hurt play. They are not a speed setting.
+- *Why.* Timing batches of the same job draws under several budgets (`runs/bg/sweep`, `telemetry.py`):
+
+  | Guard | Decisions | Collection | Buildings | Creatures recruited | Own army, day 14 (median) | Day 28 |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | standard | 13.72 M | 430 s | 1,546 | 242,168 | 4,754 | 8,286 |
+  | stack moves 4, windows 6 | 1.52 M | 52 s | 834 | 78,741 | 1,969 | 2,240 |
+  | stack moves 4, windows 12 | 2.43 M | 86 s | 1,199 | 141,898 | 2,526 | 4,804 |
+  | stack moves 8, windows 12 | 3.00 M | 97 s | 1,415 | 186,903 | 2,428 | 4,706 |
+  | stack moves 4, windows 24 | 3.95 M | 115 s | 1,745 | 240,840 | 3,642 | 6,160 |
+  | stack moves 4 | 9.87 M | 219 s | 1,766 | 341,953 | 5,116 | 8,842 |
+
+  A window budget is spent on windows that lead nowhere before the policy reaches the ones that recruit and build.
+  A stack-move budget alone costs the economy nothing here.
+
+**What the wasted decisions are, exactly** (game 46060, days 1–120, 62,154 decisions, standard guard).
+
+- 37.2%: a building is opened in the hall although it cannot be built (prerequisites 9.5%, resources 5.3%, already
+  built 2.1%, others 1.7%), and left again. Sixteen openings of the 11,583 were of a building that could be built.
+- 28.5%: a stack is moved to an empty slot of the same army; 1.5% swap two filled slots of one army; 2.2% split a
+  stack inside one army.
+- 9%: a stack's window is opened, shows no upgrade, and is left.
+- About 4%: a hall with nothing to build, a tavern where no hero can be hired, a dwelling with nothing to recruit.
+- Moves of stacks between two armies, the useful kind, are 0.7%.
+
+**The rules** (commits `bc09906` and `3aa12d7`; off in the standard guard, part of the guard's name like the budgets).
+
+- *`--useful-windows`.* The hall shows each building's status, so a building is opened only while it can be built. A
+  tavern's heroes are looked through only while one can be hired. A stack whose window showed no upgrade, a hall
+  with nothing to build and a tavern without a hire are not reopened until the visible world changes.
+- *`--reorders N`.* At most N swaps or splits between two slots of one army a day. Moving a stack between armies and
+  merging are not counted.
+- *What they are meant to keep.* Every step that changes the game stays available: nothing a seat could build, hire,
+  recruit, upgrade or move is excluded. They do change which games a policy samples.
+- *Implemented twice,* in `heroes/game/guard.py` and in the native seat, with a unit test per rule.
+
+**Checks so far.**
+
+- *The standard guard is unchanged.* With the new code, 47 of 48 game-runs of the 24 test games gave a digest the
+  old code had given; the 48th is game 46055, for which the old code itself gives three digests when eight copies
+  run at once (the engine's end-of-game race).
+- *Python and native seats agree under the rules:* the same digests on eight games to day 60, twice.
+- *Decisions.* Eight games to day 60: 260,453 under the standard guard, 122,708 under the first two rules (commit
+  `bc09906`), 62,371 under all of them (commit `3aa12d7`).
+- *A timing batch under the first two rules* (`runs/bg/sweep/r2u`, source `src-g1`, `--reorders 2
+  --useful-windows`, the same job draws): 5.93 million decisions (2.3 times fewer), collection 200 s, update 170 s;
+  1,793 buildings, 183,376 creatures recruited, own army 4,696 at day 14 and 6,958 at day 28, 273 enemy towns taken
+  (189 under the standard guard), 52 decisive games (45).
+- *The frozen policy against Nullkiller under the first two rules* (D5-2096-r2u, B5-2096-r2u; same plan):
+
+  | Evaluation | Wins | Losses | Cutoffs | Failed | Took a Nullkiller town | Day-14 parity at or above | Seconds |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | D5-2096-r2u | 0 | 207 | 29 | 0 | 28 | 40/236 | 280 |
+  | B5-2096-r2u | 0 | 211 | 25 | 0 | 18 | 39/236 | 229 |
+
+  - Day-14 parity, paired: D5-2096 better on 33 map-sides, D5-2096-r2u on 27 (p 0.52); B5-2096 on 25, B5-2096-r2u
+    on 17 (p 0.28).
+  - Results: D5-2096-r2u better on 16 map-sides, worse on 6 (p 0.052); B5: 9 and 8.
+  - Took a Nullkiller town: only D5-2096 15, only D5-2096-r2u 27 (p 0.088); attacked one: 20 against 39 (p 0.018).
+  - Recruited anything: 39 against 39; built a dwelling: 34 against 38.
+  - By the reading fixed for the budgets, nothing is significantly worse. Parity is lower by six and eight
+    map-sides in the two arms; that is noted, not judged.
+
+**Running now** (launched through launchd at 16:53:38, source `src-g2`): timing batches and the same Nullkiller
+check for all the rules (`x`), and for all the rules with a stack-move budget of 8 (`xs8`).
+
+### 2026-12-03 — The rules against steps that lead nowhere: all of them checked (observed); the final measurement (planned)
+
+**What ran** (launched through launchd at 16:53:38, source `src-g2`, commit `3aa12d7`; then `runs/xb` at 17:15).
+
+- Timing batches of the same job draws from D5L at 2096 under all the rules (`x`: `--reorders 2 --useful-windows`)
+  and under all the rules with `--stack-moves 8` (`xs8`).
+- The Nullkiller check of the frozen 2096 policies under both, as planned for the budgets (same plan, both arms).
+- The update on a saved batch under `x` at several segment sizes (`runs/xb/results.jsonl`).
+
+**Timing batches.**
+
+| Guard | Decisions | Collection | Update | Buildings | Creatures recruited | Own army, day 14 | Day 28 | Enemy towns taken | Decisive games |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| standard | 13.72 M | 430 s | 285 s | 1,546 | 242,168 | 4,754 | 8,286 | 189 | 45 |
+| first two rules (`r2u`) | 5.93 M | 200 s | 170 s | 1,793 | 183,376 | 4,696 | 6,958 | 273 | 52 |
+| all rules (`x`) | 3.68 M | 126 s | 114 s | 1,317 | 159,236 | 4,580 | 7,005 | 224 | 47 |
+| all rules, stack moves 8 (`xs8`) | 3.61 M | 120 s | 116 s | 1,573 | 167,085 | 4,562 | 7,550 | 207 | 44 |
+
+- Per seat and game day: 279.5 decisions under the standard guard, 81.5 under all the rules.
+- Recruiting per game day is lower under the rules (3.53 creatures against 4.93); the army at day 14 is within 4%.
+- The update moves the policy more per batch: approximate KL 0.0044–0.0049 against 0.0003, at the same learning
+  rate, because a batch's outcomes are spread over a quarter of the decisions.
+- The update at the default 256 windows a segment takes 92.6 s on the `x` batch, and 86.9 s at 512; 64 and 32 take
+  116.8 s and 170.0 s. No memory limit was reached.
+
+**The frozen policy against Nullkiller.**
+
+| Evaluation | Wins | Losses | Cutoffs | Failed | Took a Nullkiller town | Day-14 parity at or above | Seconds | The policy's decisions |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| D5-2096 (standard) | 0 | 217 | 19 | 0 | 16 | 46/236 | 534 | 4.45 M |
+| D5-2096-x | 0 | 215 | 21 | 0 | 28 | 42/236 | 236 | 1.36 M |
+| D5-2096-xs8 | 0 | 212 | 24 | 0 | 24 | 42/236 | 165 | 1.09 M |
+| B5-2096 (standard) | 0 | 212 | 24 | 0 | 16 | 47/236 | 460 | 4.33 M |
+| B5-2096-x | 1 | 213 | 22 | 0 | 16 | 40/236 | 249 | 1.34 M |
+| B5-2096-xs8 | 0 | 209 | 27 | 0 | 15 | 43/236 | 161 | 0.99 M |
+
+- *All rules (`x`), paired per map-side against the standard evaluation of the same checkpoint.*
+  - Day-14 parity: D5 standard better 29, `x` better 25 (p 0.68); B5 34 and 27 (p 0.44). Day 28: 23 and 23; 22
+    and 13 (p 0.18).
+  - Results: D5 10 and 12 (p 0.83); B5 14 and 13.
+  - Took a Nullkiller town: D5 only standard 13, only `x` 25 (p 0.073); attacked one: 18 and 37 (p 0.014). B5: 14
+    and 14.
+  - Recruited anything: D5 41 and 45; B5 only `x` 43, only standard 28 (p 0.096). Lost a hero before day 14: D5
+    37 and 37; B5 23 and 30.
+  - Nothing is significantly worse; by the reading fixed in advance the rules do not hurt the frozen policy's play.
+    Day-14 parity is lower by four and seven map-sides, as it was by six and eight under the first two rules.
+- *With the stack-move budget (`xs8`)* one measure is significantly worse: D5 lost a hero before day 14 on 47
+  map-sides where the standard evaluation did not, against 26 the other way (p 0.019). Its training batches are no
+  smaller than `x`'s. It is not taken further.
+- Nullkiller's turn overlaps rose to 52–72 an evaluation (14–15 under the standard guard), all avoided by patch
+  0036, none refused: its turns come round sooner when the policy's are short.
+
+**Chosen:** all the rules without a stack-move budget, `--reorders 2 --useful-windows`.
+
+**The final measurement, fixed before it runs.**
+
+- Three arms side by side through launchd (D, B and a second copy of D, from long1's 2096 checkpoints with their
+  long1 settings), three rounds, seeds 2026130321–323, the chosen rules, `HEROES_SEGMENT_WINDOWS=512`, source
+  `src-g3`; `pipeline.py --start-on handed --slots 24 --update-qos`.
+- *The figure:* arm-updates per hour from the first start to the last exit, against the baseline's 4.086 (long1:
+  881 s per arm-update, one run at a time, standard guard). The goal is 10.2 or more.
+- Seconds per million decisions no longer compare: the rules change how many decisions a game has. The unit is the
+  one the goal names, a 100-game update.
+- *Validity:* every update admits its 100 games, none failed, takes optimizer steps, chains its weights and passes
+  the first-minibatch check.
+- *What this figure is and is not.* It is the speed of training under another guard. The guard was checked on frozen
+  policies only; what a policy learns under it has not been tested.
