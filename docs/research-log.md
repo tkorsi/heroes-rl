@@ -17101,3 +17101,466 @@ until that goal is reached.
   None of them should get worse.
 - *What a speedup may not do.* It must not change what is trained: the same game settings and the same update.
   Changes that alter training, such as shorter games or coarser actions, are not counted as speedups here.
+
+### 2026-11-30 — Performance: baseline, plan and acceptance criteria (planned; first run p0 launched at about 22:40)
+
+Written before any performance run has produced a result.
+
+**Question.** Can arm-updates per hour reach 2.5 times long1's without changing what is trained?
+
+**Baseline ("now").** long1, 36 arm-updates, one run at a time, from `logs/driver.log` and the arms' `log.jsonl`:
+
+- 881.0 s per arm-update from start to exit (median 864.5, range 668–1,116): 4.086 arm-updates per hour;
+- collection 530.9 s and update 348.0 s on average, with 16.4 million decisions per update;
+- per million decisions: collection 32.4 s, update 21.2 s;
+- a 236-game evaluation: 435–534 s.
+
+**Goal.** At most 352.4 s per arm-update (10.216 per hour), at long1's settings.
+
+**Approach, in order.**
+
+1. *Run arms side by side* (`tools/experiments/pipeline.py`, commit `0fb6217`): an arm's update overlaps the next
+   arm's games, each arm staying on-policy. An arm-update then costs the larger of a collection and an update, each
+   slowed by the other. Without slowdown that is 531 s.
+2. *Then both phases must fit in 352 s with the other running beside them.* Collection has to fall by a third or
+   more, and the update must not grow. A CPU profile of collection and the memory of an update come first.
+
+**Acceptance for the goal.**
+
+- One driver run of at least 6 consecutive arm-updates (two arms, three rounds), from copies of long1's 2096
+  checkpoints with long1's settings and unused seeds.
+- Wall time from the first start to the last exit, divided by the arm-updates, is at most 352.4 s.
+- Every update admitted its 100 games, none failed, took optimizer steps, chained its weights and passed the MLX
+  update's check of its first minibatch against the recorded games.
+- Decisions per update stay in long1's range (14–20 million), so the workload is the same; seconds per million
+  decisions are reported for both phases.
+- The test suite passes on the final source.
+- "Every metric better": in the final configuration, collection and update seconds per million decisions,
+  evaluation time and peak memory are no worse than the baseline's.
+
+**What may change.** Scheduling, process handling and code that computes the same thing faster. The games' rules,
+settings and seed draws and the update's arithmetic may not. Engine or native-actor changes must pass the existing
+exactness tests.
+
+**State.** `~/Projects/Heroes-artifacts/claude-perf/`, apart from every experiment. Benchmark checkpoints are
+by-products: never evaluated, never a parent.
+
+**First run, p0** (feasibility of step 1, and the profile).
+
+- Arms D and B: copies of long1's D5L and B5L at 2096, with their long1 settings (runtime `claude-nk-bands-v1`).
+- Two rounds side by side, seeds 2026130301 and 2026130302, with `HEROES_UPDATE_LOCK` set.
+- Source `claude-perf/src-p0`: `git archive` of commit `0fb6217` (`SOURCE.sha256` file hash `f9d60b511c44`).
+- `procwatch.py` samples the processes every 2 s; `sample` profiles one engine and one actor.
+- It reads: both phases' times alone and side by side, CPU by kind of process, and the update's memory.
+
+### 2026-11-30 — Performance run p0: runs side by side work, but the update starves beside the games (observed)
+
+**What ran** (launched by the assistant at 22:35:06; `claude-perf/runs/p0`, `logs/p0-pipeline.out`).
+
+- The plan's first run, as planned, from source `src-p0` (commit `0fb6217`): arms D and B, seeds 2026130301–302,
+  `HEROES_UPDATE_LOCK` set. Each arm's run started when the run before had played its games.
+- Monitors: `procwatch.py` every 2 s (`procwatch.jsonl`), and `sample` for 8 s on one engine and its actor
+  61 s into D's first batch (`samples/engine-solo.txt`, `samples/actor-solo.txt`).
+- *Deviations.*
+  - From 22:52:57 a loop reniced arm D's actors and engines to 15 while B's update ran (`renice-loop.sh`), to test
+    whether niceness protects an update.
+  - The assistant stopped the run at 23:06:12, during round 2, once the question was answered. Round 2's two
+    unfinished runs exited with status −15.
+  - A 19 s test run and a 45 s test run of the assistant's ran on the machine during it.
+
+**Validity.** Both finished updates admitted 100 games, none failed, with 200 trajectories and 20 optimizer steps,
+and both passed the MLX update's check of its first minibatch (largest log-probability difference 1.8e-05).
+
+| Run | Decisions | Collection | Update | Plan build | Game passes | Window passes |
+| --- | --- | --- | --- | --- | --- | --- |
+| long1 average (alone) | 16.4 M | 531 s | 348 s | 38 s | 169 s | 145 s |
+| D round 1 | 13.72 M | 476.8 s, alone | 524.2 s, beside B's games | 94.7 s | 157.5 s | 285.4 s |
+| B round 1 | 13.85 M | 500.6 s, beside D's update | 654.9 s, beside D's games at niceness 15 | 104.3 s | 189.5 s | 373.7 s |
+| D round 2 | 17.52 M | 704.0 s, beside B's update, mostly at niceness 15 | stopped | | | |
+
+**What it shows.**
+
+- *Collection hardly notices an update beside it.* 36.1 s per million decisions beside an update, against 34.7 s
+  alone, on the same seeds.
+- *The update starves beside the games.* It took 1.5 and 1.9 times its time alone.
+  - Its window passes and plan building slowed 2.4 to 3.3 times; its game passes 1.1 to 1.3 times.
+  - The trainer used only 0.52–0.65 of a core during those updates.
+  - The window passes build each segment's graph in Python on the main thread while the GPU evaluates the segment
+    before, and a helper thread builds the plans. Both need a fast processor at once, and beside 24 actors they do
+    not get one.
+- *Niceness does not help.* With D's actors and engines at niceness 15 against the trainer's 5, B's update was the
+  slower of the two. D's round-2 collection cost 40.1 s per million decisions, though its batch was also larger.
+- *The end of a batch wastes the machine.* In D's first batch the last game was handed out about 280 s in. Fewer
+  than 16 games ran from 378 s, fewer than 8 from 406 s, and one game alone from 452 s to 477 s.
+  - The processes used 11.9 cores on average, but 8.8, 4.1 and 1.1 in the last three half-minutes.
+  - The batch's 5,673 CPU-seconds at the steady 13.5 cores would take about 420 s, not 477 s.
+- *Memory is not the limit.* An updating trainer held at most 33.9 GB (13.7–13.9 million samples), and the playing
+  run's actors 36–39 GB. Free memory stayed above 51 GB; compressed memory reached 11 GB; swap did not grow.
+- *Where a game's processor time goes* (one engine and its actor, 8 s, early in a game).
+  - Both wait for each other most of the time: the engine's seat threads 33% of the time for the actor's answer,
+    the actor 63% for the engine. A game uses about two thirds of a core, half in each process.
+  - Engine: its busiest thread applies the server's packets, and 82% of that thread's busy time is ExplorerRL
+    capturing the observation after a visible change. The game's own rules are a small part.
+  - Actor: 36% of its time busy. Per-frame seat work takes 16% of the thread, the action walk and the guard 9%,
+    reading messages 5%, recording 10%. Memory allocation is about 22% of the busy time; the network's arithmetic
+    is under 3% of the thread.
+  - System time was 13–15% of all processor time in steady collection.
+
+**Consequences for the plan.**
+
+- Run side by side with the update's threads in a higher quality-of-service class (`heroes/priority.py`,
+  `HEROES_UPDATE_QOS`), not with niceness.
+- Fill the idle end of a batch with the next arm's games: the trainer logs when its last game is handed out, the
+  driver starts the next run then, and `HEROES_PLAY_SLOTS` keeps all runs together at 24 games in play.
+- Both are in commit `906cdf3`, off unless their variables are set. Run p1 tests them (launched at 23:07:33).
+- Even with both, the estimate is about 450 s per arm-update for a long1-sized batch, about 1.95 times the
+  baseline. The goal needs roughly a fifth less processor time per decision on top, and an update that stays
+  under 352 s beside the games.
+
+**Constraint found in this journal.** On 2026-11-20 the user withdrew a shorter day limit as a speedup ("with
+enough training games will become shorter by themselves"). It is not used here.
+
+### 2026-11-30 — Performance run p1: a full machine, but the update still slows beside the games (observed)
+
+**What ran** (launched by the assistant at 23:07:33; `claude-perf/runs/p1`, source `src-p1`, commit `906cdf3`).
+
+- Arms D and B as in p0, seeds 2026130301–302, with the three changes p0 called for:
+  - `--update-qos`: the update's threads in the user-interactive class;
+  - `--slots 24`: at most 24 games in play over both runs;
+  - `--start-on handed`: the next run starts when the run before has handed out its last game.
+- *Deviation.* The assistant stopped it at 23:35, in round 2, after both round-1 updates had finished.
+
+**Validity.** Both updates admitted 100 games, none failed, with 200 trajectories and 20 optimizer steps, and passed
+the first-minibatch check.
+
+**Timeline.** Seconds are from each run's own start.
+
+| Run | Started | Last game handed out | Games played | Update | Exit |
+| --- | --- | --- | --- | --- | --- |
+| D round 1 | 23:07:33 | 349.0 s | 644.0 s | 421.6 s | 23:25:20 |
+| B round 1 | 23:13:22 | 457.0 s | 592.1 s | waited 125.3 s for the GPU, then 616.0 s | 23:35:37 |
+| D round 2 | 23:25:20 | 503.2 s | stopped | | |
+
+**What it shows.**
+
+- *The slots keep the machine full.* While D's last games ended and B's began, the processes used 13.4 cores,
+  against 13.1 in D's steady collection alone. The idle end of a batch is gone.
+- *A batch's last games now take longer.* D's batch was played at 644 s, against 477 s in p0 on the same seeds: its
+  last games no longer speed up on an emptying machine. The work is the same; only the run's own clock is longer.
+- *The quality-of-service class is not the cure.*
+  - B's update ran beside the whole of D's next collection and took 616.0 s: plan building 85.7 s, game passes
+    182.7 s, window passes 353.0 s. Without the class it took 654.9 s in p0.
+  - D's update took 421.6 s, but only its first 297 s had games beside it, and those were a batch's last games.
+  - An update alone would take about 290 s at this size (21.2 s per million decisions in long1).
+- *The trainer's processor use.* Updating with no games beside it, 0.82 of a core; beside games, 0.54–0.64. So
+  beside games the update both waits more and gets less done per processor-second.
+- *Memory.* Free memory stayed above 52 GB, compressed memory reached 9.8 GB, and swap did not grow.
+
+**Where this leaves the goal**, in seconds per million decisions for one arm-update.
+
+- The baseline is 53.6 s (collection 32.4, update 21.2). The goal, 2.5 times, is 21.4 s.
+- Collection with the machine kept full costs about 30.6 s (5,673 CPU-seconds for 13.72 million decisions at 13.5
+  cores).
+- An update beside a full collection costs 44 s; alone 21.2 s.
+- With two arms each arm's own cycle sets the pace: its batch (644 s) and then its update (422 s), 533 s per
+  arm-update here, 38.7 s per million: 1.39 times the baseline.
+- With three or more arms both the processors and the GPU can be kept busy. An arm-update then costs the larger of
+  30.6 s and the update's time beside games.
+- So the goal needs both: about 30% less processor time per decision in collection, and an update beside games as
+  fast as today's update alone.
+
+**Next.** A saved batch (`HEROES_SAVE_BATCH`) and `tools/perf/bench_update_games.py` (commit `24bc83b`) time the
+update alone under controlled conditions: its settings, and what exactly slows it beside games.
+
+### 2026-12-01 — Performance: the update alone, beside spinners, and the session's priority band (observed)
+
+**What ran** (all launched by the assistant; `claude-perf/runs/ub`, source `src-p2`, commit `24bc83b`).
+
+- *ub.* One run alone, 23:37:35–23:49:35: arm D's settings from a copy of D5L at 2096, seed 2026130301, with
+  `HEROES_SAVE_BATCH`. It saved its batch (`batch/update-002097.pkl`, 8.06 GB) and made its update alone.
+  - `sample` took 10 s of the trainer 100 s into the update (`samples/update-solo.txt`).
+- *U3 and U3q.* `tools/perf/bench_update_games.py` on that batch, from the 2096 checkpoint, beside 24 processes
+  that only burn a processor (`spin.sh`): without and with `HEROES_UPDATE_QOS=1` (`results.jsonl`).
+- *Probes.* A Python loop of 30 million steps, timed alone and beside 12 or 24 spinners, started from the session
+  and through launchd (`claude-speed/bin/run-normal-priority.sh`).
+
+**Results.** The batch is the same in every run: 100 games, 13,720,677 samples, 20 optimizer steps; the first
+minibatch's check passed each time.
+
+| Run | Update | Plan build | Game passes | Window passes |
+| --- | --- | --- | --- | --- |
+| ub, alone (trainer's own update) | 285.2 s | 31.4 s | 129.3 s | 122.7 s |
+| U3, beside 24 spinners | 417.3 s | 61.4 s | 154.9 s | 205.1 s |
+| U3q, the same with the QoS class | 412.6 s | 62.3 s | 152.9 s | 202.5 s |
+| p1, beside a whole collection, QoS class | 616.0 s (13.85 M samples) | 85.7 s | 182.7 s | 353.0 s |
+
+- *ub's collection* took 429.7 s and 5,522 CPU-seconds. p0 played the same batch in 476.8 s and 5,673 CPU-seconds:
+  the same work, with the last games ending at different times.
+- *The update alone* used 0.84 of a core. Its main thread waited for the GPU about 61% of the sampled time, for the
+  plan thread 8%, and spent about a fifth building and encoding graphs.
+- *Processor load alone costs the update 46%,* with no memory traffic beside it; a real collection costs 116%.
+- *The QoS class changed nothing in runs started from this session.*
+
+**The probe explains why.**
+
+| Where the probe ran | Beside | Wall | Processor |
+| --- | --- | --- | --- |
+| Session | nothing | 0.54 s | 0.54 s |
+| Session | 12 session spinners | 0.61–0.65 s | 0.61–0.64 s |
+| Session, default or QoS class | 24 session spinners | 0.82–1.19 s | 0.63–0.69 s |
+| launchd, default | 24 session spinners | 0.58–0.59 s | 0.57–0.59 s |
+| launchd, QoS class | 24 session spinners | 0.54 s | 0.54 s |
+| launchd, default | 24 launchd spinners | 0.90–1.20 s | 0.62–0.71 s |
+| launchd, QoS class | 24 launchd spinners | 0.56–0.58 s | 0.56–0.58 s |
+
+- A process started from the assistant's session runs in a lower band than a launchd job: a launchd probe never
+  waits behind session spinners.
+- Inside the session's band the QoS class has no effect. Among launchd jobs it works: the raised thread does not
+  wait and runs within 7% of its speed alone.
+- Niceness is not the difference: the session probe ran at niceness 0 against spinners at 5 and still waited.
+- This agrees with the entry of the earlier speed work (processes from the assistant session at a reduced
+  priority, fixed there with the same launchd script).
+
+**Consequences.**
+
+- Every run of this campaign that the assistant started with `nohup`, long1 included, ran in the session's band. On
+  a machine with nothing else running that may cost little, but it has not been measured. Run `ln` measures it: the
+  same solo run as ub, started through launchd at 00:06:43.
+- Side-by-side runs must be started through launchd for the update's QoS class to work.
+
+### 2026-12-01 — Performance: the session's band costs a solo run nothing; compiler options do not speed up the actor (observed)
+
+**What ran** (launched by the assistant through launchd at normal priority, `claude-perf/bin/ldrun.sh` and
+`claude-speed/bin/run-normal-priority.sh`).
+
+- *ln*, 00:06:43–00:18:30: the same solo run as ub (arm D's settings, seed 2026130301, source `src-p2`), started
+  through launchd instead of from the session.
+- *cg*, 00:19–00:24: `tools/perf/one_game.py` from `src-p3` (commit `45e6973`, with a one-line fix to its job list
+  copied in afterwards). It plays games 46053–46076 of ub's batch at once, each stopped after day 120, and reports
+  each game's digest and the actor's and engine's processor time per decision (`runs/cg/results.jsonl`).
+  - Variants of the native actor's and the C kernel's build: `-O3`; instrumented (`-fprofile-instr-generate`); and
+    built with the profile the instrumented run wrote (`-fprofile-instr-use`, `claude-perf/pgo/actor-v1.profdata`).
+
+**Results.**
+
+| Run | Collection | CPU-seconds | Update alone |
+| --- | --- | --- | --- |
+| ub, from the session | 429.7 s | 5,522 | 285.2 s |
+| ln, through launchd | 432.2 s | 5,205 | 272.6 s |
+
+- *The session's band does not slow a run that has the machine to itself.* So the baseline, long1, stands as
+  measured.
+
+| Build of the actor | Actor, µs per decision | Engine, µs per decision | Decisions per second |
+| --- | --- | --- | --- |
+| standard (three runs) | 135.9–136.8 | 177.5–181.8 | 32,386–32,759 |
+| `-O3` | 135.4 | 182.9 | 32,656 |
+| profile-guided (two runs) | 133.5–134.8 | 182.0–184.7 | 32,279–32,779 |
+
+- *Neither `-O3` nor a profile-guided build helps:* about 1.5% of the actor's time at most. The actor's time is not
+  in branch layout or inlining.
+- *Exactness.* All runs made the same 1,303,479 decisions. 20 to 23 of the 24 digests equal the first standard
+  run's in every run, standard runs included: game 46057 gave two digests among three identical standard runs.
+  That is the engine's known timing race, so a digest check has to allow a game's known variants.
+
+**Reading.** The cheap, exact routes to less processor time per decision are closed: earlier rounds had taken the
+code-level gains (their last attempts moved under 1%), and the compiler has nothing to add. Under 24 games a decision
+costs about 318 µs of processor time, roughly 1.9 times what a game alone needs; the efficiency cores and the lower
+all-core clock explain about 1.34 of that, and the rest is the games crowding each other's caches and memory.
+
+**Next.** Run p2 (launched at 00:25:55): three arms side by side through launchd, with slots, the early start and the
+update's QoS class, to measure what scheduling alone delivers.
+
+### 2026-12-01 — Performance run p2: three arms side by side through launchd (observed); about 1.8 times at a steady pace
+
+**What ran** (launched by the assistant through launchd at 00:25:55; `claude-perf/runs/p2`, source `src-p3`, commit
+`45e6973`).
+
+- Arms D, B and D2 (D2 is a second copy of D5L at 2096 with D's settings), two rounds, seeds 2026130301–302.
+- `pipeline.py --start-on handed --slots 24 --update-qos`, so with the update's lock, 24 games in play over all
+  runs, and the update's threads in the user-interactive class. As planned; nothing was stopped by hand.
+- It ended at 01:16:33. `procwatch.py` sampled it every 2 s.
+
+**Validity.** All six updates admitted 100 games, none failed, with 200 trajectories and 20 optimizer steps, chained
+their weights and passed the first-minibatch check. Free memory stayed above 49.7 GB; compressed memory reached
+15.0 GB; swap did not grow; an updating trainer held at most 42.2 GB.
+
+| Run | Decisions | Started after the run before | Games played (own clock) | Update |
+| --- | --- | --- | --- | --- |
+| D round 1 | 13.72 M | first | 489.7 s | 353.3 s |
+| B round 1 | 13.85 M | 268 s | 626.2 s | 346.3 s |
+| D2 round 1 | 13.72 M | 366 s | 649.5 s | 344.1 s |
+| D round 2 | 16.47 M | 402 s | 723.6 s | 415.8 s |
+| B round 2 | 16.33 M | 476 s | 776.6 s | 398.9 s |
+| D2 round 2 | 16.83 M | 523 s | 659.9 s | 339.3 s, alone at the end |
+
+**What it shows.**
+
+- *The update's QoS class works from launchd.* Beside a full machine an update took 344–353 s for 13.7–13.9 million
+  samples: 25–26 s per million, against 19.9 s alone (ln) and 44 s in the session's band (p1).
+- *The processors are the limit.* The processes used 15.0 cores on average over the first 16 minutes. A new arm
+  could start every 366–402 s on the 13.8-million batches and every 476–523 s on the 16.5-million ones: about
+  29–30 s per million decisions. No update waited for the GPU.
+- *The whole run:* 3,038 s from the first start to the last exit for 90.9 million decisions, 33.4 s per million.
+  That is 1.60 times the baseline's 53.6 s. It includes the start, when the GPU has nothing to do for 490 s, and
+  the end, when the last update runs alone for 334 s.
+- *At a steady pace* the figure is about 30 s per million decisions, 1.8 times the baseline. A run of 18
+  arm-updates would average about 1.7 times.
+- *Two arms gain less.* An arm's own cycle is its batch and then its update (846 s for D's first round), so two
+  arms finish two arm-updates per cycle: about 1.75 times at this batch size.
+
+**Where the goal stands.** 2.5 times needs 21.4 s per million decisions. The update beside games is at 25–26 s and
+has room. Collection is at 29–30 s with every core busy, and it is the limit: the goal needs about 30% less
+processor time per decision.
+
+**Checked since.** Games in play at once, with `one_game.py` through launchd (two sweeps, different orders): 24, 28,
+32 and 36 games give 31,200–34,600 decisions a second with no order among them; 12, 16 and 20 give 22,500, 26,200
+and 28,300. More than 24 slots gain nothing. The same 24 games took 39.8–40.2 s on a rested machine and 40.7–44.8 s
+after a long run, so sustained load costs up to a tenth; the Mac is in automatic power mode (`powermode 0`).
+
+### 2026-12-01 — Performance: the update's settings, and the session's switched-off allocator (observed)
+
+**What ran** (launched by the assistant through launchd, 01:38–02:20; `claude-perf/runs/ub/results.jsonl` and
+`runs/cg`).
+
+- *Update settings.* `bench_update_games.py` from `src-p4` (commit `b9021bc`) on the saved batch of 13,720,677
+  samples, alone on the machine, one setting after another (`series1.sh`, `series2.sh`).
+- *A second actor and engine profile* under launchd: `sample` for 10 s, 45 s into 24 games played to day 200
+  (`runs/cg/samples/actor-nano.txt`, `engine-nano.txt`).
+- *A check of the allocator's zones* with `vmmap --summary` on a session-started and a launchd-started process.
+
+**The update alone.** Every run made 20 optimizer steps, passed the first-minibatch check and gave the same KL
+(0.000275) and value loss (0.12027) to five digits.
+
+| Setting | Update | Game passes | Window passes | Plan build | CPU, user + system |
+| --- | --- | --- | --- | --- | --- |
+| default (scan 3 M frames, 256 windows a segment) | 270.3 s | 127.6 s | 116.1 s | 28.0 s | 77 + 128 s |
+| 512 windows a segment | 258.6 s | 126.0 s | 109.4 s | 24.0 s | 54 + 132 s |
+| 1,024 windows a segment | 260.0 s | 125.8 s | 112.5 s | 22.3 s | 42 + 136 s |
+| host plan budget 64 GB | 270.0 s | 127.5 s | 115.7 s | 27.9 s | 77 + 128 s |
+| scan 6 M frames | 237.0 s | 88.0 s | 117.5 s | 28.2 s | 78 + 130 s |
+| scan 12 M frames | 215.2 s | 61.8 s | 118.4 s | 28.8 s | 76 + 135 s |
+| scan 24 M frames | 214.6 s | 61.7 s | 118.0 s | 28.7 s | 76 + 134 s |
+| scan 12 M and 512 windows | 198.7 s | 58.7 s | 110.2 s | 24.0 s | 54 + 132 s |
+| scan 48 M and 512 windows | 199.3 s | 58.7 s | 110.2 s | 24.4 s | 54 + 133 s |
+
+- *The scan group is the lever.* The whole-game pass runs games side by side up to a number of frames. At 3 million
+  it took several kernel calls for a step's 20 games; at 12 million it takes one, and the pass waits only for the
+  step's longest game. Beyond 12 million nothing changes.
+- *Larger segments* save a third of the update's own processor time and 4–7% of its clock.
+- *Together:* 198.7 s against 270.3 s, 26% less, with a resident memory of 35.1 GB against 34.5 GB.
+- *Adopted.* Commit `050bd76` makes 12 million frames the default (`HEROES_SCAN_FRAMES` overrides it). The segment
+  size stays at 256 by default, because a segment's GPU memory grows with it and other settings (daily budgets) have
+  hit the memory reserve before; runs on this Mac can set `HEROES_SEGMENT_WINDOWS=512`.
+
+**The session switches the fast allocator off.**
+
+- The assistant's session has `MallocNanoZone=0` in its environment, and every process it starts inherits it. A
+  session-started Python has one allocator zone and no nano region; a launchd-started one has both.
+- So long1 and every `nohup` run of this campaign played without macOS's allocator for small objects.
+- Its cost, from the same batch played twice: the actors used 2,613 CPU-seconds from the session (ub) and 2,253
+  through launchd (ln), 14% less; the engines used the same. With the machine kept full that is about 6% more
+  games per hour.
+- In the launchd profile the actor spends about 13% of its busy time in allocation, against about 22% in the
+  session profile of p0.
+
+**The actor's profile is flat** (launchd, day 30–60 of a game; shares of the main thread's busy time).
+
+- Per-frame seat work 48%, of which the action walk 24% and the guard about 20%.
+- Folding frames 15%, reading messages 15%, the tracker 9%, observation trees 8%.
+- Recording for the update 20%.
+- The network's arithmetic (BLAS, the map convolution, tanh, the GRU) about 25%, counted inside the items above.
+- No single item is large enough for an exact change to matter much, as the last round of the earlier speed work
+  also found.
+
+**Next.** Run p3 (launched at 02:21:20 through `tools/experiments/launchd_run.sh`): two arms, three rounds, source
+`src-p5` (commit `050bd76`), `HEROES_SEGMENT_WINDOWS=512`, seeds 2026130311–313, with slots, the early start and
+the update's QoS class. It measures the final settings on the common two-arm case.
+
+### 2026-12-03 — Performance: run p3 cut short by a restart; what the decisions are (observed)
+
+**Run p3 did not finish.** The Mac restarted at 02:32 on 2026-12-01, eleven minutes into p3 (`last reboot`). No panic
+report and no software update is recorded for that time, and the shutdown cause was not found in the logs. p3's
+first arm had played its 100 games (521.7 s) and its second arm 63; no update finished. Nothing else was running.
+The run is not counted; whether the restart had to do with the load is not known. p2 had run 50 minutes in the
+same mode without trouble.
+
+**The user's instruction of 2026-12-03, 15:49:** continue, and achieve and over-achieve the goals set.
+
+**Where the exact route stands.** About 1.8 times at a steady pace with three arms (p2), with the update's time cut
+by a quarter on top (which does not move that figure, since the processors set the pace). Collection needs
+23.7 s per million decisions even on sixteen fully used cores (5,205 CPU-seconds for 13.72 million decisions),
+and the goal is 21.4 s. So no schedule reaches the goal while a decision costs what it costs.
+
+**What the decisions are** (read-only analysis plus short games; `scratchpad/decision_mix.py`, launched by the
+assistant from the session, Python seats, checkpoint 2096, long1's settings, source `src-p5`).
+
+- Game 46128 of ub's batch, days 1–60, both seats, 23,124 decisions:
+
+  | Action | Share of decisions | Engine time each | Share of engine time |
+  | --- | --- | --- | --- |
+  | back | 29.0% | 66 µs | 20.9% |
+  | swap stacks | 25.7% | 130 µs | 36.5% |
+  | open building | 23.0% | 44 µs | 10.9% |
+  | close, open stack, open hero, open panel, select hero, open town, capability windows | 18.1% | 44–79 µs | 10.8% |
+  | split stack | 2.5% | 118 µs | 3.2% |
+  | move a hero | 0.6% | 2,389 µs | 14.6% |
+  | end turn | 0.5% | 470 µs | 2.7% |
+  | recruit, build, hire, trade, merge, garrison | 0.1% | 140–480 µs | 0.5% |
+
+- Two more games to day 120 give the same picture: 58,375 and 62,154 decisions, of which 288 and 400 move a hero,
+  14 and 24 recruit, 10 and 15 build and 16 and 21 hire.
+- *About 99% of the policy's decisions open and close windows or reorder stacks; about half a percent move a hero.*
+  Every one of them is a real decision with frames of its own (six to seven frames reach the two seats per
+  decision), so none can be dropped or shared without changing what the policy is shown.
+- The same three games under the existing daily budgets (`guard.version(stack_moves=4, windows=6)`, the
+  `--stack-moves 4 --windows 6` of 2026-11-20): 5,270 and 3,237 decisions to day 120 instead of 62,154 and 58,375,
+  and 34,812 and 20,303 frames instead of 396,309 and 371,102. These are other games (another guard samples
+  another game), so only the totals compare: 12 to 18 times fewer decisions.
+
+**Reading.** The compute goes where the policy's decisions go, and they go into window and stack shuffling. Fewer of
+them is the only route to the goal, and it changes what the policy may do in a day: a training change, not an exact
+speedup. The budgets exist as run settings, were measured on 2026-11-20 and trained with on 2026-11-26/27 (arms G,
+H and I), and were not adopted then.
+
+**Next (timing only).** One 100-game batch under the budgets from a copy of D5L at 2096, in `claude-perf`, to time
+collection and the update under them. It is a timing run: no evaluation, no learning claim, and its checkpoint is
+a by-product.
+
+### 2026-12-03 — Daily budgets: a timing batch (observed), and a frozen-policy check against Nullkiller (planned)
+
+**The timing batch** (launched by the assistant through launchd at 15:55:30; `claude-perf/runs/bg`, source `src-p5`,
+commit `050bd76`).
+
+- One run alone: a copy of D5L at 2096, arm D's long1 settings and seed 2026130301, plus `--stack-moves 4
+  --windows 6`, with `HEROES_SEGMENT_WINDOWS=32` and `HEROES_SAVE_BATCH`.
+- 100 games, none failed: 25 blue wins, 19 red, 56 cutoffs; mean last day 232.
+- 1,523,561 decisions, against 13,720,677 for the same job draws under the standard guard (ub, ln): 9.0 times
+  fewer.
+- Collection 52.5 s, against 430–432 s. Update 85.6 s (game passes 16.5 s, window passes 56.8 s, 20 optimizer
+  steps), against 270 s; the first-minibatch check passed.
+- The run from start to exit took 138 s; the same batch under the standard guard took 705–715 s alone, and long1
+  averaged 881 s per arm-update. That is 5.1 and 6.4 times.
+- The update moved the policy far more: approximate KL 0.0219, against 0.0003 under the standard guard, at the same
+  learning rate. With nine times fewer decisions a batch's outcomes are spread over fewer of them.
+
+**Why a check on play is needed before this counts.** The budgets change what the policy may do in a day, so every
+number above is for another training setting. Before anything else: does the frozen 2096 policy play worse under
+them?
+
+**Plan, fixed before any such game.**
+
+- *Games.* The parity1 evaluation plan as in every long1 evaluation: plan seed 2026130201, the 118 kept fresh maps
+  from both sides, seat-relative, `--stack-sizes --trace --battles`, 24 workers, PPO disabled; runtime
+  `claude-nk-bands-v1`, source `src-p5`, started through launchd.
+  - D5L at 2096 and B5L at 2096 with `--guard` set to the budgets (labels D5-2096-b46, B5-2096-b46).
+  - D5L at 2096 once more under the standard guard (D5-2096-r2): the same policy and setting as long1's D5-2096,
+    to size the noise of one evaluation.
+  - Outputs under `claude-perf/runs/bg/evals/`.
+- *Measures,* paired per map-side with sign tests, as in long1: results, took a Nullkiller town, day-14 parity.
+  Also wins, losses, cutoffs, failures, decisions and time.
+- *Reading.* The budgets do not hurt the frozen policy's play if no measure is significantly worse (p < 0.05) for
+  the budgeted evaluation than for the standard one of the same checkpoint, or if the difference is no larger than
+  between D5-2096 and D5-2096-r2.
+- *Limits.* A frozen policy trained without the budgets; one evaluation per setting; games against Nullkiller are not
+  deterministic. It says nothing yet about learning under the budgets.

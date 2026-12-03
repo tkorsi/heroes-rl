@@ -158,3 +158,40 @@ $P tools/perf/update_quality.py --batch $S/batch --holdout $H/batch --checkpoint
 Weights and verdicts stay in `--work`, so an interrupted comparison continues
 and a later call adds settings without repeating the earlier ones. A default
 update of 12 games takes about 17 minutes on a free GPU.
+
+## Seeded games with digests and processor time (native seats)
+
+`one_game.py` plays chosen games of a training log as an actor plays them, with the run's settings, and prints for
+each the digest of what the update reads of it and the actor's and the engine's processor time per decision.
+`--copies K` plays K copies of each game at once. A change to the play path that is meant to be exact must leave
+the digests as they were; the engine's timing race gives a few games two digests, so compare against several
+standard runs, not one.
+
+```sh
+# 24 games of a batch at once, each stopped after day 120, with the run's own settings
+$P tools/perf/one_game.py $S --jobs STATE/log.jsonl:46053,46054,... --starts MIX.json --max-days 120 \
+    --seat-relative --both-seats --stack-sizes --vcmi RUNTIME/bin/vcmiclient --label base --out $S/results/games.jsonl
+```
+
+`HEROES_NATIVE_FLAGS` and `HEROES_FASTNET_FLAGS` add compiler flags to the native actor and the C kernel under build
+names of their own, for comparing builds this way. On 2026-12-01 neither `-O3` nor a profile-guided build moved the
+actor by more than 1.5%.
+
+## The whole-game update on a saved batch
+
+A training run started with `HEROES_SAVE_BATCH=FOLDER` writes what its update is given to
+`FOLDER/update-NNNNNN.pkl` (8 GB for 13.7 million samples). `bench_update_games.py` runs the update on it once, from
+the checkpoint the batch was played with, and writes nothing, so settings can be compared on the same batch.
+
+```sh
+$P tools/perf/bench_update_games.py STATE_AT_THAT_CHECKPOINT FOLDER/update-002097.pkl --label default
+HEROES_SEGMENT_WINDOWS=512 $P tools/perf/bench_update_games.py STATE FOLDER/update-002097.pkl --label seg512
+```
+
+## Start measurements through launchd
+
+A process started from an assistant's session runs in a lower priority band, with the allocator for small objects
+switched off (`MallocNanoZone=0` in that environment). Start timed runs with `tools/experiments/launchd_run.sh LABEL
+LOG COMMAND...`, which runs the command as the user's own launchd job. `tools/experiments/procwatch.py` samples the
+processor time and memory of trainers, actors and engines, and `tools/experiments/sample_report.py` summarises a
+macOS `sample` report by thread.

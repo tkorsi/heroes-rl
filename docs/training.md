@@ -77,6 +77,30 @@ A verified win scores +1 and a loss scores −1. When neither side wins within 3
 
 Measure collection time and PPO time separately. Game length and the number of decisions can vary by checkpoint and seed. [Performance tools](../tools/perf/README.md) · [Research journal](research-log.md)
 
+## Run arms side by side
+
+A PPO update needs the GPU and little else; a batch of games needs the processors. Run alone, a training run uses one and then the other. `tools/experiments/pipeline.py` runs several arms round-robin and starts each arm's next 100-game run as soon as the run before it has handed out its last game, so one arm updates while the next plays. Every arm still waits for its own update before it plays again, so each run stays on-policy and plays the games it would have played alone.
+
+```sh
+cd SOURCE                       # a frozen copy of the tree: nothing is built or edited during a timed run
+HEROES_SEGMENT_WINDOWS=512 sh tools/experiments/launchd_run.sh LABEL LOG \
+    .venv/bin/python tools/experiments/pipeline.py ROOT --arms A B C --first 1 --last 6 \
+    --seed-base 2026130300 --parent-updates 2096 --start-on handed --slots 24 --update-qos \
+    --common "SETTINGS OF EVERY ARM" --arm A="A'S OWN SETTINGS"
+```
+
+Each arm's state is `ROOT/arms/ARM`, at `--parent-updates` before round 1; round r plays seed `--seed-base` + r in every arm. `ROOT/pipeline.jsonl` records every start, batch and exit, `ROOT/logs/ARM.log` each trainer's output, and a file `ROOT/STOP` ends the driver after the runs in flight.
+
+| Option | Effect |
+| --- | --- |
+| `--start-on handed` | Start the next run when the run before has handed its last game to an actor, so its idle processors are used. Needs `--slots`. `collected` waits for the batch, `exit` for the update (the old schedule). |
+| `--slots N` | All runs together play at most N games at once (`HEROES_PLAY_SLOTS`). |
+| `--update-qos` | The update's threads go ahead of the other runs' games (`HEROES_UPDATE_QOS`). Without it an update beside a full batch took twice its time alone. |
+
+Start it through `tools/experiments/launchd_run.sh`, not from an assistant's session. A session's processes run in a lower priority band, where `--update-qos` has no effect, and with macOS's allocator for small objects switched off (`MallocNanoZone=0`), which costs the actors about 14% more processor time.
+
+Measured on 2026-12-01 with long1's settings (journal, runs p0 to p2): a run alone spent about 53.6 s per million decisions (4.1 updates an hour at 16.4 million decisions each). Three arms side by side reached about 30 s per million at a steady pace, 1.8 times, and two arms about 1.75 times. The processors set that pace: every core is busy, and more than 24 games in play add nothing. Three arms kept at least 50 GB of 128 GB free.
+
 ## Benchmark against Nullkiller
 
 The project's goal is to beat Nullkiller, VCMI's adventure AI, at Pawn difficulty on a Small map. This command plays a frozen checkpoint against it without PPO:
