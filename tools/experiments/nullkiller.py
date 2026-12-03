@@ -1,7 +1,8 @@
 """How a frozen policy fares against VCMI's Nullkiller AI at Pawn difficulty. No PPO.
 
     python tools/experiments/nullkiller.py --policy NAME=PATH [--policy NAME=PATH ...] --maps DIR_OR_MAP [...]
-        --seed 7 --out DIR [--seat-relative] [--turned NAME ...] [--trace [--battles]] [--max-days 365] [--workers 16]
+        --seed 7 --out DIR [--seat-relative] [--turned NAME ...] [--trace [--battles]] [--temperature [NAME=]T ...]
+        [--max-days 365] [--workers 16]
 
 The project's goal is to beat Nullkiller at Pawn difficulty in a one-against-one game on a Small (36x36) map with
 automatic tactical combat. Here the policy plays one seat and the engine's built-in Nullkiller the other
@@ -59,6 +60,13 @@ read the strengths at the battles that ended an advance after the route's cleara
 (``tools/experiments/battle_report.py``). The same record has a "day" line at the start of days 7, 14 and 28 with both
 players' whole armies (``PARITY_DAYS``); ``parity_outcome`` reads where a game stood then, keeping a game that had
 already ended, by its result, apart from a measurement that is missing.
+
+``--temperature [NAME=]T`` is a diagnostic of how a policy is played, not of what it has learned. Training samples
+every choice of an action (its kind, its target, a quantity) from the policy's probabilities; here the named policy
+(every policy, without a name) draws each choice with probability proportional to ``p ** (1 / T)`` instead
+(``heroes.model.policy.tempered``): below 1 a choice leans toward what the policy holds most likely, and 0 always
+takes it. The checkpoint and what it is shown are unchanged. One checkpoint given twice under two names is played at
+two temperatures on the same maps with the same seeds. The plan and the summary name the temperatures.
 """
 from __future__ import annotations
 
@@ -621,7 +629,8 @@ def _play(task):
     trace = Trace(gates) if spec.get("trace") else None  # --trace: the frames the seat receives anyway, read once
     try:
         model = checkpoint.load_model(spec["checkpoints"][job["policy"]]).freeze()
-        seat = actor.Seat(model, job["policy_seed"], guard=spec["guard"] or interaction_guard.VERSION)
+        seat = actor.Seat(model, job["policy_seed"], guard=spec["guard"] or interaction_guard.VERSION,
+                          temperature=(spec.get("temperatures") or {}).get(job["policy"], 1.0))
         state = env.reset(directory, job["number"], job["engine_seed"], players=(focal,))
         while isinstance(state, Request):
             for frame in state.frames:
@@ -750,6 +759,27 @@ def paired(rows, first, second):
     return {"better": better, "worse": worse, "same": same, "with_a_failed_game": unordered}
 
 
+def temperatures_of(items, policies):
+    """{policy: temperature} from ``[NAME=]T`` items; a bare number is for every policy, a named one for its own."""
+    result = {}
+    for named in (False, True):  # the named ones last, whatever the order they were given in
+        for item in items:
+            name, _, value = item.rpartition("=")
+            if bool(name) != named:
+                continue
+            try:
+                temperature = float(value)
+            except ValueError:
+                raise SystemExit(f"--temperature {item}: {value!r} is not a number") from None
+            if not 0 <= temperature < math.inf:
+                raise SystemExit(f"--temperature {item}: a temperature is a finite number, zero or more")
+            if name and name not in policies:
+                raise SystemExit(f"--temperature names a policy not given with --policy: {name}")
+            for policy in ([name] if name else policies):
+                result[policy] = temperature
+    return result
+
+
 def maps_of(paths):
     found = []
     for path in paths:
@@ -805,11 +835,17 @@ def main(argv=None):
     parser.add_argument("--stack-sizes", action="store_true",
                         help="show every policy each visible neutral stack's size band, as its hover text names it "
                              "(needs an engine that can; for policies trained with heroes train --stack-sizes)")
+    parser.add_argument("--temperature", action="append", default=[], metavar="[NAME=]T",
+                        help="diagnostic: sample this policy's choices (every policy's, without NAME=) at temperature "
+                             "T instead of 1. Below 1 each choice leans toward what the policy holds most likely, 0 "
+                             "always takes it. The checkpoint is the same: give one twice under two names to "
+                             "compare temperatures on the same maps and seeds")
     parser.add_argument("--workers", type=int, default=16)
     parser.add_argument("--first-number", type=int, default=9_000_001)
     arguments = parser.parse_args(argv)
     policies = {name: str(Path(path).expanduser().resolve())
                 for name, path in (item.split("=", 1) for item in arguments.policy)}
+    temperatures = temperatures_of(arguments.temperature, policies)
     maps = maps_of(arguments.maps)
     from heroes.config import Config
     config = Config()
@@ -836,7 +872,7 @@ def main(argv=None):
     spec = {"vcmi": str(vcmi), "max_days": arguments.max_days, "max_actions": arguments.max_actions,
             "idle_seconds": arguments.idle_seconds, "guard": arguments.guard, "seat_relative": arguments.seat_relative,
             "turned": sorted(set(arguments.turned)), "trace": arguments.trace, "battles": arguments.battles,
-            "stack_sizes": arguments.stack_sizes,
+            "stack_sizes": arguments.stack_sizes, "temperatures": temperatures,
             "opponent": {"module": "Nullkiller", "difficulty": 0, "difficulty_name": "pawn", "cheats": False,
                          "combat": "BattleAI"},
             "work": str(out / "work"), "kept": str(out / "failed-games"), "checkpoints": policies}
@@ -875,6 +911,8 @@ def main(argv=None):
     names = list(policies)
     summary = {"policies": summarize(rows, names), "games": len(rows), "maps": len(maps),
                "max_days": arguments.max_days, "seconds": round(time.monotonic() - started, 1)}
+    if temperatures:
+        summary["temperatures"] = temperatures
     if len(names) > 1:
         summary["paired"] = {f"{first} vs {second}": paired(rows, first, second)
                              for position, first in enumerate(names) for second in names[position + 1:]}

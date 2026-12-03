@@ -87,6 +87,46 @@ def test_a_game_that_reaches_the_day_limit_is_a_cutoff(runtime, tmp_path, monkey
     assert "paired" not in json.loads((out / "summary.json").read_text())
 
 
+def test_a_policy_can_be_played_at_another_sampling_temperature(runtime, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_VCMI", json.dumps({"days": 3, "winner": 1, "events": True}))
+    game_map = _vmap(tmp_path / "map.vmap", 4, 31)
+    first, _ = _checkpoints(tmp_path)
+    out = tmp_path / "bench"
+    nullkiller.main(["--policy", f"a={first}", "--policy", f"cold={first}", "--policy", f"cool={first}",
+                     "--maps", str(game_map), "--seed", "5", "--out", str(out), "--workers", "2",
+                     "--temperature", "cold=0", "--temperature", "0.5", "--temperature", "a=1"])
+    plan = json.loads((out / "plan.json").read_text())
+    assert plan["spec"]["temperatures"] == {"a": 1.0, "cold": 0.0, "cool": 0.5}  # a bare number is for every policy
+    assert json.loads((out / "summary.json").read_text())["temperatures"] == plan["spec"]["temperatures"]
+    rows = [json.loads(line) for line in (out / "games.jsonl").read_text().splitlines()]
+    assert len(rows) == 6 and all(row["status"] == "completed" for row in rows)
+    # In this process: each policy's seat is built with its temperature.
+    from heroes import actor
+    built, original = [], actor.Seat
+
+    def seat(*arguments, **settings):
+        built.append(settings["temperature"])
+        return original(*arguments, **settings)
+    monkeypatch.setattr(actor, "Seat", seat)
+    spec = dict(plan["spec"], work=str(tmp_path / "again"))
+    for job in plan["jobs"][:3]:
+        assert nullkiller._play((spec, job))["status"] == "completed"
+    assert [job["policy"] for job in plan["jobs"][:3]] == ["a", "cold", "cool"] and built == [1.0, 0.0, 0.5]
+    # A plan written before the option existed plays every policy at one.
+    del spec["temperatures"]
+    assert nullkiller._play((spec, plan["jobs"][1]))["status"] == "completed" and built[-1] == 1.0
+
+
+def test_a_temperature_names_a_policy_of_the_run_and_is_a_number_from_zero():
+    policies = {"a": "a.pt", "b": "b.pt"}
+    assert nullkiller.temperatures_of([], policies) == {}
+    assert nullkiller.temperatures_of(["b=0.25", "2"], policies) == {"a": 2.0, "b": 0.25}
+    for item, message in (("c=0.5", "not given with --policy"), ("a=-1", "zero or more"), ("a=inf", "zero or more"),
+                          ("a=warm", "not a number"), ("nan", "zero or more")):
+        with pytest.raises(SystemExit, match=message):
+            nullkiller.temperatures_of([item], policies)
+
+
 def test_results_order_and_intervals():
     row = {"focal": "blue", "status": "completed", "outcomes": ["loss", "win"]}
     assert nullkiller.result_of(row) == "win" and nullkiller.result_of({**row, "focal": "red"}) == "loss"

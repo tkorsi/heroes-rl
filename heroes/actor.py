@@ -62,7 +62,14 @@ class Game:
 class Seat:
     """One player's policy during a game: encoder, recurrent state and sampling."""
 
-    def __init__(self, model, seed, *, guard, record=False):
+    def __init__(self, model, seed, *, guard, record=False, temperature=1.0):
+        # ``temperature`` sharpens (below one) or flattens every sampled choice; zero takes the most probable one.
+        # A game played for training is sampled at one: its recorded probabilities are those of the play.
+        if temperature != 1.0 and record:
+            raise ValueError("A seat that records its game for training samples at temperature one")
+        if not 0 <= temperature < float("inf"):
+            raise ValueError("A sampling temperature is a finite number, zero or more")
+        self.temperature = float(temperature)
         self.model = model
         # What the seat plays with: the frozen model's arithmetic in C where that can be had (heroes.model.fast),
         # else the model itself. The recorder below reads the model only for what no weight enters.
@@ -135,6 +142,7 @@ class Seat:
         if seq not in self.choices:
             if self.recorder is not None:
                 distribution.recording = Recording()
+            distribution.temperature = self.temperature
             with torch.no_grad():
                 action, evaluated = distribution.sample_evaluated(generator=self.generator)
             self.choices[seq] = (action, float(evaluated.log_prob))

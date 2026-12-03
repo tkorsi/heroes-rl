@@ -18075,3 +18075,98 @@ actors, from `src-signal1`; then the update on them. It passes if all four games
 update takes a step, and each heroless seat has a trajectory. It runs beside A1: A1's games do not depend on timing,
 and its updates only wait a little longer. The earlier plan capped these games at day 8; the cap is dropped because
 training games are not shortened.
+
+### 2026-12-03 — The heroless starts play; hero losses in self-play; a sampling-temperature diagnostic (observed, planned)
+
+**Smoke test of the heroless starts (observed, 21:26–21:28; passed).** What ran: the scratch copy
+`claude-curriculum/stages/alive-smoke` of B5L at 2096, frozen source `src-signal1`, seed 2026130499, 4 actors, a
+mix of the four heroless copies with seeds 2026129001–004, the long1 update, the guard rules, both seats. The draw
+gave copy 002 (blue heroless) once, 004 (blue heroless) twice and 003 (red heroless) once; 001 was not drawn.
+
+- All four games were admitted, none failed, all four ran to day 365; 8 trajectories, 468,435 decisions; the update
+  took 2 steps (KL 0.0003) and passed its first-step check (largest log-probability difference 1.3e-5). All four
+  criteria of the plan are met. The scratch state is not used for anything else.
+- The heroless seat built a tavern in all four games. Its first hero stood in its town on day 1 in two games and
+  on days 12 and 19 in the other two. Three of the four heroless seats recruited creatures; one never did.
+- Per seat over the whole game (eight seats): 10 to 59 heroes hired, 7 to 58 lost; 5 to 35 battles against neutral
+  stacks lost, 3 to 10 won.
+
+**Hero losses in the parent's self-play (read-only, A1's first batch: arm Ba, round 1, 100 games under the
+rules).** The same pattern at scale, on the 70 games from generated starts (140 seats):
+
+| | Generated starts (140 seats) | Other starts (60 seats) |
+| --- | --- | --- |
+| Heroes lost per seat, mean / median | 25.8 / 11.5 | 9.0 / 5.0 |
+| Heroes hired per seat, mean | 27.5 | 10.6 |
+| Battles against neutral stacks, won / lost | 398 / 2,635 (87% lost) | 27 / 19 |
+| The same on days 1–28 | 168 / 274 (62% lost) | 16 / 2 |
+| Seats that lost to one and the same stack five times or more | 64 | 0 |
+| Seats that never recruited | 23 | 0 |
+
+- On generated maps the policy hires a hero and loses it to a neutral stack over and over: about one hero every
+  fourteen days of a seat, and nearly half the seats attack one stack at least five times without winning.
+- The reward does not speak against it after day 28: the parity bonus is measured on days 7, 14 and 28, and seven
+  generated-start games in eight end at day 365 with the same reward for both seats.
+- The seat is shown its own stacks exactly (`own_armies`) and each visible neutral stack's size band, so the
+  information to judge such a fight is in the observation.
+
+**Question.** Is this what the policy prefers, or what sampling makes of it? Every choice of an action (its kind,
+its target among the map's cells, a quantity) is drawn from the policy's probabilities at temperature 1, in training
+and in every evaluation so far. On generated starts a seat makes about 90 decisions a game day (62,666 a game for
+both seats in the batch above), each of several choices. A choice the policy gives a probability of one percent is
+then taken about once a day; if attacking a stack it cannot beat is such a choice, heroes die of the sampling and
+not of a preference.
+
+**The setting (implemented, tested; not used in training).** `heroes.model.policy.tempered` draws an index with
+probability proportional to `p ** (1 / T)`; at 0 it takes the most probable one. `ContextualDistribution` uses it
+for every choice of an action when its `temperature` is not 1, and is unchanged at 1 (the same draws from the same
+generator, tested). `actor.Seat(..., temperature=T)` sets it and refuses anything but 1 for a seat that records its
+game for training. `tools/experiments/nullkiller.py --temperature [NAME=]T` plays a named policy at T; the plan and
+the summary record it. The temperature applies to each choice in turn, not to the whole action at once. The
+recorded probabilities stay the policy's own. Tests: `tests/test_temperature.py` (5) and two in
+`tests/test_nullkiller.py`.
+
+**Experiment temp1 (planned).** The frozen parent, B5L `update-002096.pt` (SHA-256 `69eb077e…`, the checkpoint of
+the reference B5-2096-x), against Nullkiller on the fixed plan (seed 2026130201, the 118 kept fresh maps, both
+sides, PPO off, `--seat-relative --idle-seconds 120 --trace --battles --stack-sizes`, runtime `claude-nk-bands-v1`,
+the rules' guard), in one run under four names: `B5-2096-t100` (temperature 1), `-t050` (0.5), `-t025` (0.25) and
+`-t000` (0). 944 games; every map-side is played at all four temperatures with the same engine and policy seeds,
+the four interleaved in time. Then the battle report and `gates.py`, with the earlier run B5-2096-x as a second
+sample of temperature 1.
+
+**Readings fixed before the first game.** A difference between a temperature and temperature 1 counts only if the
+paired sign test over map-sides gives p < 0.05 against `-t100` of the same run and the same direction with
+p < 0.05 against B5-2096-x.
+
+1. *Validity.* Every planned game has its row, at most 2% of a policy's games failed, the battle report is valid.
+   `-t100` against B5-2096-x, measure by measure, is the noise between two runs of one policy at one temperature;
+   it is reported, and a measure on which these two differ with p < 0.05 is read with that in mind.
+2. *Early hero loss* (primary): map-sides without a hero at the start of day 7. It is mostly sampling if some
+   temperature below 1 has at most half as many as `-t100` and the difference counts. It is preference if no
+   temperature lowers it with a difference that counts. Anything between is called partial.
+3. *Standing against Nullkiller:* at or above its army at day 14, and Nullkiller winning before day 14, by the
+   same rule. Reported with them: wins, a Nullkiller town taken, anything recruited, no hero at day 14, parity at
+   days 7 and 28.
+4. *Playability.* A temperature is unusable if more than 10% of its games fail or are cut off at the decision limit
+   (`agent_action_limit`). Median decisions per game are reported: a policy that takes its most probable choice
+   every time can repeat itself until the guard ends its day.
+5. *Described:* heroes lost and battles against neutral stacks won and lost per game, by temperature.
+
+**What follows from it.**
+
+- If a temperature T* below 1 lowers early hero loss or raises day-14 parity with a difference that counts, and
+  worsens none of the listed measures with one: later benchmark evaluations are also played at T*, under a second
+  name in the same run, and each gate report says at which temperature a gate is met. The bot is the trained network
+  with a rule for drawing from it; no knowledge of the game enters. A1's registered benchmark reading stays at
+  temperature 1; its adopted arms are evaluated at T* as well, described.
+- The same result says the policy's choices are too spread for a game of 60,000 decisions. A remedy in training
+  (playing and learning at a lower temperature, or a cost on spread) is then a candidate for branch B, to be planned
+  as its own experiment.
+- If no difference counts, hero loss is what the policy prefers; the option stays a diagnostic and branch B stands
+  as proposed.
+
+**Not claimed.** Self-play data are still collected at temperature 1; nothing here says how training would go at
+another one.
+
+**Estimate.** 944 games: about 16 minutes on an idle machine. It runs with 8 workers beside A1, for about an hour;
+A1 is slowed by perhaps a fifth meanwhile, and none of its readings depend on timing.

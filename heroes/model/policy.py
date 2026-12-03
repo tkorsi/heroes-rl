@@ -1216,6 +1216,24 @@ class Recording:
         self.trees, self.steps, self.feature, self.pending = [], [], {}, None
 
 
+def tempered(log_probs, temperature, generator=None):
+    """An index drawn with probability proportional to ``p ** (1 / temperature)``; the most probable one at zero.
+
+    A temperature below one sharpens each choice toward what the policy holds most likely, above one flattens it.
+    The weights are taken relative to the most probable entry, so that a small temperature leaves that entry at one
+    instead of every entry at zero. The log-probability a choice is recorded with stays the policy's own.
+    """
+    if not 0 <= temperature < float("inf"):
+        raise ValueError("A sampling temperature is a finite number, zero or more")
+    if bool(torch.isnan(log_probs).any()):
+        raise ValueError("A choice among undefined probabilities")
+    if temperature == 0:
+        return int(torch.argmax(log_probs))
+    weights = ((log_probs - log_probs.max()) / temperature).exp()
+    noise = torch.empty_like(weights).exponential_(1, generator=generator)
+    return int(torch.argmax(weights / noise))
+
+
 class ContextualDistribution:
     """Typed autoregressive distribution, exact support and chosen-path log P.
 
@@ -1231,6 +1249,7 @@ class ContextualDistribution:
         self.guard = guard
         self.window_memory = window_memory
         self.recording = None  # a ``Recording`` to fill while an action is sampled
+        self.temperature = 1.0  # of every sampled choice; training samples at one, an evaluation may ask for less
         self.query = None  # the state's policy query, computed at the first categorical choice
         # What the guard said of an action at this decision: a walk asks of the same action more than once (a kind
         # is tested on its representatives, then its permitted choices are listed), and the answer cannot change.
@@ -1308,6 +1327,8 @@ class ContextualDistribution:
 
     def _choose(self, name, logits, selected, generator, trace):
         log_probs = torch.log_softmax(logits, 0)
+        if selected is None and self.temperature != 1.0:
+            selected = tempered(log_probs.detach(), self.temperature, generator)
         if selected is None:
             probabilities = log_probs.detach().exp()
             # A NaN, +inf or entirely -inf input makes every log-softmax entry NaN.
