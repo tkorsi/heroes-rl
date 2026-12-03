@@ -683,21 +683,42 @@ def _adam_steps(optimizer):
 
 
 class _UpdateTurn:
-    """One update at a time on this machine's GPU, among the training runs that name the same lock file.
+    """A fixed number of updates at a time on this machine's GPU, among the training runs that name the same lock.
 
-    Runs started side by side (``tools/experiments/pipeline.py``) play their games while another run updates. Two
-    updates at once would share the GPU and its memory, so a run whose games are played waits here for the update
-    before it. ``HEROES_UPDATE_LOCK`` names the file; without it nothing is locked. ``waited`` is the seconds spent.
+    Runs started side by side (``tools/experiments/pipeline.py``) play their games while another run updates. A run
+    whose games are played waits here for its turn. ``HEROES_UPDATE_LOCK`` names the lock file; ``FILE:N`` lets N
+    updates run at once (an update is held back mostly by its own processor thread, so two share the GPU well; more
+    than fit its memory must not). Without the variable nothing is locked. ``waited`` is the seconds spent waiting.
     """
 
     def __init__(self):
-        self.path, self.stream, self.waited = os.environ.get("HEROES_UPDATE_LOCK"), None, 0.0
+        spec = os.environ.get("HEROES_UPDATE_LOCK")
+        self.paths, self.stream, self.waited = (), None, 0.0
+        if spec:
+            path, _, count = spec.rpartition(":")
+            if path and count.isdigit() and int(count) >= 1:
+                self.paths = [path] + [f"{path}.{index}" for index in range(1, int(count))]
+            else:
+                self.paths = [spec]
 
     def __enter__(self):
-        if self.path:
+        if self.paths:
             started = time.monotonic()
-            self.stream = open(self.path, "w")
-            fcntl.flock(self.stream, fcntl.LOCK_EX)
+            if len(self.paths) == 1:
+                self.stream = open(self.paths[0], "w")
+                fcntl.flock(self.stream, fcntl.LOCK_EX)
+            while self.stream is None:
+                for path in self.paths:
+                    stream = open(path, "w")
+                    try:
+                        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        stream.close()
+                        continue
+                    self.stream = stream
+                    break
+                else:
+                    time.sleep(0.2)
             self.waited = time.monotonic() - started
         priority.update_thread()  # before the update starts its own threads, which then start as this one is
         return self

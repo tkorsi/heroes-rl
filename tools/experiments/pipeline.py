@@ -108,6 +108,8 @@ def main(arguments=None):
     parser.add_argument("--sequential", action="store_true", help="the old schedule: the same as --start-on exit")
     parser.add_argument("--slots", type=int, default=0, help="games in play at once over all runs (0: no limit)")
     parser.add_argument("--actor-nice", type=int, default=0, help="niceness the actors add to their trainer's")
+    parser.add_argument("--updates-at-once", type=int, default=1,
+                        help="updates that may run on the GPU at the same time (default 1)")
     parser.add_argument("--update-qos", action="store_true",
                         help="the update's threads go ahead of other runs' games (HEROES_UPDATE_QOS)")
     parser.add_argument("--poll", type=float, default=0.5)
@@ -120,7 +122,8 @@ def main(arguments=None):
     root = options.root
     (root / "logs").mkdir(parents=True, exist_ok=True)
     record = (root / "pipeline.jsonl").open("a")
-    environment = dict(os.environ, HEROES_UPDATE_LOCK=str(root / "update.lock"))
+    lock = str(root / "update.lock") + (f":{options.updates_at_once}" if options.updates_at_once > 1 else "")
+    environment = dict(os.environ, HEROES_UPDATE_LOCK=lock)
     if options.slots:
         environment["HEROES_PLAY_SLOTS"] = f"{root / 'slots'}:{options.slots}"
     if options.actor_nice:
@@ -135,7 +138,7 @@ def main(arguments=None):
 
     note("pipeline", arms=options.arms, first=options.first, last=options.last, seed_base=options.seed_base,
          start_on=options.start_on, slots=options.slots, actor_nice=options.actor_nice,
-         update_qos=options.update_qos,
+         update_qos=options.update_qos, updates_at_once=options.updates_at_once,
          source=str(options.source), common=options.common, own=own)
     last_of = {}  # arm -> its latest run
     before = None  # the run started just before

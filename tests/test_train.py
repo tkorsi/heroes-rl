@@ -502,6 +502,24 @@ def test_runs_side_by_side_share_play_slots_and_take_turns_updating(config, tmp_
     assert [name for name, _ in order] == ["first", "second"] and order[1][1] >= 0.4
 
 
+def test_the_update_lock_can_admit_two_updates_and_holds_back_the_third(tmp_path, monkeypatch):
+    from heroes.train import _UpdateTurn
+    import threading
+    monkeypatch.setenv("HEROES_UPDATE_LOCK", f"{tmp_path / 'update.lock'}:2")
+    first, second = _UpdateTurn(), _UpdateTurn()
+    first.__enter__()
+    second.__enter__()
+    assert first.stream.name != second.stream.name and max(first.waited, second.waited) < 1
+    entered, third = threading.Event(), _UpdateTurn()
+    waiter = threading.Thread(target=lambda: (third.__enter__(), entered.set()), daemon=True)
+    waiter.start()
+    assert not entered.wait(0.6)  # both places are taken
+    second.__exit__()
+    assert entered.wait(5) and third.waited >= 0.4
+    first.__exit__()
+    third.__exit__()
+
+
 def test_without_the_variables_a_run_takes_no_slot_and_no_lock(config, monkeypatch):
     from heroes.train import _PlaySlot, _UpdateTurn
     for name in ("HEROES_PLAY_SLOTS", "HEROES_UPDATE_LOCK", "HEROES_ACTOR_NICE"):
