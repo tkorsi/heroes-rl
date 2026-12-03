@@ -150,3 +150,127 @@ def test_the_gates_reader_counts_the_benchmark_measures_and_pairs_map_sides(tmp_
                            "at or above parity, day 28": 118, "won": 150, "took a Nullkiller town": 90})
     assert all(met.values())
     assert gates.sign_test(0, 0) is None and gates.sign_test(5, 0) == 0.0625
+
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+
+
+def stage_spec(tmp_path, **changes):
+    spec = {"name": "trial", "parent": {"state": "stages/old/arms/P", "updates": 10}, "rounds": 2, "games": 3,
+            "seed_base": 500, "common": "--both-seats --starts {curriculum}/maps/mix.json",
+            "environment": {"HEROES_SEGMENT_WINDOWS": "512"},
+            "arms": [{"name": "Ba"}, {"name": "La", "settings": "--day-lambda 0.95"},
+                     {"name": "Bb", "seed_offset": 20}, {"name": "Lb", "settings": "--day-lambda 0.95", "seed_offset": 20}],
+            "contrasts": {"day": [["La", "Ba"], ["Lb", "Bb"]]}, **changes}
+    path = tmp_path / "trial.json"
+    path.write_text(json.dumps(spec))
+    return path
+
+
+def test_a_stage_is_prepared_from_its_specification_and_never_overwritten(tmp_path, monkeypatch, capsys):
+    import subprocess
+
+    import pytest
+    import stage
+
+    artifacts = tmp_path / "artifacts"
+    parent = artifacts / "claude-curriculum/stages/old/arms/P"
+    (parent / "checkpoints").mkdir(parents=True)
+    (parent / "checkpoints/update-000010.pt").write_bytes(b"weights at ten")
+    # the parent trained on to 11: the arm's latest.json must come from its record of update 10
+    (parent / "latest.json").write_text(json.dumps({"checkpoint": "checkpoints/update-000011.pt", "updates": 11}))
+    (parent / "log.jsonl").write_text(json.dumps(
+        {"event": "update", "update": 10, "weights_after": "abc", "progress": {
+            "updates": 10, "games": 30, "decisions": 900, "optimizer_steps": 40}}) + "\n")
+    monkeypatch.setenv("HEROES_ARTIFACTS", str(artifacts))
+    monkeypatch.chdir(REPOSITORY)
+    assert stage.main(["prepare", str(stage_spec(tmp_path))]) == 0
+    printed = capsys.readouterr().out
+    curriculum = artifacts / "claude-curriculum"
+    source, folder = curriculum / "src-trial", curriculum / "stages/trial"
+    assert subprocess.run(["shasum", "-a", "256", "-c", "--quiet", "SOURCE.sha256"], cwd=source).returncode == 0
+    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    assert (source / "SOURCE.commit").read_text().strip() == head and (source / "heroes/train.py").is_file()
+    for arm in ("Ba", "La", "Bb", "Lb"):
+        assert (folder / "arms" / arm / "checkpoints/update-000010.pt").read_bytes() == b"weights at ten"
+        assert json.loads((folder / "arms" / arm / "latest.json").read_text()) == {
+            "checkpoint": "checkpoints/update-000010.pt", "weights_sha256": "abc", "updates": 10, "games": 30,
+            "decisions": 900, "optimizer_steps": 40}
+    written = json.loads((folder / "spec.json").read_text())
+    assert written["commit"] == head and written["common"].endswith(f"{curriculum}/maps/mix.json")
+    assert written["pipeline"] == stage.DEFAULT_PIPELINE and written["evaluate"]["seed"] == 2026130201
+    job = (folder / "job.sh").read_text()
+    assert f"cd {source} || exit 1" in job and "FIRST=${1:-1}; LAST=${2:-2}" in job
+    assert "--arms Ba La Bb Lb --first $FIRST --last $LAST --seed-base 500 --parent-updates 10 --games 3" in job
+    assert "--arm 'La=--day-lambda 0.95' --arm 'Lb=--day-lambda 0.95' --seed-offset Bb=20 --seed-offset Lb=20" in job
+    assert f"--common '--both-seats --starts {curriculum}/maps/mix.json'" in job
+    assert "HEROES_SEGMENT_WINDOWS=512 tools/experiments/launchd_run.sh trial " in printed
+    assert "launchd_run.sh trialev " in printed and "tools/experiments/stage.py after" in printed
+    with pytest.raises(SystemExit, match="exists already"):
+        stage.main(["prepare", str(stage_spec(tmp_path))])
+
+
+def test_a_stage_specification_is_checked_before_anything_is_made(tmp_path, monkeypatch):
+    import pytest
+    import stage
+
+    monkeypatch.setenv("HEROES_ARTIFACTS", str(tmp_path / "artifacts"))
+    monkeypatch.chdir(REPOSITORY)
+    for changes, message in (
+            ({"name": "bad name"}, "needs a name"),
+            ({"arms": [{"name": "A"}, {"name": "A"}]}, "distinct names"),
+            ({"arms": [{"name": "A", "parent": {"state": "x", "updates": 11}}], "contrasts": {}}, "another update"),
+            ({"contrasts": {"day": [["La", "Zz"]]}}, "not two of the arms"),
+            ({"evaluate": {"updates": [13]}}, "not one the stage trains"),
+            ({}, "does not exist")):  # the parent's checkpoint
+        with pytest.raises(SystemExit, match=message):
+            stage.main(["prepare", str(stage_spec(tmp_path, **changes))])
+    assert not (tmp_path / "artifacts").exists()
+
+
+def test_the_follow_up_reads_the_training_and_stops_on_what_is_wrong(tmp_path, monkeypatch):
+    import stage
+
+    artifacts = tmp_path / "artifacts"
+    monkeypatch.setenv("HEROES_ARTIFACTS", str(artifacts))
+    spec = stage.read_spec(stage_spec(tmp_path), artifacts, artifacts / "claude-curriculum")
+    folder = tmp_path / "stage"
+    rounds = [[(0.2, 0.4), (0.6, 0.8), (1.5, 1.5)]] * 2
+    for arm in spec["arms"]:
+        write_arm(folder, arm["name"], 10, rounds, seed=500 + arm["seed_offset"])
+        (folder / "arms" / arm["name"] / "latest.json").write_text(json.dumps({"updates": 12}))
+    (folder / "analysis").mkdir()
+    spec.update(stage=str(folder), source=str(REPOSITORY), python=sys.executable)
+    spec["readout"].update(early="1-1", late="2-2")
+    (folder / "spec.json").write_text(json.dumps(spec))
+    (folder / "job.log").write_text("...\nLAUNCHD-RUN-EXIT 0\n")
+    assert stage.after(folder, poll=0.01) == 0
+    status = (folder / "after.status").read_text()
+    assert "training readout: exit 0; validity: every update passed" in status and "the follow-up is done" in status
+    report = json.loads((folder / "analysis/training_readout.json").read_text())
+    assert report["contrasts"]["day"]["reading"] == "no effect shown"
+    # an arm that did not reach the last update stops the follow-up before any evaluation
+    (folder / "arms/Lb/latest.json").write_text(json.dumps({"updates": 11}))
+    assert stage.after(folder, poll=0.01) == 1
+    assert "stopped: arms not at update 12: {'Lb': 11}" in (folder / "after.status").read_text()
+    # so does a training job that did not exit with 0
+    (folder / "arms/Lb/latest.json").write_text(json.dumps({"updates": 12}))
+    (folder / "job.log").write_text("...\nLAUNCHD-RUN-EXIT 1\n")
+    assert stage.after(folder, poll=0.01) == 1
+    assert "stopped: the training job did not exit with 0" in (folder / "after.status").read_text()
+
+
+def test_the_benchmark_command_names_the_checkpoint_the_guard_and_the_plan(tmp_path):
+    import stage
+
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"jobs": [{"map_path": "/m/a"}, {"map_path": "/m/a"}, {"map_path": "/m/b"}]}))
+    assert stage.plan_maps(plan) == ["/m/a", "/m/b"]
+    spec = {"stage": "/s", "python": "py", "vcmi": "/v", "evaluate": {"seed": 77, "workers": 24}}
+    label, out, checkpoint, command = stage.benchmark_command(spec, "Ta", 2108, "guard+rules", ["/m/a", "/m/b"])
+    assert label == "Ta-2108" and str(out) == "/s/evals/nk-77-Ta-2108"
+    assert str(checkpoint) == "/s/arms/Ta/checkpoints/update-002108.pt"
+    assert command[:4] == ["py", "tools/experiments/nullkiller.py", "--policy", "Ta-2108=/s/arms/Ta/checkpoints/update-002108.pt"]
+    assert command[command.index("--maps") + 1:command.index("--seed")] == ["/m/a", "/m/b"]
+    assert command[command.index("--guard") + 1] == "guard+rules" and command[-2:] == ["--out", "/s/evals/nk-77-Ta-2108"]
+    assert "--guard" not in stage.benchmark_command(spec, "Ta", 2108, None, ["/m/a"])[3]
