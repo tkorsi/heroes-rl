@@ -2982,6 +2982,25 @@ World world_of(int32_t observation) {  // guard._world, as interned components
 
 inline bool truthy_tuple(int32_t value);  // defined with the walk below
 
+bool opened_nothing(int32_t action, int32_t offers) {  // guard._opened_nothing
+    const int32_t kind = field(action, G.action_kind), context = field(offers, G.offers_context);
+    const int32_t context_kind = field(context, T.c_kind), context_panel = field(context, G.context_panel);
+    if (str_is(kind, "open_stack"))
+        return str_is(context_kind, "stack") && str_is(context_panel, "overview")
+               && !truthy_tuple(F(field(offers, G.offers_stack_panel), "offers"));
+    const int32_t panel = field(offers, G.offers_panel);
+    if (str_is(kind, "open_panel") && str_is(context_kind, "town") && !none(panel)) {
+        const int32_t opened = field(action, G.action_panel);
+        if (str_is(opened, "hall") && str_is(context_panel, "hall")) {
+            for (int32_t item : items_of(F(panel, "buildings"))) if (str_is(F(item, "status"), "allowed")) return false;
+            return true;
+        }
+        if (str_is(opened, "tavern") && str_is(context_panel, "tavern") && !none(F(panel, "tavern")))
+            return !str_is(F(F(panel, "tavern"), "recruit_status"), "allowed");
+    }
+    return false;
+}
+
 struct Tracker {
     int64_t management_limit = 32, window_limit = -1, decision_limit = -1;
     int64_t reorder_limit = -1;   // guard.rules: swaps inside one army a day, -1 for no limit
@@ -3024,13 +3043,8 @@ struct Tracker {
             world = now; has_world = true;
         }
         if (frame.kind == F_DECISION) {
-            if (useful_windows && consumed && action >= 0 && has_navigated && str_is(field(action, G.action_kind), "open_stack")) {
-                // The stack's window is open and offers no upgrade: nothing can be done in it until something changes.
-                const int32_t now = field(frame.offers, G.offers_context);
-                if (str_is(field(now, T.c_kind), "stack") && str_is(field(now, G.context_panel), "overview")
-                    && !truthy_tuple(F(field(frame.offers, G.offers_stack_panel), "offers")))
-                    empty_windows.insert(navigated);
-            }
+            if (useful_windows && consumed && action >= 0 && has_navigated && opened_nothing(action, frame.offers))
+                empty_windows.insert(navigated);  // the window just opened holds nothing to do: shut until something changes
             decision_observation = frame.observation; decision_offers = frame.offers; action = -1; consumed = false;
             const int32_t observation = frame.observation, offers = frame.offers;
             // the support's vectors are refilled in place: no allocation once they have grown
@@ -3088,7 +3102,7 @@ struct Tracker {
             const bool forced = mandatory(decision_offers);
             decisions += !forced;
             if (!forced) for (const std::string &subject : management_subjects(action, decision_offers)) management[subject]++;
-            if (!forced && str_is(field(action, G.action_kind), "swap_stacks")) {
+            if (!forced && (str_is(field(action, G.action_kind), "swap_stacks") || str_is(field(action, G.action_kind), "split_stack"))) {
                 const int32_t armies = field(decision_offers, G.offers_armies);
                 if (truthy_tuple(armies)) {
                     int32_t left, right;
@@ -3830,8 +3844,8 @@ struct Walk {
             if (subjects.empty()) subjects.insert(none(field(candidate, G.action_subject)) ? NONE_ELEMENT : str(field(candidate, G.action_subject)));
             for (const std::string &subject : subjects) if (sorted_has(guard->management, subject)) return false;
         }
-        if (str_is(kind, "swap_stacks") && !guard->reorders.empty() && truthy_tuple(armies) && !forced) {
-            // A swap inside one army changes only its order: past the army's daily number of them it is excluded.
+        if ((str_is(kind, "swap_stacks") || str_is(kind, "split_stack")) && !guard->reorders.empty() && truthy_tuple(armies) && !forced) {
+            // A swap or a split inside one army changes only its order: past the army's daily number it is excluded.
             int32_t left, right;
             if (first_slot(armies, selection, &left) >= 0 && first_slot(armies, destination, &right) >= 0
                 && field(left, G.army_subject) == field(right, G.army_subject)
@@ -3878,6 +3892,11 @@ struct Walk {
                     if (!str_is(F(item, "status"), "allowed")) return false;
                     break;
                 }
+        }
+        if (guard->useful_windows && str_is(kind, "select_hero")) {
+            // No hero can be hired here now, whichever is looked at.
+            const int32_t panel = field(offers, G.offers_panel);
+            if (!none(panel) && !none(F(panel, "tavern")) && !str_is(F(F(panel, "tavern"), "recruit_status"), "allowed")) return false;
         }
         Key key;
         if (!nav_key(candidate, offers, key)) return true;  // None is never blocked

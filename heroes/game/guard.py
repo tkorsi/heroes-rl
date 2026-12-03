@@ -32,10 +32,12 @@ policy samples (journal, 2026-12-03: such steps were four fifths of all
 decisions):
 
 * ``useful-windows``: a building may be opened in the hall only while it can
-  be built (its panel offers nothing else), and a stack whose window showed no
-  upgrade may not be opened again until the visible world changes
-* ``reorders``: swaps of two slots of one and the same army per day; moving a
-  stack between armies, splitting and merging are not counted
+  be built (its panel offers nothing else), and a tavern's heroes may be looked
+  through only while one can be hired; a stack whose window showed no upgrade,
+  a hall with nothing to build and a tavern where no hero can be hired may not
+  be opened again until the visible world changes
+* ``reorders``: swaps and splits between two slots of one and the same army
+  per day; moving a stack between armies and merging are not counted
 """
 from collections import Counter
 from dataclasses import dataclass
@@ -104,6 +106,22 @@ MANAGEMENT_KINDS = frozenset({
 
 
 _ARRANGEMENTS = frozenset(("split_stack", "merge_stacks", "swap_stacks"))  # charged to the armies of offers.armies
+
+
+_REORDERS = frozenset(("swap_stacks", "split_stack"))  # inside one army these change its order, not what it holds
+
+
+def _opened_nothing(action, offers):
+    """Whether the window ``action`` opened, now shown by ``offers``, holds nothing to do but to leave it."""
+    context = offers.context
+    if action.kind == "open_stack":
+        return context.kind == "stack" and context.panel == "overview" and not offers.stack_panel.offers
+    if action.kind == "open_panel" and context.kind == "town" and offers.panel is not None:
+        if action.panel == "hall" and context.panel == "hall":
+            return not any(item.status == "allowed" for item in offers.panel.buildings)
+        if action.panel == "tavern" and context.panel == "tavern" and offers.panel.tavern is not None:
+            return offers.panel.tavern.recruit_status != "allowed"
+    return False
 
 
 def _mandatory(offers):
@@ -303,8 +321,8 @@ class GuardSupport:
                                                      army_slot(offers.armies, action.destination)) if army is not None}
             if (subjects or {action.subject}) & set(self.blocked_management_subjects):
                 return False
-        if kind == "swap_stacks" and self.blocked_reorders and offers.armies and not _mandatory(offers):
-            # A swap inside one army changes only its order: past the army's daily number of them it is excluded.
+        if kind in _REORDERS and self.blocked_reorders and offers.armies and not _mandatory(offers):
+            # A swap or a split inside one army changes only its order: past the army's daily number it is excluded.
             left, _ = c.army_slot(offers.armies, action.selection)
             right, _ = c.army_slot(offers.armies, action.destination)
             if (left is not None and right is not None and left.subject == right.subject
@@ -344,6 +362,9 @@ class GuardSupport:
             # The panel of a building that cannot be built offers nothing but the way back.
             if next(item for item in offers.panel.buildings if item.ref == action.selection).status != "allowed":
                 return False
+        if (self.useful_windows and action.kind == "select_hero" and offers.panel is not None
+                and offers.panel.tavern is not None and offers.panel.tavern.recruit_status != "allowed"):
+            return False  # no hero can be hired here now, whichever is looked at
         key = nav_key(action, observation, offers)
         return key not in self.blocked_navigation and (key is None or key[1] not in self.blocked_window_subjects)
 
@@ -513,9 +534,8 @@ class Tracker:
             self.world = world
         if frame.kind == "decision":
             if (self.useful_windows and self.consumed and self.action is not None and self.navigated is not None
-                    and self.action.kind == "open_stack" and frame.offers.context.kind == "stack"
-                    and frame.offers.context.panel == "overview" and not frame.offers.stack_panel.offers):
-                # The stack's window is open and offers no upgrade: nothing can be done in it until something changes.
+                    and _opened_nothing(self.action, frame.offers)):
+                # The window just opened holds nothing to do: it stays shut until something changes.
                 self.empty_windows.add(self.navigated)
             self.decision, self.action, self.consumed = frame, None, False
             movable = tuple(sorted(h.handle for h in frame.observation.heroes if h.movement > 0 and not h.in_garrison))
@@ -558,7 +578,7 @@ class Tracker:
             if not _mandatory(offers):
                 for subject in management_subjects(self.action, obs, offers):
                     self.management[subject] += 1
-                if self.action.kind == "swap_stacks" and offers.armies:
+                if self.action.kind in _REORDERS and offers.armies:
                     left, _ = c.army_slot(offers.armies, self.action.selection)
                     right, _ = c.army_slot(offers.armies, self.action.destination)
                     if left is not None and right is not None and left.subject == right.subject:
