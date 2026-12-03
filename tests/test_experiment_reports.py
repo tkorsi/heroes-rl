@@ -352,6 +352,9 @@ def test_the_benchmark_command_names_the_checkpoint_the_guard_and_the_plan(tmp_p
     assert command[command.index("--maps") + 1:command.index("--seed")] == ["/m/a", "/m/b"]
     assert command[command.index("--guard") + 1] == "guard+rules" and command[-2:] == ["--out", "/s/evals/nk-77-Ta-2108"]
     assert "--guard" not in stage.benchmark_command(spec, "Ta", 2108, None, ["/m/a"])[3]
+    assert "--day-lines" not in command
+    spec["evaluate"]["day_lines"] = True
+    assert "--day-lines" in stage.benchmark_command(spec, "Ta", 2108, None, ["/m/a"])[3]
 
 
 def test_the_tracked_stage_specifications_are_valid(tmp_path):

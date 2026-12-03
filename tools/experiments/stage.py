@@ -31,7 +31,8 @@ The specification (JSON; ``{curriculum}`` and ``{artifacts}`` in strings stand f
     python, vcmi    the interpreter and the engine (defaults under ``{artifacts}``)
     evaluate        {"updates": [..], "guard": {"reorders": 2, "useful_windows": true} or null for the standard
                     guard, "plan": PLAN.json, "seed": N, "maps": FOLDER, "creature_ids": FILE, "reference": EVAL_DIR,
-                    "reference_policy": NAME, "workers": 24}
+                    "reference_policy": NAME, "workers": 24, "day_lines": false (true: the engine's day line
+                    every day, on a ``vcmi`` that can)}
     readout         {"early": "1-2", "late": "7-12", "starts": "nk-", "threshold": 0.02,
                      "yardstick": "0.5:4400,5100,15500" (optional: Q from the logged armies, for arms paid differently)}
     contrasts       {LABEL: [[WITH, WITHOUT], ..]}: pairs of arms that differ in one setting
@@ -88,6 +89,7 @@ def read_spec(path, artifacts, curriculum):
     evaluate.setdefault("maps", str(artifacts / "claude-nk-orient/maps/fresh"))
     evaluate.setdefault("creature_ids", str(artifacts / "claude-nk-orient/creature_ids.json"))
     evaluate.setdefault("workers", 24)
+    evaluate.setdefault("day_lines", False)
     for name in ("parent", "arms", "common", "rounds", "seed_base"):
         if name not in spec:
             raise ValueError(f"the specification has no {name}")
@@ -217,6 +219,7 @@ def benchmark_command(spec, arm, update, guard_name, maps):
     command = [spec["python"], "tools/experiments/nullkiller.py", "--policy", f"{label}={checkpoint}", "--maps", *maps,
                "--seed", str(evaluate["seed"]), "--seat-relative", "--idle-seconds", "120", "--vcmi", spec["vcmi"],
                "--workers", str(evaluate["workers"]), "--trace", "--battles", "--stack-sizes",
+               *(["--day-lines"] if evaluate.get("day_lines") else []),
                *(["--guard", guard_name] if guard_name else []), "--out", str(out)]
     return label, out, checkpoint, command
 

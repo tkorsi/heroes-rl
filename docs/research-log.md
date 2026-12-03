@@ -18295,3 +18295,72 @@ checkpoint against Nullkiller on the fixed plan as in B5-2096-x, with `--day-lin
 - `training_readout.py --yardstick WEIGHT:S7,S14,S28:field` reads the field armies, for arms whose logs keep them.
 - The suite passes: 205 tests. Used in no game yet. The check stage `dayscheck` was prepared from commit `ead950d`,
   before this change; it does not exercise it.
+
+### 2026-12-03 — temp1: colder play loses more heroes; early hero loss is what the policy prefers (observed)
+
+**What ran** (21:41:20–22:47:20, launchd label `local.heroes.temp1`; `claude-curriculum/stages/temp1/`, source
+`src-temp1` at commit `b5d3c69`, 8 workers beside A1). As planned: B5L `update-002096.pt` (`69eb077e…`) against
+Nullkiller on the fixed plan under the rules' guard, runtime `claude-nk-bands-v1`, one run under four names at
+temperatures 1, 0.5, 0.25 and 0; 944 games in 3,958 s. Evidence: `evals/nk-2026130201-B5-2096-temp` with its battle
+report, `analysis/gates_vs_B5-2096-t100.txt`, `analysis/gates_vs_B5-2096-x.txt`, and per temperature
+`claude-curriculum/analysis/alive-2026-12-03/reference_heroes_B5-2096-t*.txt`.
+
+**1. Validity.** 944 rows, none failed, the battle report is valid. The two temperature-1 samples (`-t100` and the
+earlier B5-2096-x) differ on no measure (every p ≥ 0.25). Game by game they agree on the early measures almost
+exactly: discordant map-sides are 1 and 1 for no hero at day 7, none for parity at day 7, 4 and 2 for Nullkiller
+winning before day 14. Later they part: 47 of the first 101 games had the same last day, result and number of
+decisions. With the same seeds the policy's own first days repeat, and Nullkiller's side does not.
+
+| Temperature | Wins / losses / cutoffs | No hero at day 7 | No hero at day 14 | Nullkiller won before day 14 | At or above parity, day 7 / 14 / 28 | Recruited anything | Took a Nullkiller town |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 (B5-2096-x) | 1 / 213 / 22 | 61 | 73 | 50 | 41 / 40 / 26 | 146 | 16 |
+| 1 | 1 / 209 / 26 | 61 | 75 | 48 | 41 / 41 / 29 | 145 | 20 |
+| 0.5 | 0 / 207 / 29 | 73 | 112 | 48 | 48 / 40 / 28 | 137 | 23 |
+| 0.25 | 0 / 213 / 23 | 111 | 115 | 58 | 36 / 38 / 33 | 146 | 27 |
+| 0 | 0 / 204 / 32 | 90 | 49 | 76 | 60 / 51 / 28 | 167 | 26 |
+
+**2. Early hero loss (the primary reading): preference.** No temperature below 1 lowers the number of map-sides
+without a hero at day 7. Two raise it with a difference that counts by the registered rule: 0.25 (72 map-sides
+worse against 20 better than `-t100`, p < 0.001; the same against B5-2096-x) and 0 (57 against 24, p < 0.001;
+the same against B5-2096-x). At 0.5 it is 41 against 29 (p = 0.19).
+
+**3. Standing against Nullkiller.**
+
+- Parity at day 14 does not change at any temperature (p ≥ 0.17).
+- At temperature 0 Nullkiller wins before day 14 on 76 map-sides against 48 (49 worse, 21 better, p = 0.001;
+  p = 0.003 against B5-2096-x): a difference that counts, against the colder play.
+- Also counting at temperature 0, in the other direction: anything recruited on 167 against 145 (p = 0.017 and
+  0.024), and at or above parity at day 7 on 60 against 41 (p = 0.016 against both). The most probable choices
+  recruit more and stand better at day 7, and lose the hero and the town sooner.
+- No hero at day 14 is higher at 0.5 and 0.25 (112 and 115 against 75, p < 0.001) and not at 0 (49, p = 0.12).
+- Wins: 1, 0, 0, 0. A Nullkiller town taken: 20, 23, 27, 26 (no difference counts).
+
+**4. Playability.** At temperature 0, 16 of 236 games (6.8%) end at the decision limit and the median game has 8,023
+decisions against 1,502 at temperature 1 (the run's summary); the games of temperature 0 took 15,563 s of the run's
+game time against 3,585 s. By the registered limit of 10% it is usable, at about four times the cost. At 0.25 one
+game ends at the limit (median 1,803 decisions); at 0.5 none (1,580).
+
+**5. Described: heroes and neutral battles.**
+
+| Temperature | Heroes hired / lost a game | Neutral battles through day 28, won / lost | Later, won / lost | Median last day | Games without a hero at day 7: a tavern built / a hero hired |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 6.0 / 6.7 | 262 / 319 (55% lost) | 100 / 544 (84%) | 37.5 | 27 / 25 of 61 |
+| 0.5 | 7.4 / 8.3 | 296 / 393 (57%) | 58 / 805 (93%) | 35 | 42 / 38 of 73 |
+| 0.25 | 8.1 / 8.8 | 322 / 442 (58%) | 82 / 1,124 (93%) | 38 | 71 / 63 of 111 |
+| 0 | 9.7 / 10.2 | 310 / 495 (61%) | 35 / 1,070 (97%) | 31.5 | 90 / 90 of 90 |
+
+**What the evidence supports.**
+
+- The hire-and-lose loop is the policy's most probable line of play, not an accident of sampling: the colder the
+  play, the more heroes are hired and lost and the larger the share of neutral battles lost. At temperature 0
+  every game that lost its hero in the first week built a tavern and hired again, and lost again.
+- Sampling at temperature 1 dilutes that line; it is not its cause. A lower temperature is not a remedy, in
+  evaluation or in training, and the option stays a diagnostic. Later benchmark evaluations stay at temperature 1.
+- By the plan's rule, branch B stands: what has to change is what the policy prefers, which is the reward's and
+  the update's business.
+- A reading for the benchmark itself: two runs of one policy with the same seeds agree nearly game by game on the
+  measures of the first two weeks. Paired comparisons of early measures between policies are therefore sharper
+  than the run-to-run differences seen earlier (N5 against P5, which were two trainings, not two evaluations).
+
+**Not claimed.** Nothing about training at another temperature; nothing about play against opponents other than
+Nullkiller.
