@@ -18240,3 +18240,47 @@ games; script and output `claude-curriculum/analysis/alive-2026-12-03/reference_
 done, all valid; the machine is shared with temp1, so a round takes about twice as long as planned. The readout's
 new columns on replicate a, rounds 1 and 2: 25.8 and 18.2 heroes lost per seat in Ba, 21.7 and 15.7 neutral fights
 per seat, 87% and 85% of them lost.
+
+### 2026-12-03 — The every-day line in the real engine: A1's first round replayed, and Nullkiller's armies by week (planned)
+
+**Why.** The source of commit `2528054` and the runtime `claude-nk-days-v1` are meant for the stages after A1.
+Before a stage depends on them: do they play and update exactly as A1's source and runtime, and is the line for
+every day what it is meant to be?
+
+**Check `dayscheck`** (`experiments/dayscheck.json`; `stage.py prepare` from the commit of this entry).
+
+- One arm, D, from B5L at 2096 (`69eb077e…`), one round of 100 games, seed 2026130401: the seed of A1's replicate a
+  in round 1, so the same job draws as Ba, Ta, La and TLa played there.
+- A1's base settings (Ba's) with two differences: the runtime `claude-nk-days-v1` and `--day-lines`. The bonus is
+  unchanged (0.5 on days 7, 14 and 28, whole army); only the log keeps more days.
+- 8 slots, through launchd, beside A1. It starts when temp1 has ended. Self-play games do not depend on timing: the
+  four arms of a replicate played identical batches in A1's round 1.
+- The state is scratch: its checkpoint is a candidate for nothing.
+
+**Criteria fixed before the first game** (`claude-curriculum/analysis/alive-2026-12-03/dayscheck_compare.py`
+against Ba's log).
+
+1. *The same games.* The 100 job draws are Ba's. Game by game: the same status, reason, last day, number of
+   decisions, outcomes, event tallies, armies at days 7, 14 and 28 for both seats, bonuses and training rewards.
+2. *The same update.* The update record's games, decisions and steps are Ba's, and the weights after it have Ba's
+   hash. If only the hash differs, the update's figures are compared and the difference described; criterion 1 then
+   decides alone whether the runtime and the log are usable, and the update's reproducibility becomes its own
+   question.
+3. *The lines.* Every seat of every admitted game has both measures for each week's start up to the day before its
+   last, a figure in each, and a field army no larger than its whole army.
+
+If 1 or 3 fails, the cause is found and fixed before any stage uses the runtime or the plan.
+
+**Also read from it** (described): the parent's self-play armies by week through day 364, whole and field, on
+generated starts. Nothing past day 28 has been looked at so far.
+
+**Then: Nullkiller's armies by week** (run `nk-2026130201-B5-2096-d`; only if the check passes). The parent's
+checkpoint against Nullkiller on the fixed plan as in B5-2096-x, with `--day-lines` on the new runtime, 8 workers.
+
+- *Validity:* every planned game has its row, at most 2% failed, the battle report is valid.
+- *The same policy:* benchmark games are not reproducible game by game (of the first 101 games of temp1's `-t100`,
+  47 match B5-2096-x in last day, result and decisions; Nullkiller's side is not deterministic), so the run is
+  compared as a sample: no gate measure may differ from both B5-2096-x and temp1's `-t100` with p < 0.05.
+- *What it is for:* each side's whole and field army by week with the number of games that reached the week
+  (`day_curve.py`). It shows how Nullkiller's army grows past day 28, where the reference armies of a bonus through
+  the game have to come from. Later weeks describe only the games that lasted.

@@ -12,5 +12,6 @@ under the stage's name.
 | File | Stage | Journal entry |
 | --- | --- | --- |
 | `signal1.json` | A1: a value head that trains the trunk, and credit by game day | 2026-12-03, "The tree is to be carried out; A1 ..." |
+| `dayscheck.json` | A check, not an experiment of the tree: A1's first round replayed from the source with the bonus plan, on the runtime that writes a day line every day | 2026-12-03, "The every-day line in the real engine ..." |
 
 `signal1` was prepared by hand before `stage.py` existed; its file records the same configuration.
