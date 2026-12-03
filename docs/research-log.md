@@ -18730,3 +18730,82 @@ the log's rounding):
 
 If the draw gives no decided game, criterion 4 is not exercised and the check is repeated with the next seed. If 1,
 2, 3 or 5 fails, the cause is fixed before growth1 can start.
+
+### 2026-12-03 — `plancheck` observed: the plans are paid as written, and G's completion would swamp the arms with credit by game day; the completion amended before growth1 (observed; implemented; a rerun planned)
+
+**What ran** (23:26:40–23:29:31, launchd label `local.heroes.plancheck`; stage `claude-curriculum/stages/plancheck`,
+source `src-plancheck` at commit `3788406`, runtime `claude-nk-days-v1`, 8 slots beside A1). Arms PF (Fa's settings)
+and PG (GLa's) from B5L at 2096, one round of 12 games, seed 2026130481: eight games from generated starts and four
+from the others, none failed, 575,937 decisions, four optimizer steps in each arm. Evidence:
+`stages/plancheck/analysis/plan_paid_check.txt`, `same_games.txt`, `training_readout.txt`.
+
+**The five criteria: all met.**
+
+1. Both arms admitted 12 games, took four steps and passed the first-step check; the readout finds no problem.
+2. The same 12 job draws. In all 12 games status, reason, last day, outcomes, both armies on every day kept, event
+   tallies and trained decisions are identical; in one decided game the loser answered one decision more in one
+   arm (the race at a game's end that `dayscheck` described).
+3. Every trained seat's logged bonus equals the recomputation: 23 seats an arm (in a game won on day 1 one seat
+   never acted), largest difference 4.8e-7 and 5.0e-7. The largest sums paid are 1.497 of 1.5 and 3.95 of 3.95.
+4. The whole army would have paid 12 of PF's seats and 16 of PG's differently. In PG four winners were paid for
+   days their games did not reach (11.6 in all), and 13 of 23 seats had a field army on a bonus day after day 28.
+5. The start records name the plans as planned.
+
+**What it showed besides.**
+
+- The four decided games (days 1, 9, 50 and 93) paid their winners 3.95, 3.95, 3.88 and 3.80 in PG, against 0 to
+  1.48 in PF. *Correction to risk 4 of growth1's plan:* a completion is worth up to 3.95, not 2.45: a win before
+  day 7 completes all 52 days, the three early ones too.
+- The update's value readout: 89% of the squared normalized advantages of PG lie on decisions of won games, which
+  are 2% of the decisions; in PF 55%. KL after the four steps: 0.0002 in PG, 0.0018 in PF.
+- For comparison, A1's update records so far: 64% to 77% in Ba and Bb, 68% to 77% in La and Lb, on 6% to 20% of
+  the decisions.
+
+**Why.** With `--day-lambda 0.95` the update counts a reward n days ahead by 0.95^n. A weekly 0.05 then counts for
+0.116 in all from any decision, however many weeks are left. The completion paid those weeks' whole weights in one
+sum at the winner's last decision: up to 2.45 for the later weeks and 1.5 for the early days, about twenty times
+what holding out would have been credited. In the arms with the day credit, G would have paid for winning the
+practice games and for little else.
+
+**Without the day credit the completion does not crowd out the rest** (arithmetic on the 200 seats of `dayscheck`'s
+round, `analysis/alive-2026-12-03/plan_weight_share.py`; every decision given its seat's whole return, which
+understates the won games' share: it gives 46% where the update's own readout gives 76% for that batch).
+
+| Plan, whole-return credit | SD of returns | Share on seats that won | Share on generated-start seats that did not | Their own SD |
+| --- | --- | --- | --- | --- |
+| Whole army, days 7, 14, 28 (as now) | 0.55 | 46% | 53% | 0.41 |
+| F | 0.59 | 44% | 52% | 0.43 |
+| G as planned | 1.29 | 31% | 68% | 1.12 |
+| G without the completion | 1.09 | 8% | 91% | 1.12 |
+
+The later weeks spread the seats that did not win by more than the completion adds to those that did.
+
+**The amendment, before growth1's first game.** A winner's completion counts each unreached bonus day as the update
+would have counted it from the game's last day: its weight times (`day_discount` × `day_lambda`) to the power of the
+days ahead. The rule it serves is unchanged: winning is not worth less than holding out, in the terms the update
+credits either.
+
+- In Ga and Gb (`day_lambda` 1) nothing changes: the whole weights, as planned.
+- In GLa and GLb a completion is 0.80 for a win on day 1 and 0.65 on day 9 (planned: 3.95 and 3.45), and 0.12 to
+  0.15 from day 50 on (planned: 2.25 falling to 0.5).
+- F and FL have no completion, as planned. A win before day 28 still gives up the early days it did not reach in
+  them, as under the bonus on the whole army since update 2072; that is left as it is so that F stays the smallest
+  change.
+
+**Implemented and tested.** `heroes.parity.Plan.decay` and `bonuses(..., decay=)`; `Config.parity_plan()` sets it
+from the update's settings; the start record names `parity_complete_decay`. `tests/test_parity.py` and
+`tests/test_train.py` pay a decayed completion; `tests/test_experiment_reports.py` holds growth1's GL plan to 0.95
+and its G plan to 1. The recomputation script reads the decay from the start record. The suite passes: 207 tests.
+
+**The check again (`plancheck2`, planned).** `experiments/plancheck2.json`, prepared from the commit of this entry:
+the same 12 games (seed 2026130481), one arm for each cell of growth1: PF (Fa's settings), PL (FLa's), PN (Ga's),
+PG (GLa's). Criteria fixed before its first game:
+
+1. to 5. As for `plancheck`, with the decay in the recomputation: PN's winners are paid whole weights, PG's the
+   decayed ones, and the largest sum paid in PG is below 3.95.
+6. The four arms played the same games as each other and as `plancheck`'s arms (status, last day, outcomes, armies).
+7. PG's share of the squared normalized advantages on won games is at most PL's plus 0.10: the later weeks with
+   their completion no longer weigh the won games above what the day credit does by itself. PN's and PF's shares are
+   reported.
+
+If 7 fails, growth1 does not start before the cause is understood.

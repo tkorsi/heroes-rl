@@ -251,8 +251,9 @@ def main(argv=None):
                                  help="with --parity-bonus: the bonus days instead of 7, 14 and 28, ascending and "
                                       "comma separated; any other day needs an engine that can record every day")
             command.add_argument("--parity-complete", action="store_true",
-                                 help="with --parity-bonus: a seat that wins is paid the whole bonus of every bonus "
-                                      "day after the game's last, so that winning is never worth less than waiting")
+                                 help="with --parity-bonus: a seat that wins is paid the bonus of every bonus day "
+                                      "after the game's last, so that winning is never worth less than waiting; "
+                                      "with --day-lambda below 1, each of them times that factor per day ahead")
             command.add_argument("--parity-weights",
                                  help="in place of --parity-bonus: one weight for each bonus day, comma separated, "
                                       "so that days can pay differently (0: a day that pays nothing)")

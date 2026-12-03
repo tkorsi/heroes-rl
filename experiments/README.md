@@ -14,6 +14,7 @@ under the stage's name.
 | `signal1.json` | A1: a value head that trains the trunk, and credit by game day | 2026-12-03, "The tree is to be carried out; A1 ..." |
 | `dayscheck.json` | A check, not an experiment of the tree: A1's first round replayed from the source with the bonus plan, on the runtime that writes a day line every day | 2026-12-03, "The every-day line in the real engine ..." |
 | `plancheck.json` | A check, not an experiment of the tree: growth1's two bonus plans paid in the real engine, twelve games | 2026-12-03, "growth1 ..." |
+| `plancheck2.json` | The same check after the winner's completion was made to follow the arm's credit by game day: one arm for each cell of growth1, the same twelve games | 2026-12-03, "`plancheck` observed ..." |
 | `growth1.json` | A bonus on the army the heroes carry, in the first month (F) and through the game (G), with and without credit by game day; started if A1 does not adopt the trunk setting | 2026-12-03, "growth1 ..." |
 | `growth1t.json` | The same stage with `--value-trunk 1` in every arm; started instead if A1 adopts the trunk setting | 2026-12-03, "growth1 ..." |
 

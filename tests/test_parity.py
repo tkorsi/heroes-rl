@@ -47,6 +47,11 @@ def test_bonus_days_can_be_named_and_a_winner_is_paid_the_days_its_game_did_not_
     assert found == ((2, pytest.approx(0.1)), (4, pytest.approx(0.2)))  # day 30 was not reached: nothing
     won = parity.bonuses(days, measured, 0.2, (6000, 9000, 50000), (3, 9, 30), complete_after=10)
     assert won == (*found, (5, 0.2))  # the winner's last decision gets day 30's whole weight
+    # With credit by game day, the unreached day counts as the update would have counted it from the last day.
+    decayed = parity.bonuses(days, measured, 0.2, (6000, 9000, 50000), (3, 9, 30), complete_after=10, decay=0.9)
+    assert decayed[:2] == found and decayed[2] == (5, pytest.approx(0.2 * 0.9 ** 20))
+    assert parity.bonuses(days, measured, 0.2, (6000, 9000, 50000), (3, 9, 30), decay=0.9) == found  # not a winner
+    assert parity.bonuses(days, measured, 0.2, (6000, 9000, 50000), (3, 9, 30), complete_after=10, decay=0.0)[2] == (5, 0.0)
     # A day the game reached pays what was measured, also for a winner; a day without a figure pays nothing.
     assert parity.bonuses(days, {3: [None, 1]}, 0.2, (6000, 9000, 50000), (3, 9, 30), complete_after=10) == ((5, 0.2),)
     with pytest.raises(ValueError, match="reference army"):
@@ -86,7 +91,11 @@ def test_bonus_days_can_have_weights_of_their_own():
         with pytest.raises(ValueError, match="weight of zero or more"):
             parity.bonuses(days, measured, bad, (4000,) * 4, (7, 14, 21, 28))
     plan = parity.Plan(0.5, (1, 2, 3, 4), (7, 14, 21, 28), every_day=True, weights=(0.5, 0.0, 0.1, 0.05))
-    assert plan.day_weights() == (0.5, 0.0, 0.1, 0.05)
+    assert plan.day_weights() == (0.5, 0.0, 0.1, 0.05) and plan.decay == 1.0
+    assert parity.Plan(0.2, (1, 2, 3), complete=True, decay=0.95).decay == 0.95
+    for bad in (-0.1, 1.5):
+        with pytest.raises(ValueError, match="decay"):
+            parity.Plan(0.2, (1, 2, 3), decay=bad)
     assert parity.Plan(0.2, (1, 2, 3)).day_weights() == (0.2, 0.2, 0.2)
     for bad in ((0.5, 0.1), (0, 0, 0, 0), (0.5, -1, 0, 0), (0.5, math.nan, 0, 0)):
         with pytest.raises(ValueError, match="Bonus weights"):

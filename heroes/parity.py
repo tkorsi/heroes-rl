@@ -12,7 +12,12 @@ never shown any of it.
 
 A ``Plan`` names the bonus days, which need not be the engine's three (journal, 2026-12-03). With bonus days through
 the whole game, a seat that ends the game early by winning would give up the days it did not reach; ``complete``
-pays a winner the whole weight of each of them, so that winning is never worth less than holding out. Its
+pays a winner the whole weight of each of them, so that winning is never worth less than holding out. With credit
+by game day (``PPOConfig.day_lambda`` below 1) the update counts a reward ``n`` days ahead by ``day_lambda ** n``;
+weekly bonuses then count for little a month ahead, and their whole weights in one sum at a game's last decision
+would outweigh everything else a batch holds (journal, 2026-12-03, ``plancheck``). ``decay`` therefore makes the
+completion count each unreached day as the update would have from the game's last day: its weight times
+``decay ** (days ahead)``. Its
 ``measure`` is what the bonus reads: the "whole" army, or the "field" army alone, the heroes' total strengths
 without the towns' garrisons. Troops left at home then earn nothing, and a hero lost with its army costs the bonus.
 Its ``weights`` give each bonus day a weight of its own in place of the one ``weight``, so that the early days can
@@ -39,10 +44,13 @@ class Plan:
     every_day: bool = False  # the engine wrote a line every day (Engine.day_lines)
     measure: str = "whole"  # the army the bonus reads: "whole", or "field" for the heroes' alone
     weights: tuple = ()  # one weight per bonus day in place of ``weight``; empty: ``weight`` on every day
+    decay: float = 1.0  # a winner's completion counts a bonus day ``n`` days after the game's last by ``decay ** n``
 
     def __post_init__(self):
         if self.measure not in MEASURES:
             raise ValueError(f"The bonus reads one of {tuple(MEASURES)}")
+        if not 0 <= self.decay <= 1:
+            raise ValueError("A completion's decay by day is between 0 and 1")
         if self.weights and (len(self.weights) != len(tuple(self.days)) or not any(self.weights) or any(
                 not (math.isfinite(weight) and weight >= 0) for weight in self.weights)):
             raise ValueError("Bonus weights are one number of zero or more for each bonus day, not all zero")
@@ -105,14 +113,15 @@ def read(directory, player, days=DAYS, measure="whole"):
     return found
 
 
-def bonuses(days, measured, weight, scales, bonus_days=DAYS, complete_after=None):
+def bonuses(days, measured, weight, scales, bonus_days=DAYS, complete_after=None, decay=1.0):
     """``((decision index, bonus), ...)`` for a trajectory whose decisions fall on game ``days``.
 
     Each bonus day's bonus, ``weight × min(1, own / scale)``, goes to the trajectory's first decision on or after
     that day, or to its last decision when it has none so late. A day without a measurement or a figure gives none.
     ``weight`` is one number for every bonus day, or one number per bonus day; a day whose weight is 0 pays nothing.
     ``complete_after`` is the last day of a game this seat won, else None: every bonus day after it then pays its
-    whole weight at the seat's last decision.
+    weight at the seat's last decision, times ``decay`` for each day it lies after that last day (1: the whole
+    weight).
     """
     weights = tuple(weight) if isinstance(weight, (tuple, list)) else (weight,) * len(bonus_days)
     if not any(weights) or not days:
@@ -126,7 +135,7 @@ def bonuses(days, measured, weight, scales, bonus_days=DAYS, complete_after=None
         if not day_weight:
             continue
         if complete_after is not None and day > complete_after:
-            found.append((len(days) - 1, float(day_weight)))
+            found.append((len(days) - 1, float(day_weight) * decay ** (day - complete_after)))
             continue
         own = (measured.get(day) or (None,))[0]
         if own is None:

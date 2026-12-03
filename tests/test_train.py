@@ -462,6 +462,7 @@ def test_bonus_days_through_the_game_need_a_line_for_every_day_and_complete_for_
     start = records[0]
     assert (start["parity_days"], start["parity_scales"], start["parity_complete"], start["day_lines"]) == (
         [3, 7, 21], [2800, 3600, 9000], True, True)
+    assert start["parity_complete_decay"] == 1.0
     games = [record for record in records if record["event"] == "game"]
     assert len(games) == 2 and any(record["event"] == "update" for record in records)
     for game in games:
@@ -480,6 +481,17 @@ def test_bonus_days_through_the_game_need_a_line_for_every_day_and_complete_for_
     for game in (record for record in records if record["event"] == "game"):
         assert game["parity_bonuses"]["red"] == pytest.approx(0.4 * 1400 / 2800, abs=1e-5)
         assert game["parity_bonuses"]["blue"] == pytest.approx(0.4 * 1350 / 2800 + 0.1, abs=1e-5)
+    # With credit by game day the winner's unreached day counts as the update would have counted it from the game's
+    # last day: day 21 is six days after day 15.
+    credited = list(arguments)
+    credited[credited.index(str(tmp_path / "state"))] = str(tmp_path / "credited")
+    main([*credited, "--day-lambda", "0.9"])
+    records = [json.loads(line) for line in (tmp_path / "credited" / "log.jsonl").read_text().splitlines()]
+    assert records[0]["parity_complete_decay"] == pytest.approx(0.9)
+    for game in (record for record in records if record["event"] == "game"):
+        assert game["parity_bonuses"]["red"] == pytest.approx(0.2 * 1400 / 2800 + 0.2 * 1800 / 3600, abs=1e-5)
+        assert game["parity_bonuses"]["blue"] == pytest.approx(0.2 * 1350 / 2800 + 0.2 * 1950 / 3600 + 0.2 * 0.9 ** 6,
+                                                               abs=1e-5)
     for bad in (["--parity-days", "7,14,28"], ["--parity-complete"],
                 ["--parity-bonus", "0.2", "--parity-weights", "0.1,0.1,0.1", "--parity-scales", "1,2,3"],
                 ["--parity-weights", "0.1,0.1", "--parity-scales", "1,2,3"],

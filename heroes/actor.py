@@ -348,7 +348,8 @@ def _add_parity(game, directory, plan):
             won = (plan.complete and game.status == "completed" and game.outcomes is not None
                    and game.outcomes[player] == "win")
             trajectory.bonuses = parity.bonuses(trajectory.days, measured[player], plan.day_weights(), plan.scales,
-                                                plan.days, complete_after=game.day if won else None)
+                                                plan.days, complete_after=game.day if won else None,
+                                                decay=plan.decay)
 
 
 def _play(env, model, job, directory, *, guard, on_progress=None, both_seats=False, record=False):

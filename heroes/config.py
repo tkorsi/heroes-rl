@@ -104,7 +104,9 @@ class Config:
     # The bonus days, when they are not the engine's three (journal, 2026-12-03), with one scale each. Any other
     # day needs ``day_lines``: the record's line at the start of every day (Engine.day_lines), of which the log
     # then also keeps each week's. With ``parity_complete`` a seat that wins is paid the whole bonus of every
-    # bonus day its game did not reach, so that winning early is never worth less than holding out.
+    # bonus day its game did not reach, so that winning early is never worth less than holding out. With credit by
+    # game day (``ppo.day_lambda`` or ``ppo.day_discount`` below 1) each of those days counts as the update would
+    # have counted it from the game's last day, its weight times their product per day ahead (``Plan.decay``).
     parity_days: tuple = (7, 14, 28)
     parity_complete: bool = False
     day_lines: bool = False
@@ -148,4 +150,5 @@ class Config:
         if not self.battle_record:
             return None
         return Plan(self.parity_bonus, tuple(self.parity_scales), tuple(self.parity_days), self.parity_complete,
-                    self.day_lines, self.parity_measure, tuple(self.parity_weights))
+                    self.day_lines, self.parity_measure, tuple(self.parity_weights),
+                    self.ppo.day_discount * self.ppo.day_lambda)

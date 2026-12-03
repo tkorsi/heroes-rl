@@ -458,6 +458,9 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert (field.measure, field.days, field.day_weights(), field.scales, field.complete, field.every_day) == (
         "field", (7, 14, 28), (0.5, 0.5, 0.5), base.scales, False, True)
     assert later.measure == "field" and later.complete and later.every_day and later.days == tuple(range(7, 365, 7))
+    # A winner's completion counts an unreached day as the arm's credit by game day would have.
+    assert later.decay == 0.95 and plans[("growth1", "Ga")].decay == 1.0
+    assert plans[("growth1", "Ga")] == type(later)(**{**later.__dict__, "decay": 1.0})
     weights = dict(zip(later.days, later.day_weights()))
     scales = dict(zip(later.days, later.scales))
     assert all(weights[day] == (0.5 if day in (7, 14, 28) else 0.05) for day in later.days)

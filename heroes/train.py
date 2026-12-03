@@ -757,6 +757,7 @@ def _train(config, games, update_policy, fresh, out, seed=None):
               stack_sizes=config.stack_sizes,
               parity_bonus=config.parity_bonus, parity_scales=list(config.parity_scales),
               parity_days=list(config.parity_days), parity_complete=config.parity_complete, day_lines=config.day_lines,
+              parity_complete_decay=config.ppo.day_discount * config.ppo.day_lambda,
               parity_measure=config.parity_measure, parity_weights=list(config.parity_weights),
               defeat_penalty=config.defeat_penalty, defeat_limit=config.defeat_limit,
               **({} if starts is None else {"starts": starts.shares(), "starts_file": str(config.starts)}))
