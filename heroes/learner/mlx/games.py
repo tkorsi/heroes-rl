@@ -333,6 +333,7 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None, 
     weighted = [0.0] * 4
     count_seen = completed = 0
     history, stopped = [], False
+    clip_groups = [] if config.clip_apart else None  # per step, the two groups' gradient norms
     planner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ppo-plans",
                                  initializer=priority.update_thread)
     try:
@@ -468,7 +469,8 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None, 
                 ordered = [name for name in names if name in active]
                 backend._check_active(ordered)
                 norm = mx.sqrt(sum(mx.sum(gradients[name] ** 2) for name in ordered))
-                mx.eval(norm, sums, differences or [])
+                apart = backend.group_norms(gradients, ordered)
+                mx.eval(norm, sums, differences or [], apart or [])
                 if not backend.finite([norm, *sums]):
                     raise FloatingPointError("Nonfinite MLX PPO loss, predictions or gradient norm")
                 if differences is not None:
@@ -488,11 +490,13 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None, 
                                          f"{backend.initial_check}")
                 measured = [float(item.item()) for item in sums]
                 history.append([samples, *(value / samples for value in measured), float(norm.item())])
+                if apart is not None:
+                    clip_groups.append([float(value.item()) for value in apart])
                 if moved_enough(config, completed, recent_kl(history, batch.samples), selected is minibatches[0]):
                     # The policy has moved as far as it may: this epoch and the rest are not taken.
                     stopped = True
                     break
-                backend.apply(gradients, ordered, norm)
+                backend.apply(gradients, ordered, norm, apart)
                 seconds["step"] += time.perf_counter() - stamp
                 for index in range(4):
                     weighted[index] += measured[index]
@@ -527,7 +531,7 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None, 
         "window_passes": seconds["windows"], "optimizer_steps": seconds["step"], "cpu_restore": restored - updated,
         "state_validation": validation_seconds, "cleanup": finished - restored,
         "full_update": finished - started,
-    }, initial_check=initial_check, steps=history,
+    }, initial_check=initial_check, steps=history, clip_groups=clip_groups,
         imitation=None if not taught else {"lambda": imitation, "examples": len(teacher),
                                            "labels": sum(len(example.decisions) for example in teacher),
                                            "steps": imitation_steps})

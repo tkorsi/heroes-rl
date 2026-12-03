@@ -49,7 +49,7 @@ import sys
 SEATS = ("red", "blue")
 DAYS = ("7", "14", "28")
 COLUMNS = ("Q", "army7", "army14", "army28", "field7", "field14", "field28", "heroes_lost", "fights", "fights_lost",
-           "never_recruited", "decided", "day_limit", "days", "saw_town", "kl", "explained")
+           "never_recruited", "decided", "day_limit", "days", "saw_town", "kl", "explained", "policy_step")
 
 
 def load(path):
@@ -73,11 +73,26 @@ def mean(values):
     return statistics.fmean(values) if values else None
 
 
-def round_metrics(games, update, prefix, yardstick=None):
+def step_scales(update, limit):
+    """By what the gradient clip scaled the steps of ``update``, whose gradient norm is held to ``limit``: the
+    mean factor on the policy's parameters (every one but the value head's) and on the value head's, and the share
+    of steps that scaled the policy's down. One norm over all gives both the same factor; with the update's
+    ``clip_groups`` each group has its own. Empty without the steps' norms."""
+    steps = (update or {}).get("steps") or []
+    if not steps or not limit:
+        return {}
+    norms = update.get("clip_groups") or [[step[-1], step[-1]] for step in steps]
+    factors = [[min(1.0, limit / (norm + 1e-6)) for norm in pair] for pair in norms]
+    return {"policy_step": mean(pair[0] for pair in factors), "value_step": mean(pair[1] for pair in factors),
+            "policy_clipped": mean(pair[0] < 1 for pair in factors)}
+
+
+def round_metrics(games, update, prefix, yardstick=None, limit=None):
     """One round of one arm: what its admitted games from ``prefix`` starts show, and its update's own figures.
 
     ``yardstick`` is None for ``Q`` as paid, or ``(weight, scales)`` or ``(weight, scales, measure)`` for ``Q`` from
-    the logged armies of days 7, 14 and 28, the same for every arm; the measure is "whole" or "field"."""
+    the logged armies of days 7, 14 and 28, the same for every arm; the measure is "whole" or "field". ``limit`` is
+    the arm's gradient-norm limit, for ``step_scales``."""
     yard_key = {"whole": "parity", "field": "field"}[yardstick[2] if yardstick and len(yardstick) > 2 else "whole"]
     admitted = [game for game in games if game.get("status") != "failed"]
     chosen = [game for game in admitted if (game.get("start") or "").startswith(prefix)]
@@ -126,6 +141,7 @@ def round_metrics(games, update, prefix, yardstick=None):
         for name in ("explained", "explained_to_day_14", "explained_to_day_28", "first_value_sd", "weight_to_day_28",
                      "decisions_to_day_28", "weight_in_wins", "weight_late_in_draws", "decisions_late_in_draws"):
             row[name] = readout.get(name)
+        row.update(step_scales(update, limit))
     return row
 
 
@@ -278,8 +294,9 @@ def main(arguments=None):
                              options.failed_allowed)
         problems.extend(found)
         notes.extend(noted)
+        limit = ((starts[-1] if starts else {}).get("ppo") or {}).get("max_grad_norm")
         arms[arm] = {number - options.parent_updates: round_metrics(games.get(number, []), update, options.starts,
-                                                                    yardstick)
+                                                                    yardstick, limit)
                      for number, update in sorted(updates.items())}
         seeds[arm] = {start["progress"]["updates"] + 1 - options.parent_updates: start.get("seed") for start in starts
                       if "progress" in start}
@@ -303,7 +320,7 @@ def main(arguments=None):
     for arm, rows in arms.items():
         ppo = kinds[arm].get("ppo") or {}
         print(f"{arm}: value_trunk {ppo.get('value_trunk')} day_lambda {ppo.get('day_lambda')} learning_rate "
-              f"{ppo.get('learning_rate')} | guard {kinds[arm].get('guard')} | seeds "
+              f"{ppo.get('learning_rate')} clip_apart {bool(ppo.get('clip_apart'))} | guard {kinds[arm].get('guard')} | seeds "
               f"{min(seeds[arm].values(), default='-')}-{max(seeds[arm].values(), default='-')}")
         print("  round seats      Q   army 7     14     28  never rec. decided  day365   days  saw town       KL steps "
               "v.loss  expl.  w<=28  w late draws")
@@ -314,11 +331,14 @@ def main(arguments=None):
                   f"{show(row['saw_town'], '9.1%')} {show(row.get('kl'), '8.5f')} {show(row.get('steps'), '5d')} "
                   f"{show(row.get('value_loss'), '6.4f')} {show(row.get('explained'), '6.3f')} "
                   f"{show(row.get('weight_to_day_28'), '6.3f')} {show(row.get('weight_late_in_draws'), '6.3f')}")
-        print("  round  heroes lost  neutral fights    lost   field 7     14     28")
+        # The last three: the mean factor by which the gradient clip scaled the steps' policy part and their value
+        # head's, and the share of steps that scaled the policy's down (``step_scales``).
+        print("  round  heroes lost  neutral fights    lost   field 7     14     28  policy step  value step  clipped")
         for r, row in rows.items():
             print(f"  {r:5d} {show(row['heroes_lost'], '12.1f')} {show(row['fights'], '15.1f')} "
                   f"{show(row['fights_lost'], '7.1%')} {show(row['field7'], '9.0f')} {show(row['field14'], '6.0f')} "
-                  f"{show(row['field28'], '6.0f')}")
+                  f"{show(row['field28'], '6.0f')} {show(row.get('policy_step'), '12.2f')} "
+                  f"{show(row.get('value_step'), '11.2f')} {show(row.get('policy_clipped'), '8.0%')}")
         a, b = over(rows, early, "Q"), over(rows, late, "Q")
         print(f"  Q over rounds {options.early}: {show(a, '.3f')}; over rounds {options.late}: {show(b, '.3f')}; rise "
               f"{show(None if a is None or b is None else b - a, '+.3f')}")

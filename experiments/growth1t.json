@@ -1,6 +1,6 @@
 {
  "name": "growth1t",
- "note": "The bonus on the field army (F) and the same with the later weeks and a winner's completion (G), each with and without credit by game day (L), two replicates on A1's seeds, from A1's parent. With --value-trunk 1: prepared if A1 adopts the trunk setting. Journal, 2026-12-03, 'growth1 ...'.",
+ "note": "The bonus on the field army (F) and the same with the later weeks and a winner's completion (G), each with and without credit by game day (L), two replicates on A1's seeds, from A1's parent. With --value-trunk 1 and one gradient norm over all parameters, as in A1's arms with the trunk: prepared if A1 adopts the trunk setting. Journal, 2026-12-03, 'growth1 ...', and 2026-12-04, 'The gradient clip ...'.",
  "parent": {"state": "stages/long1/arms/B5L", "updates": 2096},
  "rounds": 12,
  "games": 100,

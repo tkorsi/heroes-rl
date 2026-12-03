@@ -1,11 +1,11 @@
 {
  "name": "growth1",
- "note": "The bonus on the field army (F) and the same with the later weeks and a winner's completion (G), each with and without credit by game day (L), two replicates on A1's seeds, from A1's parent. With the long1 value head: prepared unless A1 adopts the trunk setting. Journal, 2026-12-03, 'growth1 ...'.",
+ "note": "The bonus on the field army (F) and the same with the later weeks and a winner's completion (G), each with and without credit by game day (L), two replicates on A1's seeds, from A1's parent. With the long1 value head, and the value head's gradient clipped apart from the policy's (--clip-apart) in every arm: prepared unless A1 adopts the trunk setting. Journal, 2026-12-03, 'growth1 ...', and 2026-12-04, 'The gradient clip ...'.",
  "parent": {"state": "stages/long1/arms/B5L", "updates": 2096},
  "rounds": 12,
  "games": 100,
  "seed_base": 2026130400,
- "common": "--seat-relative --both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3 --target-kl 0.02 --win-discount 0.97 --starts {curriculum}/maps/parity1/train-mix.json --stack-sizes --vcmi {artifacts}/runtime/claude-nk-days-v1/bin/vcmiclient --reorders 2 --useful-windows --day-lines",
+ "common": "--seat-relative --both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3 --target-kl 0.02 --win-discount 0.97 --starts {curriculum}/maps/parity1/train-mix.json --stack-sizes --vcmi {artifacts}/runtime/claude-nk-days-v1/bin/vcmiclient --reorders 2 --useful-windows --day-lines --clip-apart",
  "environment": {"HEROES_SEGMENT_WINDOWS": "512", "PYTHONPATH": "{artifacts}/perf-opt-mq0j5t/pydeps"},
  "vcmi": "{artifacts}/runtime/claude-nk-days-v1/bin/vcmiclient",
  "arms": [

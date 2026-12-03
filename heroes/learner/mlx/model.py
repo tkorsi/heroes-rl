@@ -13,6 +13,8 @@ import time
 PREFIX_CONSTANT_CACHE_BYTES = 4 * 1024**3
 INITIAL_LOG_PROBABILITY_LIMIT = 0.02
 INITIAL_VALUE_LIMIT = 0.002
+# The value head's parameters: one linear layer on the decision's state (``MLXModel.score``).
+VALUE_HEAD = ("value.weight", "value.bias")
 
 
 def plan_bytes(host):
@@ -341,15 +343,27 @@ class MLXBackend(MLXModel):
         if not self.initial_check["passed"]:
             raise ValueError("Initial MLX prediction sanity limits exceeded; no optimizer step performed")
 
-    def apply(self, gradients, active, norm):
-        """One Adam step on the ``active`` parameters, their gradients clipped to the configured norm."""
+    def group_norms(self, gradients, active):
+        """With ``clip_apart``: the gradient's norm over the ``active`` parameters outside the value head, and over
+        the value head's. None without it."""
+        if not self.config.get("clip_apart"):
+            return None
         mx = self.mx
-        scale = mx.minimum(1.0, self.config["max_grad_norm"] / (norm + 1e-6))
+        return [mx.sqrt(sum((mx.sum(gradients[name] ** 2) for name in active if (name in VALUE_HEAD) is head),
+                            start=mx.zeros(()))) for head in (False, True)]
+
+    def apply(self, gradients, active, norm, apart=None):
+        """One Adam step on the ``active`` parameters, their gradients clipped to the configured norm: all of them
+        by ``norm``, their norm together, or, given ``apart`` (``group_norms``), the value head's by its own norm
+        and the others' by theirs."""
+        mx = self.mx
+        limit = self.config["max_grad_norm"]
+        scales = [mx.minimum(1.0, limit / (value + 1e-6)) for value in ((norm, norm) if apart is None else apart)]
         beta1, beta2 = self.adam_config["betas"]
         lr, epsilon = self.adam_config["lr"], self.adam_config["eps"]
         updated = dict(self.p)
         for name in active:
-            gradient, state = gradients[name] * scale, self.adam[name]
+            gradient, state = gradients[name] * scales[name in VALUE_HEAD], self.adam[name]
             number = state["step"] + 1
             m = beta1 * state["exp_avg"] + (1 - beta1) * gradient
             v = beta2 * state["exp_avg_sq"] + (1 - beta2) * gradient**2
@@ -395,5 +409,5 @@ class MLXBackend(MLXModel):
             raise FloatingPointError("Nonfinite MLX PPO loss, predictions or gradient norm")
         if self.initial_check is None:
             self.check_initial(values[-2] - targets[0], values[-1] - targets[1])
-        self.apply(gradients, active, norm)
+        self.apply(gradients, active, norm, self.group_norms(gradients, active))
         return [float(value.item()) for value in values[1:5]], int(values[-2].size)

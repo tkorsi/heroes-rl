@@ -99,6 +99,47 @@ def test_whole_game_steps_do_not_depend_on_the_windows_per_pass(play_fake, monke
     assert games.SEGMENT_WINDOWS == 256
 
 
+def _clipped_norms(model, optimizer):
+    """After a new Adam's first step: the norm of the gradient it was given over every parameter but the value
+    head's, and over the value head's. That step leaves (1 - beta2) * gradient ** 2 as each second moment."""
+    head = {id(parameter) for parameter in model.value.parameters()}
+    squares = [0.0, 0.0]
+    for parameter, state in optimizer.state.items():
+        squares[id(parameter) in head] += state["exp_avg_sq"].double().sum().item() / (1 - 0.999)
+    return [square ** 0.5 for square in squares]
+
+
+def test_the_value_head_can_be_clipped_apart_from_the_rest(play_fake):
+    from heroes.learner.mlx.update import update as mlx_update
+    pairs = [_pair(play_fake, learner=0, days=9, winner=0), _pair(play_fake, learner=1, days=7, winner=1)]
+    limit = 1e-3  # far below either group's gradient, so that every step is clipped
+    seen = {}
+    for apart in (False, True):
+        config = PPOConfig(decisions_per_window=2, games_per_minibatch=0, max_grad_norm=limit, clip_apart=apart)
+        for name, update, trajectories in (("mlx", mlx_update, [compiled for _, compiled in pairs]),
+                                           ("torch", reference_update, [typed for typed, _ in pairs])):
+            twin, optimizer = _copy(play_fake.model)
+            report = update(twin, optimizer, trajectories, config=config, generator=torch.Generator().manual_seed(0))
+            assert report.optimizer_steps == 1
+            seen[name, apart] = _clipped_norms(twin, optimizer), report
+    (together, report), (parted, parted_report) = seen["mlx", False], seen["mlx", True]
+    # The step's games, its losses and its gradient before clipping are the same either way.
+    assert parted_report.steps[0] == pytest.approx(report.steps[0], rel=1e-5)
+    (rest, head), = parted_report.clip_groups
+    assert report.clip_groups is None and min(rest, head) > 20 * limit
+    assert (rest ** 2 + head ** 2) ** 0.5 == pytest.approx(report.steps[0][-1], rel=1e-4)
+    # One norm over all: the two groups keep their proportion and share the limit.
+    assert sum(value ** 2 for value in together) ** 0.5 == pytest.approx(limit, rel=1e-3)
+    assert together[1] / together[0] == pytest.approx(head / rest, rel=1e-3)
+    # Apart: each group is brought to the limit by its own norm.
+    assert parted == pytest.approx([limit, limit], rel=1e-3)
+    # The torch reference clips the same groups.
+    for apart in (False, True):
+        assert seen["torch", apart][0] == pytest.approx(seen["mlx", apart][0], rel=2e-2)
+    with pytest.raises(ValueError):
+        PPOConfig(clip_apart=1)
+
+
 def test_a_plans_gpu_bytes_count_every_array_and_no_cpu_sequence(play_fake):
     import numpy as np
     from heroes.learner.mlx.model import plan_bytes

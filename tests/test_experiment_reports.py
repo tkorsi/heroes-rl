@@ -148,6 +148,23 @@ def test_a_failed_game_that_was_replaced_is_a_note_within_the_allowance(tmp_path
     assert "A and T round 1: the same seed and other job draws" in capsys.readouterr().out
 
 
+def test_the_readout_gives_the_factors_by_which_the_clip_scaled_the_steps():
+    import training_readout
+
+    # One norm over all: the policy's part of a step is scaled with the value head's.
+    together = {"steps": [[10, 0.0, 0.1, 0.0, 0.0, 0.25], [10, 0.0, 0.1, 0.0, 0.0, 2.0]]}
+    scales = training_readout.step_scales(together, 0.5)
+    assert scales["policy_step"] == scales["value_step"] and abs(scales["policy_step"] - (1 + 0.25) / 2) < 1e-6
+    assert scales["policy_clipped"] == 0.5
+    # Apart: each group by its own norm, [every parameter but the value head's, the value head's].
+    apart = dict(together, clip_groups=[[0.1, 0.23], [0.4, 1.96]])
+    scales = training_readout.step_scales(apart, 0.5)
+    assert scales["policy_step"] == 1.0 and scales["policy_clipped"] == 0.0
+    assert abs(scales["value_step"] - (1 + 0.5 / 1.96) / 2) < 1e-6
+    assert training_readout.step_scales({}, 0.5) == {} and training_readout.step_scales(together, None) == {}
+    assert "policy_step" in training_readout.COLUMNS  # a contrast shows what the clip did to each side
+
+
 def test_a_yardstick_reads_every_arm_by_the_same_armies_and_other_start_mixes_draw_other_games(tmp_path, capsys):
     import training_readout
 
@@ -442,7 +459,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     seen = []
     monkeypatch.setattr(heroes.train, "train", lambda config, games, **options: seen.append((config, games, options)))
     artifacts = tmp_path / "artifacts"
-    plans, trunks = {}, {}
+    plans, trunks, aparts = {}, {}, {}
     for path in sorted((REPOSITORY / "experiments").glob("*.json")):
         spec = stage.read_spec(path, artifacts, artifacts / "claude-curriculum")
         for arm in spec["arms"]:
@@ -451,6 +468,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
             config = seen[-1][0]
             plans[(spec["name"], arm["name"])] = config.parity_plan()
             trunks[(spec["name"], arm["name"])] = config.ppo.value_trunk
+            aparts[(spec["name"], arm["name"])] = config.ppo.clip_apart
             assert config.battle_record and config.parity_plan().day_weights()
     later, field, base = plans[("growth1", "GLa")], plans[("growth1", "Fb")], plans[("signal1", "Ba")]
     assert (base.measure, base.days, base.day_weights(), base.complete, base.every_day) == (
@@ -469,3 +487,8 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert plans[("growth1t", "GLa")] == later
     assert {trunks[(name, arm)] for name, arm in trunks if name == "growth1t"} == {1.0}
     assert {trunks[(name, arm)] for name, arm in trunks if name == "growth1"} == {0.0}
+    # The value head is clipped apart from the policy in growth1's arms; A1's arms and growth1t's keep one norm.
+    assert {name for (name, arm), apart in aparts.items() if apart and not name.startswith("plancheck")} == {"growth1"}
+    assert all(aparts[("growth1", arm)] for name, arm in aparts if name == "growth1")
+    assert {arm for (name, arm), apart in aparts.items() if apart and name == "plancheck3"} == {"PFs", "PNs", "PFu", "PNu"}
+    assert (trunks[("plancheck3", "PNt")], trunks[("plancheck3", "PNu")], trunks[("plancheck3", "PNs")]) == (1.0, 1.0, 0.0)

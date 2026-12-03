@@ -142,6 +142,25 @@ def test_the_day_discount_reaches_the_update_and_the_log(config):
         assert refused.value.code == 2
 
 
+def test_clipping_the_value_head_apart_reaches_the_update_and_the_log(config):
+    mx = pytest.importorskip("mlx.core")
+    if not mx.metal.is_available():
+        pytest.skip("the MLX update needs an Apple GPU")
+    arguments = ["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--games-per-minibatch", "1",
+                 "--legacy", str(config.legacy), "--vcmi", str(config.vcmi), "--game-data", str(config.game_data),
+                 "--backend", "mlx"]
+    main([*arguments, "--state", str(config.state)])
+    apart = replace(config, state=config.state.with_name("apart"))
+    main([*arguments, "--clip-apart", "--state", str(apart.state)])
+    plain, parted = _log(config), _log(apart)
+    assert (plain[0]["ppo"]["clip_apart"], parted[0]["ppo"]["clip_apart"]) == (False, True)
+    plain, parted = (next(record for record in records if record["event"] == "update") for records in (plain, parted))
+    assert "clip_groups" not in plain and len(parted["clip_groups"]) == len(parted["steps"]) == 2
+    # These scripted games leave the policy one choice a decision, so only the value head has a gradient.
+    for (rest, head), step in zip(parted["clip_groups"], parted["steps"]):
+        assert rest >= 0 and head > 0 and (rest ** 2 + head ** 2) ** 0.5 == pytest.approx(step[-1], rel=1e-4)
+
+
 def test_mirror_blue_reaches_the_engine_and_the_log(config):
     from pathlib import Path
     from heroes.engine import process

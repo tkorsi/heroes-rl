@@ -825,6 +825,8 @@ def _train(config, games, update_policy, fresh, out, seed=None):
             del examples
             if getattr(report, "imitation", None) is not None:
                 audit["imitation"] = report.imitation
+            if getattr(report, "clip_groups", None) is not None:
+                audit["clip_groups"] = report.clip_groups
             del trajectories
             updated = time.monotonic()
             audit.update(weights_after=weights_sha256(state.model), adam_steps_after=_adam_steps(state.optimizer),

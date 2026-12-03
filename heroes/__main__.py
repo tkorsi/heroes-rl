@@ -98,6 +98,8 @@ def _config(arguments):
                                                          "games_per_minibatch", "epochs", "target_kl", "value_trunk", "momentum",
                                                          "gae_lambda", "day_discount", "day_lambda", "win_discount")
            if getattr(arguments, name, None) is not None}
+    if getattr(arguments, "clip_apart", False):
+        ppo["clip_apart"] = True
     windows = any(name.startswith("windows_") for name in ppo)
     if windows and any(name in ppo for name in ("games_per_minibatch", "target_kl")):
         raise ValueError("An update takes windows or whole games per step, not both")
@@ -172,6 +174,10 @@ def main(argv=None):
                                  help="share of the value loss's gradient that reaches the network the policy "
                                       "reads, 0 to 1 (default 0 by whole games: the value loss trains the value "
                                       "head alone; 1 by windows)")
+            command.add_argument("--clip-apart", action="store_true",
+                                 help="clip the value head's gradient by its own norm and every other parameter's "
+                                      "by theirs, instead of all by one norm: a value head far from its targets "
+                                      "then no longer scales the policy's step down (by whole games)")
             command.add_argument("--new-optimizer", action="store_true",
                                  help="start this run's updates with a new Adam optimizer, not the checkpoint's: "
                                       "for the first run after the update's settings changed (later runs "

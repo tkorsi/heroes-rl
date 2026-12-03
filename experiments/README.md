@@ -15,7 +15,8 @@ under the stage's name.
 | `dayscheck.json` | A check, not an experiment of the tree: A1's first round replayed from the source with the bonus plan, on the runtime that writes a day line every day | 2026-12-03, "The every-day line in the real engine ..." |
 | `plancheck.json` | A check, not an experiment of the tree: growth1's two bonus plans paid in the real engine, twelve games | 2026-12-03, "growth1 ..." |
 | `plancheck2.json` | The same check after the winner's completion was made to follow the arm's credit by game day: one arm for each cell of growth1, the same twelve games | 2026-12-03, "`plancheck` observed ..." |
-| `growth1.json` | A bonus on the army the heroes carry, in the first month (F) and through the game (G), with and without credit by game day; started if A1 does not adopt the trunk setting | 2026-12-03, "growth1 ..." |
-| `growth1t.json` | The same stage with `--value-trunk 1` in every arm; started instead if A1 adopts the trunk setting | 2026-12-03, "growth1 ..." |
+| `plancheck3.json` | The same twelve games for the update's gradient clip: the value head clipped apart from the policy (`--clip-apart`), the trunk setting, and both | 2026-12-04, "The gradient clip ..." |
+| `growth1.json` | A bonus on the army the heroes carry, in the first month (F) and through the game (G), with and without credit by game day, every arm with `--clip-apart`; started if A1 does not adopt the trunk setting | 2026-12-03, "growth1 ...", and 2026-12-04, "The gradient clip ..." |
+| `growth1t.json` | The same stage with `--value-trunk 1` in every arm and one gradient norm over all, as A1's arms with the trunk; started instead if A1 adopts the trunk setting | 2026-12-03, "growth1 ...", and 2026-12-04, "The gradient clip ..." |
 
 `signal1` was prepared by hand before `stage.py` existed; its file records the same configuration.

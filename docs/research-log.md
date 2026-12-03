@@ -18809,3 +18809,140 @@ PG (GLa's). Criteria fixed before its first game:
    reported.
 
 If 7 fails, growth1 does not start before the cause is understood.
+
+### 2026-12-03 — `plancheck2` observed: the amended plans are paid as written and the won games weigh as before; every step of G without the day credit is scaled down by the gradient clip (observed)
+
+**What ran** (23:41:26–23:46:37, launchd label `local.heroes.plancheck2`; stage `claude-curriculum/stages/plancheck2`,
+source `src-plancheck2` at commit `77ca68c`, runtime `claude-nk-days-v1`, 8 slots beside A1). Four arms from B5L at
+2096, one round of 12 games, seed 2026130481: PF (Fa's settings), PL (FLa's), PN (Ga's), PG (GLa's). None failed;
+575,937 decisions and four optimizer steps in each. Evidence: `stages/plancheck2/analysis/plan_paid_check.txt`,
+`arms_compared.txt`, `training_readout.txt`.
+
+**Criteria 1 to 6: met.**
+
+- Every arm admitted its 12 games, took four steps and passed the first-step check; the readout finds no problem.
+- The four arms played the same 12 job draws and the same games, each other's and those of `plancheck`: status,
+  reason, last day, outcomes, both armies on every day kept, event tallies and trained decisions are identical in
+  all 12; the answered decisions differ in at most two games a pair.
+- Every trained seat's logged bonus equals the recomputation in all four arms (23 seats each, largest difference
+  5.0e-7). PN's four winners are paid whole weights (3.95, 3.95, 3.88, 3.80; 11.6 for unreached days in all). PG's
+  are paid the decayed ones: 0.80 for the win on day 1, 1.15 on day 9, 1.75 and 1.98 for the wins on days 50 and
+  93 (1.69 for unreached days in all). The largest sum paid in PG is 3.26, a seat that did not win.
+- The start records name the four plans, with `parity_complete_decay` 1 in PN and 0.95 in PG.
+
+**Criterion 7: met.** The share of the squared normalized advantages on won games (2% of the decisions):
+
+| Arm | Bonus, day credit | On won games | KL after four steps | Value loss | Gradient norm of the four steps | Steps clipped at 0.5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| PF | F, none | 0.55 | 0.0013 | 0.027 | 0.18, 0.45, 0.38, 0.28 | 0 |
+| PL | F, 0.95 | 0.63 | 0.0008 | 0.006 | 0.03, 0.10, 0.12, 0.02 | 0 |
+| PN | G, none | 0.32 | 0.0010 | 0.384 | 1.45, 2.09, 0.69, 0.79 | 4 |
+| PG | G, 0.95 | 0.58 | 0.0011 | 0.010 | 0.21, 0.09, 0.10, 0.25 | 0 |
+
+- PG is at 0.58, below PL's 0.63; before the amendment it was 0.89. Its KL is 0.0011, where it was 0.0002.
+- PF's KL was 0.0018 in `plancheck` on the same data: the minibatches were other groups of games. Differences of
+  that size between these four arms say nothing.
+
+**One more thing it showed: the gradient clip in PN.**
+
+- PN's value loss is fourteen times PF's, and each of its four steps had a gradient norm above the update's limit
+  of 0.5 and was scaled down, by factors of 0.24 to 0.73 (mean 0.49). No step of the other three arms was.
+- What that means for growth1's G arms without the day credit, and what is done about it, is the next entry.
+  growth1's start is not armed before it.
+
+### 2026-12-04 — The gradient clip: a value head far from its targets scales the policy's step down; a setting to clip the two apart; growth1 amended before its first game; `plancheck3` (observed in logs; implemented; planned)
+
+**The question.** In `plancheck2` every step of the arm with G and no day credit was scaled down by the gradient
+clip. Is that the reward's doing or the update's, and does it bear on what growth1 compares?
+
+**What the update does** (read in `heroes/learner/mlx/games.py` and `model.py`).
+
+- A step sums its games' gradient, takes one norm over every parameter the step touches and scales all of them by
+  `min(1, 0.5 / norm)` (`max_grad_norm` 0.5).
+- With `value_trunk` 0 the two losses have parameters of their own: the value loss reaches the value head (one
+  linear layer on the decision's state), the policy loss everything else. One norm over both lets the larger
+  gradient set the other's step.
+- Adam here has no first moment and a second moment that takes a thousandth of each step, so a gradient scaled by
+  c moves a weight about c as far.
+- The value clip (0.2) lets a decision's value move at most 0.2 toward its target within one update. A value head
+  that is off by 1 stays off for five updates or more.
+
+**What the logs show.** Factor: `min(1, 0.5 / norm)` of a step, mean over an update's steps. A1's arms as far as they
+had come at 00:02 (four or five updates, 20 steps each, Tb's first 11); only their step records were read for this,
+none of A1's registered measures.
+
+| Arm | Setting | First update: factor, steps scaled | Later updates: factor (range by update), steps scaled | Value loss: first, later |
+| --- | --- | --- | --- | --- |
+| Ba | base | 0.95, 20% | 0.94 (0.90 to 0.98), 19% | 0.064, 0.064 |
+| Bb | base | 0.89, 30% | 0.91 (0.89 to 0.92), 35% | 0.092, 0.068 |
+| La | day credit | 0.99, 5% | 1.00 (0.99 to 1.00), 1% | 0.015, 0.011 |
+| Lb | day credit | 1.00, 5% | 0.99 (0.98 to 1.00), 3% | 0.018, 0.014 |
+| Ta | trunk | 0.55, 70% | 0.86 (0.81 to 0.92), 46% | 0.455, 0.067 |
+| Tb | trunk | 0.47, 82% | 0.84 (0.81 to 0.85), 47% | 0.312, 0.084 |
+| TLa | both | 0.60, 75% | 0.97 (0.90 to 1.00), 11% | 0.170, 0.015 |
+| TLb | both | 0.64, 55% | 0.94 (0.90 to 0.97), 37% | 0.175, 0.024 |
+
+- `plancheck2` (four steps an arm): 1.00 in PF, PL and PG; 0.49 in PN.
+- Where the value loss is small (the arms with the day credit) the whole norm has a median of 0.06 to 0.16 a step:
+  the policy's own gradient is well below the limit, and what crosses it elsewhere is mostly the value head's.
+- With the trunk the first update's norms reach 4.6 to 7.9: the value loss then moves the network the policy reads.
+
+**What it means.**
+
+- *A1.* Its two contrasts carry a difference in the policy's step that neither setting intends: the arms with the
+  day credit step some 5 to 10% further than the base arms; the arms with the trunk half as far in their first
+  update and some 10% less after. To be stated with A1's readings. The training readout now gives the factor for
+  every round and in every contrast (`policy_step`).
+- *growth1.* Ga and Gb (G, no day credit) would step about half as far as the other arms for as long as their value
+  head is behind. The value loss of 0.38 is an error of about 0.9 for a typical decision, so by the value clip
+  that is four or five updates at least, of the stage's twelve. Two contrasts would then compare step sizes
+  besides rewards: the later weeks without the day credit (Ga with Fa, Gb with Fb) and the day credit within G
+  (GLa with Ga, GLb with Gb).
+
+**The amendment, before growth1's first game.** A setting `--clip-apart` (`PPOConfig.clip_apart`): the value head's
+gradient is clipped by its own norm and every other parameter's by theirs, each to the same 0.5. With `value_trunk`
+0 these are the two losses' gradients, so the value loss no longer sets the policy's step. Every arm of growth1
+has it.
+
+- Unchanged: the limit; any step whose norms are below it; the value head's own step when its gradient was the
+  large part of the norm.
+- *Against A1's arms* (reading 6 and the round-1 check): A1 has one norm. F and G against Ba and Bb then differ by
+  the reward and by a policy step some 5 to 10% longer; against La and Lb by the reward alone. Reading 6 already
+  asks for three of the four pairs, so no reward helps on the pairs without the day credit alone. The factors of
+  both sides are given with the result.
+- *growth1t*, if A1 adopts the trunk: it keeps one norm over all, the update of its controls (A1's arms with the
+  trunk). With the trunk the value loss reaches the network the policy reads, and clipping by parameter cannot
+  part the two losses there. Its Ga and Gb are then expected to step shorter than its other arms. They are kept:
+  half a step is a step size A2 would try anyway. But where they and GLa, GLb disagree, G under the trunk is
+  judged on GLa and GLb, and the day-credit contrast within G is reported with its factors and not read as an
+  effect of the day credit.
+
+**Implemented and tested.** `heroes/learner/ppo.py` (the setting, and the torch reference clips the same two
+groups), `heroes/learner/mlx/model.py` (`group_norms`, `apply`), `heroes/learner/mlx/games.py` (the update by whole
+games; its report keeps both norms of every step as `clip_groups`, which the update's log record carries),
+`heroes/__main__.py` (`--clip-apart`). Without the setting the step is computed as before. Tests:
+
+- `tests/test_mlx_update.py`: one step with a limit far below both gradients. Read from Adam's second moments, the
+  two groups share the limit in their own proportion with one norm, and each is brought to the limit with the
+  setting; the torch reference agrees to 2%.
+- `tests/test_train.py`: the flag reaches the start record and the update record through the MLX update.
+- `tests/test_experiment_reports.py`: the readout's factors; growth1's eight arms have the setting, growth1t's and
+  A1's have not.
+- The suite passes: 210 tests.
+
+**The check in the real engine (`plancheck3`, planned).** `experiments/plancheck3.json`, prepared from the commit of
+this entry: the twelve games of `plancheck2` (seed 2026130481) from B5L at 2096, six arms. PFs and PNs are PF and PN
+with `--clip-apart`; PFt and PNt are the two with `--value-trunk 1` and one norm; PFu and PNu have both. Criteria
+fixed before its first game:
+
+1. Each arm admits 12 games, takes at least one step and passes the first-step check; the readout finds no problem.
+2. The six arms played the games of `plancheck2`: status, last day, outcomes and armies.
+3. Every trained seat's logged bonus equals the recomputation, as in `plancheck2`.
+4. The start records say `clip_apart` true in PFs, PNs, PFu and PNu and false in PFt and PNt, and `value_trunk` 1 in
+   the four arms with the trunk. The update records of the four arms with the setting hold one pair of norms a
+   step, whose squares sum to the square of the step's whole norm (to 1e-4 of it); those of PFt and PNt hold none.
+5. In PNs the policy's mean factor is at least 0.9, where PN's was 0.49, and in each of its steps the value head's
+   norm is the larger of the two. If not, the setting does not do what growth1 takes it for, and growth1 does not
+   start before that is understood.
+6. Reported, no criterion: the factors with the trunk under one norm (PFt, PNt) and apart (PFu, PNu); KL and value
+   loss of all six.

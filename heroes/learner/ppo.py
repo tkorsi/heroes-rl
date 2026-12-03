@@ -33,6 +33,12 @@ class PPOConfig:
     value_clip: float | None = 0.2
     value_coefficient: float = 0.5
     max_grad_norm: float = 0.5
+    # Which gradients are clipped together. As it was (False), one norm is taken over every parameter of a step
+    # and all are scaled by it to ``max_grad_norm``: a value head far from its targets then scales the policy's
+    # step down with its own. With True the value head's gradient is clipped by its own norm and every other
+    # parameter's by theirs, each to ``max_grad_norm``. With ``value_trunk`` 0 the two groups are the two losses'.
+    # Journal, 2026-12-04.
+    clip_apart: bool = False
     epochs: int = 1
     decisions_per_window: int = 16
     windows_per_minibatch: int = 2
@@ -85,7 +91,8 @@ class PPOConfig:
                 and (self.games_per_minibatch is None
                      or type(self.games_per_minibatch) is int and self.games_per_minibatch >= 0)
                 and (self.target_kl is None or self.target_kl > 0)
-                and 0 <= self.value_trunk <= 1 and 0 <= self.momentum < 1):
+                and 0 <= self.value_trunk <= 1 and 0 <= self.momentum < 1
+                and type(self.clip_apart) is bool):
             raise ValueError("Invalid PPO configuration")
 
     def to_dict(self):
@@ -392,6 +399,9 @@ class PPOReport:
     # [labels, mean negative log-likelihood of the labels, PPO gradient norm on the tensors the term reaches, the
     # term's gradient norm there, and its norm after the tensor-by-tensor scaling that was added].
     imitation: dict | None = None
+    # With ``PPOConfig.clip_apart``, by whole games: for every optimizer step, the gradient's norm before clipping
+    # over [every parameter but the value head's, the value head's].
+    clip_groups: list | None = None
 
 
 def _states_before(model, frames, starts):
@@ -418,6 +428,14 @@ def _value(model, output, share):
         return output.decision.value
     state = output.state.detach() if share == 0 else share * output.state + (1 - share) * output.state.detach()
     return model.value(state).squeeze(-1)
+
+
+def _clipped_together(model, config):
+    """The parameters whose gradients share one norm when a step is clipped (``PPOConfig.clip_apart``)."""
+    if not config.clip_apart:
+        return [list(model.parameters())]
+    head = list(model.value.parameters())
+    return [[parameter for parameter in model.parameters() if all(parameter is not other for other in head)], head]
 
 
 def update(model, optimizer, trajectories, *, config, generator, progress=None):
@@ -458,7 +476,8 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None):
                                             make(advantages), make(returns), config)
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), config.max_grad_norm, error_if_nonfinite=True)
+            for group in _clipped_together(model, config):
+                torch.nn.utils.clip_grad_norm_(group, config.max_grad_norm, error_if_nonfinite=True)
             optimizer.step()
             for index, metric in enumerate(metrics):
                 totals[index] += metric.detach().item() * len(old_logs)
