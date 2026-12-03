@@ -18364,3 +18364,21 @@ game ends at the limit (median 1,803 decisions); at 0.5 none (1,580).
 
 **Not claimed.** Nothing about training at another temperature; nothing about play against opponents other than
 Nullkiller.
+
+### 2026-12-03 — Correction to the criteria of `dayscheck`, made before its result exists
+
+Written at 22:50, while D's round is being played (started 22:43:40; no game of it has been read).
+
+- *What was wrong.* Criteria 1 and 2 of the entry "The every-day line in the real engine ..." ask for the same
+  number of decisions in every game and for Ba's weight hash after the update. The pipeline is known not to give
+  that (2026-11-30, "Round 1 jitter: P5 is not an exact control"): self-play from the same weights and seeds
+  reproduces days, statuses, outcomes, armies and rewards, but about 2–3% of games gain or lose one decision, and
+  twenty Adam steps then turn the slightly different data into different weights.
+- *Criterion 1 as it is read.* The 100 job draws are Ba's. Game by game: the same status, reason, last day,
+  outcomes, armies at days 7, 14 and 28 for both seats and bonuses. The number of decisions may differ by one in
+  up to five games; any larger difference, or a difference in more games, fails the check. Event tallies and
+  training rewards are compared and their differences listed.
+- *Criterion 2 as it is read.* The update record's games and steps are Ba's and its number of decisions is Ba's
+  within the few decisions criterion 1 allows. The weight hash is reported and not expected to match; KL, value
+  loss and clip fraction are reported side by side.
+- Criterion 3 is unchanged.
