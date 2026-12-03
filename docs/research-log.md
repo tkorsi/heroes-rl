@@ -17784,3 +17784,33 @@ hour).
   remove more; each needs the same checks.
 - Two updates at once on the GPU (`pipeline.py --updates-at-once 2`, commit `3f7c308`) is being measured in run px2
   (launched at 18:09:01, same seeds).
+
+### 2026-12-03 — Two updates at once: 17.7 arm-updates an hour, 4.34 times the baseline (observed)
+
+**What ran** (launched through launchd at 18:09:01; `claude-perf/runs/px2`, source `src-g4`, commit `3f7c308`). The
+final measurement again, with one change: `pipeline.py --updates-at-once 2`, so a run whose games are played does
+not wait for another run's update. Same arms, seeds (2026130321–323), rules and settings; it ended at 18:39:27.
+
+**Validity.** All nine updates admitted 100 games, none failed, with 200 trajectories and 20 optimizer steps, chained
+their weights and passed the first-minibatch check; every run exited with status 0. Free memory stayed above
+47.7 GB, swap was not used, and a trainer held at most 24.5 GB. Round 1's batches are those of px (4,439,193 and
+4,380,230 decisions; one game's last answer differs).
+
+**The figure.** 1,826 s for nine arm-updates: 202.9 s each, 17.74 an hour, 4.34 times the baseline's 4.086. With
+one update at a time (px) it was 220.9 s, 16.30 an hour, 3.99 times.
+
+- No update waited for the GPU; an update beside the games took 145–186 s.
+- New arms started every 170–221 s once all three ran; the processes used 13.0 cores on average.
+- One run each, on the same seeds: the difference of 8% is a single comparison.
+
+**Summary of the performance work** (2026-11-30 to 2026-12-03; baseline 4.086 arm-updates an hour).
+
+| Configuration | Arm-updates an hour | Times the baseline | What it changes |
+| --- | --- | --- | --- |
+| long1: one run at a time, started from the assistant's session | 4.09 | 1 | — |
+| three arms side by side through launchd (p2, steady pace) | about 7.3 | about 1.8 | nothing in games or updates |
+| the same with the guard rules (px) | 16.30 | 3.99 | the guard: other games are sampled |
+| the same with two updates at once (px2) | 17.74 | 4.34 | as px |
+
+The goal of 2.5 times is met under the guard rules, by a wide margin; without them the exact changes alone give 1.8
+times.
