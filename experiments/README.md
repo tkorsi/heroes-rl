@@ -1,0 +1,16 @@
+# Stage specifications
+
+One JSON file per stage of the experiment tree (journal, 2026-12-03, "Back to the goal ..."). A file says what a
+stage trains and how it is read: the parent checkpoint, the arms and their settings, the seeds, the evaluations and
+the contrasts. `tools/experiments/stage.py prepare experiments/NAME.json` turns it into a frozen source, the arms and
+a job script under the private artifacts folder, and prints the commands that start it; it starts nothing itself.
+The module's docstring describes every field.
+
+The question, the criteria fixed before the first game, and the results of each stage are in the research journal,
+under the stage's name.
+
+| File | Stage | Journal entry |
+| --- | --- | --- |
+| `signal1.json` | A1: a value head that trains the trunk, and credit by game day | 2026-12-03, "The tree is to be carried out; A1 ..." |
+
+`signal1` was prepared by hand before `stage.py` existed; its file records the same configuration.

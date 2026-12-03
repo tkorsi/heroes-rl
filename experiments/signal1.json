@@ -1,0 +1,32 @@
+{
+ "name": "signal1",
+ "note": "A1 of the experiment tree. Prepared by hand on 2026-12-03 before stage.py existed; this file records the configuration that ran.",
+ "parent": {"state": "stages/long1/arms/B5L", "updates": 2096},
+ "rounds": 12,
+ "games": 100,
+ "seed_base": 2026130400,
+ "common": "--seat-relative --both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3 --target-kl 0.02 --win-discount 0.97 --starts {curriculum}/maps/parity1/train-mix.json --parity-bonus 0.5 --parity-scales 4400,5100,15500 --stack-sizes --vcmi {artifacts}/runtime/claude-nk-bands-v1/bin/vcmiclient --reorders 2 --useful-windows",
+ "environment": {"HEROES_SEGMENT_WINDOWS": "512", "PYTHONPATH": "{artifacts}/perf-opt-mq0j5t/pydeps"},
+ "arms": [
+  {"name": "Ba"},
+  {"name": "Ta", "settings": "--value-trunk 1"},
+  {"name": "La", "settings": "--day-lambda 0.95"},
+  {"name": "TLa", "settings": "--value-trunk 1 --day-lambda 0.95"},
+  {"name": "Bb", "seed_offset": 20},
+  {"name": "Tb", "settings": "--value-trunk 1", "seed_offset": 20},
+  {"name": "Lb", "settings": "--day-lambda 0.95", "seed_offset": 20},
+  {"name": "TLb", "settings": "--value-trunk 1 --day-lambda 0.95", "seed_offset": 20}
+ ],
+ "evaluate": {
+  "updates": [2108],
+  "guard": {"reorders": 2, "useful_windows": true},
+  "reference": "{artifacts}/claude-perf/runs/bg/evals/nk-2026130201-B5-2096-x",
+  "reference_policy": "B5-2096-x"
+ },
+ "readout": {"early": "1-2", "late": "7-12"},
+ "contrasts": {
+  "trunk": [["Ta", "Ba"], ["TLa", "La"], ["Tb", "Bb"], ["TLb", "Lb"]],
+  "day credit": [["La", "Ba"], ["TLa", "Ta"], ["Lb", "Bb"], ["TLb", "Tb"]],
+  "both": [["TLa", "Ba"], ["TLb", "Bb"]]
+ }
+}

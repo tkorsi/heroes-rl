@@ -274,3 +274,20 @@ def test_the_benchmark_command_names_the_checkpoint_the_guard_and_the_plan(tmp_p
     assert command[command.index("--maps") + 1:command.index("--seed")] == ["/m/a", "/m/b"]
     assert command[command.index("--guard") + 1] == "guard+rules" and command[-2:] == ["--out", "/s/evals/nk-77-Ta-2108"]
     assert "--guard" not in stage.benchmark_command(spec, "Ta", 2108, None, ["/m/a"])[3]
+
+
+def test_the_tracked_stage_specifications_are_valid(tmp_path):
+    import stage
+
+    artifacts = tmp_path / "artifacts"
+    files = sorted((REPOSITORY / "experiments").glob("*.json"))
+    assert files
+    for path in files:
+        spec = stage.read_spec(path, artifacts, artifacts / "claude-curriculum")
+        assert spec["name"] == path.stem
+        command = stage.pipeline_command(spec, Path("/stage"), Path("/source"))
+        assert command[command.index("--arms") + 1:command.index("--first")] == [arm["name"] for arm in spec["arms"]]
+    signal = stage.read_spec(REPOSITORY / "experiments/signal1.json", artifacts, artifacts / "claude-curriculum")
+    command = stage.pipeline_command(signal, Path("/stage"), Path("/source"))
+    assert "TLb=--value-trunk 1 --day-lambda 0.95" in command and "TLb=20" in command and "Ba=20" not in command
+    assert str(artifacts) in signal["common"] and "{" not in signal["common"]
