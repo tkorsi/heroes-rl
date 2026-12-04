@@ -20220,6 +20220,7 @@ Games with any wood or ore income (a sawmill or an ore pit), policy / Nullkiller
   potential of 0.73 and the policy's 0.14. A policy that matched Nullkiller's first month would be paid about 0.59 more
   over the game than this one, beside a terminal reward of ±1. econ1 asks whether the policy learns to earn it.
 
-**Not claimed.** These are one checkpoint's games. The income excludes the AI's weekly bonus, which both seats get
-alike at Pawn, and artifacts' resource bonuses. Medians on later days come from fewer and different games: the
+**Not claimed.** These are one checkpoint's games. The income excludes the AI's weekly bonus, and artifacts' resource bonuses.
+At Pawn that bonus is negative: `weeklyBonusesAI` takes 175% of a day's gold income over a week, a quarter of
+the gold paid each day, from both seats alike, since the engine counts both as AI players. Medians on later days come from fewer and different games: the
 games that reach day 56 or later are mostly the ones the policy did not lose early.
