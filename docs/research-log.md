@@ -19236,3 +19236,121 @@ skipped"; `signal1`, `signal1ev3` and `chain1` "running"; exit 0. Nothing was st
   do not have this gap.
 - macOS lists the agent under its login items as `sh`. Switched off there, it does not run.
 - Not exercised: the wait on battery power (the machine is on mains), and a real restart.
+
+### 2026-12-04 — A1's training observed: the paid quantity rises in every arm; neither setting raises it; G0 opens on the base arms (observed; the benchmark is still being played)
+
+**What ran.** A1 (`signal1`): eight arms from B5L at 2096, 12 rounds of 100 games (updates 2097–2108), frozen
+source `src-signal1`, runtime `claude-nk-bands-v1`. Launched 2026-12-03 21:12; stopped by the loss of power in round
+11; resumed 2026-12-04 13:01:57; the training job ended 14:02:08 with exit 0. All eight arms are at 2108. Read from
+`stages/signal1/analysis/training_readout.txt` and `.json` (the readout of commit `02a568b`) and
+`a1_readings.py`. Rounds 7 to 12 were not read before the stage was complete.
+
+**Validity** (reading 6, with its two amendments).
+
+- The amended readout: every update passed; no problem; five notes.
+  - Tb's round 3: one failed game, another draw played in its place (one note for the update and three for the
+    other arms of its seed, whose draws differ by that one).
+  - Ta's round 11: the run that the loss of power ended left 61 game records without an update. They are left out.
+    The round was played again from its seed, and all 61 draws that both runs finished ended the same (status,
+    reason, last day, outcomes, armies, trained decisions).
+- A1's own frozen readout, kept for the record: eight problem lines, all of these two causes (`Ta update 2107: 161
+  admitted game records for 100 games`, `Tb update 2099: 1 failed games`, and six lines about the same seed and
+  other job draws in rounds 3 and 11).
+- Every update took 20 optimizer steps, except Tb's first with 10: its KL after the first pass was 0.0231, above
+  the target of 0.02.
+
+**The paid quantity Q** (mean bonus paid per seat, generated starts; at most 1.5), by round.
+
+| Arm | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | Rounds 1–2 | Rounds 7–12 | Rise |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Ba | 0.754 | 0.598 | 0.637 | 0.710 | 0.730 | 0.746 | 0.811 | 0.831 | 0.790 | 0.842 | 0.858 | 0.816 | 0.676 | 0.825 | +0.149 |
+| Bb | 0.694 | 0.820 | 0.702 | 0.816 | 0.784 | 0.733 | 0.863 | 0.842 | 0.820 | 0.846 | 0.904 | 0.851 | 0.757 | 0.854 | +0.097 |
+| La | 0.754 | 0.612 | 0.715 | 0.660 | 0.740 | 0.754 | 0.788 | 0.742 | 0.731 | 0.739 | 0.837 | 0.725 | 0.683 | 0.760 | +0.078 |
+| Lb | 0.694 | 0.819 | 0.760 | 0.721 | 0.780 | 0.794 | 0.878 | 0.892 | 0.784 | 0.800 | 0.841 | 0.884 | 0.756 | 0.847 | +0.090 |
+| Ta | 0.754 | 0.624 | 0.755 | 0.712 | 0.737 | 0.786 | 0.821 | 0.824 | 0.788 | 0.815 | 0.825 | 0.783 | 0.689 | 0.809 | +0.121 |
+| Tb | 0.694 | 0.721 | 0.751 | 0.840 | 0.817 | 0.770 | 0.836 | 0.808 | 0.863 | 0.829 | 0.851 | 0.855 | 0.708 | 0.840 | +0.133 |
+| TLa | 0.754 | 0.668 | 0.743 | 0.688 | 0.771 | 0.758 | 0.775 | 0.792 | 0.766 | 0.747 | 0.829 | 0.768 | 0.711 | 0.780 | +0.069 |
+| TLb | 0.694 | 0.788 | 0.768 | 0.788 | 0.828 | 0.784 | 0.840 | 0.912 | 0.864 | 0.822 | 0.880 | 0.801 | 0.741 | 0.853 | +0.112 |
+
+- Round 1 is the same in the four arms of a replicate: the parent's games.
+- A round's draws move Q by several hundredths (replicate a: 0.754 in round 1, 0.60 to 0.67 in round 2, in all four
+  arms). The rise is larger than that: in both base arms every one of rounds 7 to 12 is above every one of rounds 1
+  to 6 (36 of 36 comparisons each; in Bb the closest is round 9 at 0.8204 against round 2 at 0.8201).
+
+**The registered readings.**
+
+1. *Does a setting raise Q?* Same-seed pairs, mean over rounds 7–12, the setting minus without it.
+   - Trunk: Ta−Ba −0.015, TLa−La +0.019, Tb−Bb −0.014, TLb−Lb +0.006; mean −0.001, two of four positive. **No
+     effect shown.**
+   - Day credit: La−Ba −0.064, TLa−Ta −0.030, Lb−Bb −0.008, TLb−Tb +0.013; mean −0.022, one of four positive. **No
+     effect shown**; three of the four pairs point down, and the rule for "lowers" asks for all four.
+   - Both together (two pairs, reported): TLa−Ba −0.045, TLb−Bb −0.001; mean −0.023. The readout prints "lowers
+     the paid quantity" for this contrast, because both pairs are negative. The rule was fixed for a setting's four
+     pairs; with two pairs, both of one sign has probability 1/4 a side under no effect, and one of the two is at
+     −0.001. It is reported and not read as a finding.
+2. *G0.* No setting raises Q. The base arms rise by +0.149 and +0.097 from rounds 1–2 to rounds 7–12, at least 0.05
+   in both replicates. **G0 opens:** the update raises a quantity it is paid for, within 12 rounds.
+   - In long1 the same quantity did not rise in 18 updates: B5L's mean was 0.702 over its first nine updates and
+     0.710 over its last nine (entry of 2026-12-03, measurement 3).
+   - A1's base arms have long1's settings (`--epochs 2 --games-per-minibatch 20 --learning-rate 3e-3 --target-kl
+     0.02 --win-discount 0.97`, the parity1 mix, the same bonus), without the trunk setting or the day credit.
+     The runtime is the same (`claude-nk-bands-v1`). They differ from B5L's run by the guard rules (`--reorders 2
+     --useful-windows`, 3.7 times fewer decisions a batch) and by the performance work's way of computing the same
+     update (the same arithmetic in another grouping; arms side by side).
+   - A1 has no arm under the standard guard, so it does not show that the rules are the cause. It shows that under
+     the rules the update raises what it is paid for.
+3. *The value head.* `explained` over rounds 7–12 is 0.440, 0.389, 0.275 and 0.415 in the arms with the trunk
+   (Ta, Tb, TLa, TLb): at least 0.20 in all four, and above the paired arm in all four pairs (+0.152, +0.031,
+   +0.153, +0.083). The value head learns more with the trunk, as described in the plan. It does not show in Q.
+   The arms without it are at 0.236 to 0.331.
+4. *Holding out, for the day credit.* The share of generated-start games that end before day 365, rounds 7–12, with
+   minus without: +4.0, +2.1, −0.2 and +3.2 points. Not fewer: nothing counts against the day credit here.
+5. *The benchmark at 2108:* being played (`signal1ev3`); read in the next entry.
+
+**What the arms did** (described; rounds 1–2 against 7–12, generated starts).
+
+| | Ba | Bb | La | Lb | Ta | Tb | TLa | TLb |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Own army, day 7 | 2,346 → 2,796 | 2,613 → 2,879 | 2,441 → 2,650 | 2,523 → 2,884 | 2,417 → 2,747 | 2,444 → 2,834 | 2,473 → 2,760 | 2,582 → 2,878 |
+| Own army, day 14 | 3,040 → 3,826 | 3,283 → 3,939 | 3,068 → 3,343 | 3,277 → 3,911 | 2,965 → 3,629 | 3,095 → 3,809 | 3,231 → 3,505 | 3,258 → 3,869 |
+| Own army, day 28 | 5,370 → 6,633 | 6,418 → 7,361 | 5,297 → 6,483 | 6,282 → 7,135 | 5,647 → 6,978 | 5,634 → 7,017 | 5,908 → 6,466 | 5,926 → 7,495 |
+| Heroes lost per seat | 22.0 → 15.6 | 22.3 → 15.2 | 23.7 → 23.6 | 22.2 → 19.0 | 23.6 → 16.8 | 21.8 → 11.2 | 24.4 → 23.9 | 22.1 → 18.1 |
+| Neutral fights per seat | 18.7 → 15.2 | 20.0 → 15.3 | 20.4 → 21.0 | 20.4 → 18.7 | 20.1 → 15.8 | 19.5 → 12.5 | 20.9 → 22.1 | 19.7 → 17.7 |
+| Share of them lost | 86% → 81% | 86% → 80% | 87% → 85% | 86% → 81% | 86% → 81% | 86% → 77% | 86% → 85% | 86% → 81% |
+| Seats that never recruited | 24% → 20% | 18% → 17% | 24% → 18% | 20% → 15% | 23% → 15% | 21% → 22% | 20% → 17% | 19% → 14% |
+| Games decided | 12% → 4% | 11% → 4% | 11% → 8% | 9% → 3% | 10% → 4% | 8% → 2% | 13% → 6% | 13% → 5% |
+| Seats that saw the enemy's town | 33% → 23% | 31% → 20% | 32% → 29% | 26% → 20% | 31% → 24% | 25% → 15% | 36% → 26% | 27% → 26% |
+| Seats that took an enemy town | 16% → 10% | 17% → 7% | 16% → 15% | 14% → 6% | 16% → 9% | 12% → 3% | 20% → 14% | 13% → 9% |
+
+- The whole army at the bonus days grew by 10 to 26% in the base arms, and Q with it.
+- It grew with less of everything else: fewer neutral fights, fewer heroes lost, fewer games decided, fewer seats
+  that see or take the enemy's town. The base arms earn the bonus by staying home more. This is the hoard that
+  growth1's bonus on the field army is meant to stop paying for, and the passivity it names as a risk.
+- With the day credit the arms kept fighting and losing heroes at the parent's rate (heroes lost +6.5 a seat
+  against the arms without it, neutral fights +5.1, in all four pairs) and saw the enemy's town more often (+5
+  points, four of four). Their Q rose less. A1 cannot say which of the two is the better policy; the benchmark
+  reads strength.
+
+**The gradient clip, to be read with both contrasts** (entry of 2026-12-04 on the clip; the factor by which the
+clip scaled the policy's step, mean over a round's steps).
+
+| | Ba | Bb | La | Lb | Ta | Tb | TLa | TLb |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Rounds 1–2 | 0.93 | 0.89 | 0.99 | 0.99 | 0.69 | 0.66 | 0.75 | 0.77 |
+| Rounds 7–12 | 0.96 | 0.96 | 1.00 | 1.00 | 0.93 | 0.90 | 1.00 | 0.98 |
+
+- Over rounds 7–12 the arms with the trunk stepped 3% shorter than their pairs (0 of 4 pairs positive) and the arms
+  with the day credit 6% longer (4 of 4). In the first two rounds the arms with the trunk stepped about a quarter
+  shorter. Neither contrast is of the setting alone; neither shows an effect on Q either way.
+
+**Decision, by the rule fixed before the stage** (the benchmark can still add harm or help to the description; it
+cannot make a setting "raise Q").
+
+- The trunk setting is **not adopted**: it does not raise Q. The chain will therefore prepare `growth1`, not
+  `growth1t`, when A1's follow-up has ended.
+- The day credit is **not adopted** on A1's evidence. growth1 crosses it again under its two rewards, as planned,
+  and decides it for the reward it adopts.
+- A2 (larger updates and the step size) is not needed for G0: the base arms rise.
+
+**Not claimed.** A larger paid quantity in self-play is not strength, and here it came with less contact. Whether
+any arm does better against Nullkiller is the benchmark's to say.
