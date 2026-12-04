@@ -54,6 +54,10 @@ class Game:
     field: dict | None = None  # the same for the field armies alone: the heroes', without the garrisons
     defeats: dict | None = None  # with the defeat penalty: each trained seat's neutral battles lost and penalty sum
     growth: dict | None = None  # with the growth bonus: what each trained seat was paid (heroes.growth.bonuses)
+    economy: dict | None = None  # with the economy bonus: what each trained seat was paid (heroes.economy.bonuses)
+    # With an engine that records the economy: each seat's income, growth value, gold and buildings on the marked days
+    # (heroes.economy.marks).
+    economy_marks: dict | None = None
 
     @property
     def trajectories(self):
@@ -279,7 +283,7 @@ def compact_recipe(trajectory):
 
 
 def play(env, model, job, directory, *, guard, on_progress=None, both_seats=False, record=False, parity=None,
-         defeat_penalty=0.0, defeat_limit=4, growth=None):
+         defeat_penalty=0.0, defeat_limit=4, growth=None, economy=None):
     """Play one game to its end and return it with the learner's trajectory (see ``_play`` for the rest).
 
     A job with a day limit of its own is played under that limit and the
@@ -295,6 +299,11 @@ def play(env, model, job, directory, *, guard, on_progress=None, both_seats=Fals
 
     ``growth`` is ``(weight, scale)`` for the daily bonus on army growth (``heroes.growth``), when the engine records
     a line every day: each trained seat's trajectory gets its payments, and ``game.growth`` their summaries.
+
+    ``economy`` is ``(weights, scales)`` for the daily bonus on the economy's growth (``heroes.economy``), when the
+    engine records the economy every day: each trained seat's trajectory gets its payments, and ``game.economy`` their
+    summaries. With the battle record and an engine that records the economy, ``game.economy_marks`` keeps each seat's
+    economy on the marked days, bonus or not.
     """
     limits = env.limits
     if job.max_days is not None:
@@ -315,7 +324,27 @@ def play(env, model, job, directory, *, guard, on_progress=None, both_seats=Fals
         _add_defeats(game, defeat_penalty, defeat_limit)
     if growth is not None and growth[0]:
         _add_growth(game, directory, *growth)
+    if parity is not None or economy is not None:
+        _add_economy(game, directory, economy)
     return game
+
+
+def _add_economy(game, directory, economy):
+    """Each seat's economy on the marked days into ``game.economy_marks`` (None when the engine records none), and
+    with ``economy`` = ``(weights, scales)`` each trained seat's daily payments into its trajectory and their
+    summaries into ``game.economy``. A seat without two measured days is paid nothing."""
+    from . import economy as measures
+    measured = {player: measures.read(directory, player) for player in (0, 1)}
+    marks = {COLORS[player]: measures.marks(found) for player, found in measured.items()}
+    game.economy_marks = marks if any(marks.values()) else None
+    if economy is None or game.job.learner is None:
+        return
+    game.economy = {}
+    for player, trajectory in ((game.job.learner, game.trajectory), (1 - game.job.learner, game.other)):
+        if trajectory is None:
+            continue
+        trajectory.economy, game.economy[COLORS[player]] = measures.bonuses(
+            trajectory.days, measured[player], *economy)
 
 
 def _add_growth(game, directory, weight, scale):

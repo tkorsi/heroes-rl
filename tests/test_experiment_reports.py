@@ -810,7 +810,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     seen = []
     monkeypatch.setattr(heroes.train, "train", lambda config, games, **options: seen.append((config, games, options)))
     artifacts = tmp_path / "artifacts"
-    plans, trunks, aparts, updates, growths = {}, {}, {}, {}, {}
+    plans, trunks, aparts, updates, growths, economies = {}, {}, {}, {}, {}, {}
     for path in sorted((REPOSITORY / "experiments").glob("*.json")):
         spec = stage.read_spec(path, artifacts, artifacts / "claude-curriculum")
         for arm in spec["arms"]:
@@ -822,6 +822,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
             aparts[(spec["name"], arm["name"])] = config.ppo.clip_apart
             updates[(spec["name"], arm["name"])] = config.ppo
             growths[(spec["name"], arm["name"])] = (config.growth_bonus, config.growth_scale, config.day_lines)
+            economies[(spec["name"], arm["name"])] = (config.economy_bonus, config.economy_scales, config.engine().economy)
             assert config.battle_record and config.parity_plan().day_weights()
     later, field, base = plans[("growth1", "GLa")], plans[("growth1", "Fb")], plans[("signal1", "Ba")]
     assert (base.measure, base.days, base.day_weights(), base.complete, base.every_day) == (
@@ -879,8 +880,34 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert (daily["seed_base"], daily["rounds"], daily["evaluate"], daily["common"]) == (
         further["seed_base"], further["rounds"], further["evaluate"], further["common"])
     assert {key for key, (bonus, _, _) in growths.items() if bonus} == {
-        ("daily1", "Da"), ("daily1", "DLa"), ("daily1", "Db"), ("daily1", "DLb"), ("growthcheck", "GB")}
+        ("daily1", "Da"), ("daily1", "DLa"), ("daily1", "Db"), ("daily1", "DLb"), ("growthcheck", "GB"),
+        ("econ1", "Ea"), ("econ1", "ELa"), ("econ1", "Eb"), ("econ1", "ELb"), ("econcheck", "EC")}
     assert {growths[key] for key in growths if growths[key][0]} == {(0.2, 1000.0, True)}
     check = stage.read_spec(REPOSITORY / "experiments/growthcheck.json", artifacts, artifacts / "claude-curriculum")
     assert check["arms"][0]["parent"] == by_name["Ba"]["parent"] and check["arms"][0]["settings"] == daily["arms"][0]["settings"]
     assert check["common"] == further["common"] + " --keep-game-files" and check["games"] == 12
+    # econ1 is daily1 with the daily bonus for the economy's growth and the runtime that records the economy, and
+    # nothing else changed: each arm plays its daily1 control's job draws. econcheck is growthcheck likewise, on its
+    # seeds. Only their arms are paid for the economy.
+    old, new = "runtime/claude-nk-days-v1/", "runtime/claude-nk-econ-v1/"
+    econ = stage.read_spec(REPOSITORY / "experiments/econ1.json", artifacts, artifacts / "claude-curriculum")
+    paired = {"Ea": "Da", "ELa": "DLa", "Eb": "Db", "ELb": "DLb"}
+    assert [arm["name"] for arm in econ["arms"]] == list(paired)
+    daily_arms = {arm["name"]: arm for arm in daily["arms"]}
+    for arm in econ["arms"]:
+        control = daily_arms[paired[arm["name"]]]
+        assert updates[("econ1", arm["name"])] == updates[("daily1", control["name"])]
+        assert plans[("econ1", arm["name"])] == plans[("daily1", control["name"])]
+        assert (arm["parent"], arm["seed_offset"]) == (control["parent"], control["seed_offset"])
+        assert arm["settings"] == control["settings"] + " --economy-bonus 0.2,0.2 --economy-scales 1000,1000"
+    assert (econ["seed_base"], econ["rounds"], econ["evaluate"], econ["readout"]) == (
+        daily["seed_base"], daily["rounds"], daily["evaluate"], daily["readout"])
+    assert econ["common"] == daily["common"].replace(old, new) and econ["vcmi"] == daily["vcmi"].replace(old, new)
+    probe = stage.read_spec(REPOSITORY / "experiments/econcheck.json", artifacts, artifacts / "claude-curriculum")
+    assert (probe["seed_base"], probe["games"], probe["rounds"], probe["parent"]) == (
+        check["seed_base"], check["games"], check["rounds"], check["parent"])
+    assert probe["common"] == check["common"].replace(old, new) and probe["vcmi"] == check["vcmi"].replace(old, new)
+    assert probe["arms"][0]["settings"] == check["arms"][0]["settings"] + " --economy-bonus 0.2,0.2 --economy-scales 1000,1000"
+    assert {key for key, (bonus, _, _) in economies.items() if bonus} == {
+        ("econ1", "Ea"), ("econ1", "ELa"), ("econ1", "Eb"), ("econ1", "ELb"), ("econcheck", "EC")}
+    assert {economies[key] for key in economies if economies[key][0]} == {((0.2, 0.2), (1000.0, 1000.0), True)}

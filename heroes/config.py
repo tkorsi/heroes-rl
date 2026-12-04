@@ -126,6 +126,12 @@ class Config:
     # 0, the default, leaves the rewards as they are.
     growth_bonus: float = 0.0
     growth_scale: float = 1000.0
+    # With ``economy_bonus``, two weights (income, growth), each trained seat is paid the change of ``w_income ×
+    # ln(1 + daily income in gold / s_income) + w_growth × ln(1 + weekly growth value / s_growth)`` from each day to
+    # the next, ``economy_scales`` giving the two scales (heroes.economy; journal, 2026-12-04). It needs
+    # ``day_lines`` and an engine that records the economy (Engine.economy). Empty, the default, changes nothing.
+    economy_bonus: tuple = ()
+    economy_scales: tuple = (1000.0, 1000.0)
     # Every visible neutral stack shows the policy its size band (Engine.stack_sizes; temporary restriction "No
     # neutral stack size"). A checkpoint shown bands for the first time starts with those inputs' weights at zero
     # (tools/experiments/stack_size_parent.py).
@@ -147,7 +153,8 @@ class Config:
     def engine(self):
         return Engine(self.vcmi, self.game_data, self.game_map, replay_ledger=self.keep_game_files,
                       mirrored=(1,) if self.mirror_blue else (), seat_relative=self.seat_relative,
-                      battle_record=self.battle_record, day_lines=self.day_lines, stack_sizes=self.stack_sizes)
+                      battle_record=self.battle_record, day_lines=self.day_lines, stack_sizes=self.stack_sizes,
+                      economy=bool(self.economy_bonus))
 
     def parity_plan(self):
         """What the start-of-day record is used for (heroes.parity.Plan); None without the record."""

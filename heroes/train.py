@@ -124,7 +124,9 @@ def _play_job(env, model, job, config, report):
                             both_seats=config.both_seats, record=record,
                             parity=config.parity_plan(),
                             defeat_penalty=config.defeat_penalty, defeat_limit=config.defeat_limit,
-                            growth=(config.growth_bonus, config.growth_scale) if config.growth_bonus else None)
+                            growth=(config.growth_bonus, config.growth_scale) if config.growth_bonus else None,
+                            economy=((tuple(config.economy_bonus), tuple(config.economy_scales))
+                                     if config.economy_bonus else None))
             if config.backend == "mlx":
                 compiling = time.monotonic()
                 for trajectory in game.trajectories:
@@ -594,6 +596,8 @@ class Batch:
                        **({} if game.mechanics is None else {"mechanics": dict(zip(COLORS, game.mechanics))}),
                        **({} if not self.config.defeat_penalty else {"defeats": game.defeats}),
                        **({} if not self.config.growth_bonus else {"growth": game.growth}),
+                       **({} if not self.config.economy_bonus else {"economy": game.economy}),
+                       **({} if game.economy_marks is None else {"economy_marks": game.economy_marks}),
                        choices=list(game.choices), samples=samples, seconds=round(game.seconds, 1),
                        compile_seconds=round(game.compile_seconds, 1), update=self.update,
                        weights=game.weights, detail=game.detail,
@@ -763,6 +767,7 @@ def _train(config, games, update_policy, fresh, out, seed=None):
               parity_measure=config.parity_measure, parity_weights=list(config.parity_weights),
               defeat_penalty=config.defeat_penalty, defeat_limit=config.defeat_limit,
               growth_bonus=config.growth_bonus, growth_scale=config.growth_scale,
+              economy_bonus=list(config.economy_bonus), economy_scales=list(config.economy_scales),
               **({} if starts is None else {"starts": starts.shares(), "starts_file": str(config.starts)}))
     # Failed and discarded games keep their numbers, so a number never names two games.
     numbers = itertools.count(max(state.progress["games"], log.last_game) + 1)

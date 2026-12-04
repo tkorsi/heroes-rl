@@ -593,6 +593,67 @@ def test_the_growth_bonus_pays_every_day_and_reaches_the_log(fake_engine, tmp_pa
         assert refused.value.code == 2
 
 
+def test_the_economy_bonus_pays_every_day_and_reaches_the_log(fake_engine, tmp_path):
+    import math
+    from pathlib import Path
+    from heroes.engine import process
+    # The scripted record: daily income red 500 + 50 gold a day, blue 750 + 50, both 2 wood (500 gold) a day from
+    # day 5; weekly growth value red 300 a day, blue 200; gold held 5000 + 100 a day; buildings 1 + day // 3.
+    engine = fake_engine(days=15, winner=1, economy=True)
+    plugins = Path(engine.binary).parent / "AI"
+    plugins.mkdir()
+    (plugins / "libExplorerRL.dylib").write_bytes(b"EXPLORER_RL_BATTLE_RECORD\0EXPLORER_RL_DAY_LINES")
+    for probe in (process.records_battles, process.records_every_day, process.records_economy):
+        probe.cache_clear()
+    arguments = ["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--both-seats",
+                 "--economy-bonus", "0.2,0.1", "--state", str(tmp_path / "state"), "--legacy", str(tmp_path / "legacy"),
+                 "--vcmi", str(engine.binary), "--game-data", str(engine.data), "--backend", "torch"]
+    with pytest.raises(RuntimeError, match="cannot record the economy"):  # refused before any game
+        main(arguments)
+    (plugins / "libExplorerRL.dylib").write_bytes(b"EXPLORER_RL_BATTLE_RECORD\0EXPLORER_RL_DAY_LINES\0growth_value")
+    process.records_economy.cache_clear()
+    main(arguments)
+    records = [json.loads(line) for line in (tmp_path / "state" / "log.jsonl").read_text().splitlines()]
+    start = records[0]
+    assert (start["economy_bonus"], start["economy_scales"], start["battle_record"], start["day_lines"],
+            start["growth_bonus"], start["parity_bonus"]) == ([0.2, 0.1], [1000.0, 1000.0], True, True, 0.0, 0.0)
+    assert Config().economy_bonus == ()
+    games = [record for record in records if record["event"] == "game"]
+    assert len(games) == 2 and any(record["event"] == "update" for record in records)
+
+    def phi(income, growth):
+        return 0.2 * math.log1p(income / 1000) + 0.1 * math.log1p(growth / 1000)
+
+    for game in games:
+        assert set(game["parity_bonuses"].values()) == {0} and "growth" not in game
+        for seat, gold, growth in (("red", 500, 300), ("blue", 750, 200)):
+            def income(day):
+                return gold + 50 * day + 500 * (day >= 5)
+            paid = game["economy"][seat]
+            last_day = paid["last"][0]
+            assert paid["first"] == [1, income(1), growth] and paid["last"] == [last_day, income(last_day), growth * last_day]
+            assert last_day >= 14 and paid["count"] == last_day - 1 and paid["least"] > 0
+            assert paid["paid"] == pytest.approx(phi(income(last_day), growth * last_day) - phi(income(1), growth),
+                                                 abs=1e-5)
+            assert game["economy_marks"][seat]["7"] == [income(7), growth * 7, 5700, 3]
+    # A line every day alone logs the economy's marks on such an engine, and pays nothing for it.
+    main(["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--day-lines", "--state",
+          str(tmp_path / "plain"), "--legacy", str(tmp_path / "legacy2"), "--vcmi", str(engine.binary), "--game-data",
+          str(engine.data), "--backend", "torch"])
+    plain = [json.loads(line) for line in (tmp_path / "plain" / "log.jsonl").read_text().splitlines()]
+    assert plain[0]["economy_bonus"] == []
+    for game in (record for record in plain if record["event"] == "game"):
+        assert "economy" not in game and game["economy_marks"]["blue"]["14"] == [750 + 700 + 500, 2800, 6400, 5]
+    with pytest.raises(ValueError, match="part of the record's day lines"):
+        replace(engine, economy=True, battle_record=True).check()
+    for bad in (["--economy-scales", "500,500"], ["--economy-bonus", "0,0"], ["--economy-bonus", "-1,0"],
+                ["--economy-bonus", "0.2"], ["--economy-bonus", "0.2,0.1", "--economy-scales", "0,1"],
+                ["--economy-bonus", "0.2,x"], ["--economy-bonus", "0.2,0.1", "--opponent", "nullkiller"]):
+        with pytest.raises(SystemExit) as refused:
+            main(["train", "2", *bad, "--state", str(tmp_path / "unused")])
+        assert refused.value.code == 2
+
+
 def test_a_line_for_every_day_alone_logs_each_week_without_changing_rewards(fake_engine, tmp_path):
     from pathlib import Path
     from heroes.engine import process

@@ -16,7 +16,10 @@ A second table per arm is about what its seats did with their heroes: the mean n
 mean number of battles with neutral stacks it fought and the share of them it lost, and, from logs that keep it, the
 mean field army (the heroes' alone, without the towns' garrisons) at the start of days 7, 14 and 28. A third is
 about the economy: the mean daily bonus for army growth a seat was paid (``heroes.growth``; only arms paid it), the
-share of seats that built a creature dwelling, and the mean number of buildings a seat built.
+share of seats that built a creature dwelling, the mean number of buildings a seat built, and, from logs of an engine
+that records the economy (``economy_marks``, ``heroes.economy``), the mean economy bonus paid (only arms paid it),
+the mean daily income in gold and weekly growth value at the start of day 28, and the mean gold held at the start of
+day 112.
 
 Arms that are paid on different days or by different scales cannot be compared by what they were paid. With
 ``--yardstick WEIGHT:SCALE7,SCALE14,SCALE28`` ``Q`` is instead computed for every arm from the logged armies: the
@@ -52,7 +55,7 @@ SEATS = ("red", "blue")
 DAYS = ("7", "14", "28")
 COLUMNS = ("Q", "army7", "army14", "army28", "field7", "field14", "field28", "heroes_lost", "fights", "fights_lost",
            "never_recruited", "decided", "day_limit", "days", "saw_town", "kl", "explained", "policy_step", "growth",
-           "dwelling", "buildings")
+           "dwelling", "buildings", "economy", "income28", "growth28", "gold112")
 
 
 def load(path):
@@ -128,6 +131,7 @@ def round_metrics(games, update, prefix, yardstick=None, limit=None):
     admitted = [game for game in games if game.get("status") != "failed"]
     chosen = [game for game in admitted if (game.get("start") or "").startswith(prefix)]
     bonuses, armies, fields, seats, grown = [], {day: [] for day in DAYS}, {day: [] for day in DAYS}, [], []
+    developed, incomes, growths, golds = [], [], [], []
     for game in chosen:
         for seat in SEATS:
             paid = (game.get("parity_bonuses") or {}).get(seat)
@@ -150,6 +154,15 @@ def round_metrics(games, update, prefix, yardstick=None, limit=None):
             paid_growth = ((game.get("growth") or {}).get(seat) or {}).get("paid")
             if paid_growth is not None:
                 grown.append(float(paid_growth))
+            paid_economy = ((game.get("economy") or {}).get(seat) or {}).get("paid")
+            if paid_economy is not None:
+                developed.append(float(paid_economy))
+            marks = ((game.get("economy_marks") or {}).get(seat) or {})
+            if marks.get("28") is not None:  # [income, growth value, gold, buildings]
+                incomes.append(marks["28"][0])
+                growths.append(marks["28"][1])
+            if marks.get("112") is not None:
+                golds.append(marks["112"][2])
     readout = (update or {}).get("value_readout") or {}
     fights = [battle for seat in seats for battle in seat.get("neutral_battles") or ()]
     row = {
@@ -169,6 +182,7 @@ def round_metrics(games, update, prefix, yardstick=None, limit=None):
         "growth": mean(grown),
         "dwelling": mean(any(".dwelling" in name for name in seat.get("built") or {}) for seat in seats),
         "buildings": mean(sum((seat.get("built") or {}).values()) for seat in seats),
+        "economy": mean(developed), "income28": mean(incomes), "growth28": mean(growths), "gold112": mean(golds),
     }
     if update:
         row.update(kl=update.get("approximate_kl"), steps=update.get("optimizer_steps"),
@@ -186,7 +200,7 @@ def settings(start):
     """What must stay the same over an arm's runs: the update's settings, the guard and the rewards."""
     names = ("ppo", "guard", "both_seats", "seat_relative", "stack_sizes", "parity_bonus", "parity_scales",
              "parity_days", "parity_complete", "parity_measure", "parity_weights", "day_lines", "defeat_penalty",
-             "defeat_limit", "growth_bonus", "growth_scale",
+             "defeat_limit", "growth_bonus", "growth_scale", "economy_bonus", "economy_scales",
              "starts_file", "games",
              "games_per_update", "limits", "opponent", "backend")
     return {name: start.get(name) for name in names}
@@ -378,9 +392,11 @@ def main(arguments=None):
                   f"{show(row['fights_lost'], '7.1%')} {show(row['field7'], '9.0f')} {show(row['field14'], '6.0f')} "
                   f"{show(row['field28'], '6.0f')} {show(row.get('policy_step'), '12.2f')} "
                   f"{show(row.get('value_step'), '11.2f')} {show(row.get('policy_clipped'), '8.0%')}")
-        print("  round  growth paid  built a dwelling  buildings")
+        print("  round  growth paid  built a dwelling  buildings  economy paid  income 28  growth 28  gold 112")
         for r, row in rows.items():
-            print(f"  {r:5d} {show(row['growth'], '12.3f')} {show(row['dwelling'], '17.1%')} {show(row['buildings'], '10.2f')}")
+            print(f"  {r:5d} {show(row['growth'], '12.3f')} {show(row['dwelling'], '17.1%')} {show(row['buildings'], '10.2f')} "
+                  f"{show(row['economy'], '13.3f')} {show(row['income28'], '10.0f')} {show(row['growth28'], '10.0f')} "
+                  f"{show(row['gold112'], '9.0f')}")
         a, b = over(rows, early, "Q"), over(rows, late, "Q")
         print(f"  Q over rounds {options.early}: {show(a, '.3f')}; over rounds {options.late}: {show(b, '.3f')}; rise "
               f"{show(None if a is None or b is None else b - a, '+.3f')}")

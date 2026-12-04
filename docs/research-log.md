@@ -19978,3 +19978,108 @@ but a dwelling must be built first. So the chain that the policy lacks is longer
 who move and take mines or pick up resources, then buildings, then recruits. The daily growth bonus pays the end of
 that chain only; whether it reaches back to its beginning is a question for `daily1`'s readings, not an
 expectation.
+
+### 2026-12-04 — A bonus for the economy's growth: the engine records each player's economy; a check in the real engine, and a stage on top of daily1 (implemented and tested; planned before either is launched)
+
+**Why.** In self-play the policy's heroes barely move, its towns run out of wood and ore within two weeks, building
+stops, few dwellings stand and the gold piles up (the two entries above). Every reward in use pays for the army, and
+the daily growth bonus pays the end of the chain, the recruits. This one pays the economy's rates on the day they
+change: the daily income (mines, town halls) and the weekly growth of the built dwellings. Neither side's economy has
+been measured so far, Nullkiller's included.
+
+**The engine** (`engine/ExplorerRL/BattleRecord.cpp`, `playerEconomy`). The start-of-day line gets `economy`: for both
+players, the stock of the seven resources, the daily income of everything the player owns (towns, mines and other
+ownable objects, summed as the server's new-day processing sums them, before an AI player's bonus), the weekly growth
+value of its built dwellings (VCMI's `creatureGrowth` times the AI value of the best creature each dwelling offers),
+and its number of buildings. It is computed in its own `try`: a failure names itself (`economy_failure`) and leaves the
+armies in place. Like the rest of the record it is never shown to the policy.
+
+- `prepare_vcmi.py --check` passes; `cmake --build vcmi/build --target ExplorerRL` builds without a warning.
+- Runtime `claude-nk-econ-v1`, frozen with `tools/freeze_runtime.py`: 602 files; only `bin/AI/libExplorerRL.dylib`
+  differs from `claude-nk-days-v1` (SHA-256 `783ceece…` against `24d27af9…`).
+
+**The setting.** `--economy-bonus W_INCOME,W_GROWTH --economy-scales S_INCOME,S_GROWTH` (`heroes/economy.py`). A trained
+seat is paid the change of a potential from each measured day to the next, at its first decision of the later day:
+
+`W_INCOME × ln(1 + I / S_INCOME) + W_GROWTH × ln(1 + G / S_GROWTH)`,
+
+where `I` is the daily income valued in gold (wood and ore 250 a unit, mercury, sulfur, crystal and gems 500, so that
+a sawmill is worth half a gold mine) and `G` the weekly growth value.
+
+- Over a game a seat is paid the potential of its last measured day minus that of its first. A mine taken pays once
+  and costs as much when it is lost; a dwelling pays once it stands, and its creatures again through the growth
+  bonus when they are recruited; a town taken pays its income and its dwellings, a town lost costs them.
+- Resources picked up, held or spent pay nothing. The bonus reads rates, not stock, so neither trading at the
+  marketplace nor hoarding earns it.
+- With 0.2 and 1,000 for both terms: a first dwelling with a growth value of 1,100 pays 0.15; a gold mine taken by a
+  seat whose income is 1,000 a day pays 0.08. The real starting figures are read in the check below.
+- `Engine.economy` refuses, before any game, an engine whose plugin cannot record the economy; the option is refused
+  with `--opponent`. The game log keeps each trained seat's summary (`economy`: paid, payments, first and last day
+  with income and growth value, largest and smallest payment), and with any engine that records the economy each
+  seat's income, growth value, gold and buildings on days 1, 7, 14, 28, 56, 112, 224 and 364 (`economy_marks`), bonus
+  or not.
+- `training_readout.py` adds four described columns: the economy bonus paid, the income and the growth value at day
+  28, the gold held at day 112.
+
+**Tested** (in the commit that adds this entry): `tests/test_economy.py` (a seat's own entries read from written lines,
+including a line without the economy, an unmeasured day and the other seat's line; the payments, their placement,
+their sum and the refusals; the payments in a trajectory's rewards beside the other extras; the readout's columns);
+`tests/test_train.py` (a training run against the scripted engine, whose day lines now carry an economy when asked:
+refused on a plugin that cannot record it, the start record, every seat's summary against the scripted figures, the
+marks logged with a line every day alone, the refused settings); the two specifications below.
+
+**`econcheck`, a check in the real engine** (`experiments/econcheck.json`; not an experiment of the tree).
+
+- One arm, EC: growthcheck's GB with `--economy-bonus 0.2,0.2 --economy-scales 1000,1000` on the runtime
+  `claude-nk-econ-v1`; growthcheck's seed (2026131801), its 12 games, its kept engine folders; 8 slots.
+- Criteria, read by `claude-curriculum/analysis/econcheck/check.py` (arithmetic of its own, nothing imported from
+  `heroes`):
+  1. The update is valid and the start record carries the settings.
+  2. The 12 games are growthcheck's, game for game: status, reason, last day, decisions, rewards and outcomes, armies
+     (whole and field), parity and growth bonuses, tallies, samples, mine captures, start and seeds. That is, the new
+     runtime plays as the old one.
+  3. Every trained seat's economy summary recomputes from the engine's lines; every day line of both seats carries
+     both players' economy; the first measured day is 1 and no day is missing.
+  4. No figure is negative, and the seat's gold in its day line equals the gold of its first view of that day in the
+     contextual replay on at least 99% of the seat-days.
+  - Reported: the daily payments, the sums, and the economy at days 1, 28, 112 and 364 on generated starts.
+- If criterion 2 fails, econ1 is not started as specified: its controls would have to be trained on the new runtime.
+  If 3 or 4 fails, the cause is found and fixed first. The weights may be amended after the check, before econ1's
+  first game, if its figures show a payment out of proportion; any amendment is recorded before that game.
+
+**`econ1`, the stage** (`experiments/econ1.json`).
+
+- *Question.* Does paying for the economy's growth every day, on top of the daily growth bonus, make the policy take
+  mines, build and recruit, so that the benchmark's early measures improve beyond what the growth bonus alone does
+  over the same 12 updates?
+- *Arms.* Ea, ELa, Eb, ELb: daily1's Da, DLa, Db and DLb with `--economy-bonus 0.2,0.2 --economy-scales 1000,1000`, on
+  the runtime `claude-nk-econ-v1`. Nothing else differs: the same parents (A1's Ba, La, Bb, Lb at 2108), update
+  settings, parity and growth bonuses, seeds (`seed_base` 2026130512, replicate b 200 above), 12 rounds, and the
+  benchmark at 2120 with a line every day.
+- *Controls.* daily1's arms, which play the same job draws; round 1 of each E arm is expected to be its control's
+  round 1, game for game.
+- *Machine.* 12 slots, beside growth1, daily1 and later the chain's next stage; it starts after `econcheck` meets its
+  criteria. The stages share the machine and each runs slower.
+- *Readings, fixed now.*
+  1. Validity, as daily1's reading 1, with the economy summary logged for every trained seat. Round 1 of each arm
+     against its control's round 1, game by game; a replicate is read as same-seed pairs only if each of its arms
+     has at least 95 of 100 games the same as its control's.
+  2. Described: the economy bonus paid, the income and the growth value at day 28, the gold at day 112, dwellings
+     and buildings; each arm's rise from rounds 1–2 to 7–12.
+  3. `Q` by the whole-army yardstick (`0.5:4400,5100,15500`), each E arm minus its control, rounds 7–12, by the
+     readout's rule over the pairs: raised if every pair is positive with a mean of at least 0.02. Described beside
+     it: the growth paid, heroes lost, neutral battles won and lost.
+  4. The benchmark at 2120, as daily1's reading 4: the three primary measures (no hero at day 7, at or above
+     Nullkiller's army at day 14, Nullkiller won before day 14), each E arm against its control, the pairs pooled
+     (Ea:Da, ELa:DLa, Eb:Db, ELb:DLb). It helps on a measure if p < 0.017 in its favour and at least three of four
+     pairs point that way; it harms if p < 0.05 against it and at least three point that way. Reported, not judged:
+     parity at day 28, recruited anything, built a dwelling, a Nullkiller town taken, wins, losses by day bands, and
+     both sides' economy by day where the evaluation keeps the day lines.
+  5. *Decision.* Adopted if it helps on at least one primary measure and harms on none; the long run then carries it,
+     with what daily1 decides for the growth bonus. Not adopted but `Q` raised with no harm: 12 more rounds and the
+     benchmark at 2132 decide by the same rule. Otherwise it is closed, and readings 2 and 3 are looked at first.
+- *Not claimed in any case.* A larger economy in self-play is not strength; strength is read from the benchmark only.
+- *Limits.* The controls are trained in another stage and on another runtime; `econcheck` (criterion 2) and reading 1
+  check that the runtimes play the same games. The growth value counts dwellings, not whether their creatures are
+  bought. The prices of the resources are a convention.
+- *Estimate.* 48 arm-updates; beside the other stages, ten to fourteen hours, then four evaluations.

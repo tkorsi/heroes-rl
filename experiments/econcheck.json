@@ -1,0 +1,24 @@
+{
+ "name": "econcheck",
+ "note": "A check, not an experiment of the tree: the runtime claude-nk-econ-v1 and the daily bonus for the economy's growth in the real engine. One arm, EC, growthcheck's GB with --economy-bonus 0.2,0.2 --economy-scales 1000,1000 on the new runtime, on growthcheck's seeds: its 12 games are expected to be growthcheck's, game for game, and its engine folders are kept so that every seat's payments can be recomputed from the engine's own lines. Journal, 2026-12-04, 'A bonus for the economy's growth ...'.",
+ "parent": {
+  "state": "stages/signal1/arms/Ba",
+  "updates": 2108
+ },
+ "rounds": 1,
+ "games": 12,
+ "seed_base": 2026131800,
+ "common": "--seat-relative --both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3 --target-kl 0.02 --win-discount 0.97 --starts {curriculum}/maps/parity1/train-mix.json --stack-sizes --vcmi {artifacts}/runtime/claude-nk-econ-v1/bin/vcmiclient --reorders 2 --useful-windows --day-lines --keep-game-files",
+ "pipeline": "--start-on handed --slots 8 --update-qos",
+ "environment": {
+  "HEROES_SEGMENT_WINDOWS": "512",
+  "PYTHONPATH": "{artifacts}/perf-opt-mq0j5t/pydeps"
+ },
+ "vcmi": "{artifacts}/runtime/claude-nk-econ-v1/bin/vcmiclient",
+ "arms": [
+  {
+   "name": "EC",
+   "settings": "--parity-bonus 0.5 --parity-scales 4400,5100,15500 --growth-bonus 0.2 --growth-scale 1000 --economy-bonus 0.2,0.2 --economy-scales 1000,1000"
+  }
+ ]
+}

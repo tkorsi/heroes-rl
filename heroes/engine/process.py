@@ -59,6 +59,10 @@ class Engine:
     # With the battle record: its "day" line at the start of every day instead of days 7, 14 and 28 alone
     # (EXPLORER_RL_DAY_LINES=1). Like the rest of the record it is never shown to the policy.
     day_lines: bool = False
+    # The day lines carry each player's economy (resources, daily income, the weekly growth value of its built
+    # dwellings, buildings; ``heroes.economy``), as the plugin of claude-nk-econ-v1 and later always writes them.
+    # Nothing is asked of the engine: this only refuses, before any game, an engine whose plugin cannot.
+    economy: bool = False
     # Every visible neutral stack carries its size band, the "few" to "legion" its hover text names to any player
     # (EXPLORER_RL_STACK_SIZE=1, ``ObjectView.quantity``). Unlike the battle record, this changes what the policy is
     # shown: only a checkpoint whose band inputs start at zero (policy.BAND_BIT) plays as it did without it.
@@ -91,6 +95,11 @@ class Engine:
             raise ValueError("A line for every day is part of the battle record: ask for the record too")
         if self.day_lines and not records_every_day(binary):
             raise RuntimeError(f"This engine cannot record every day (its ExplorerRL plugin has no EXPLORER_RL_DAY_LINES): "
+                               f"{binary}")
+        if self.economy and not self.day_lines:
+            raise ValueError("The economy is part of the record's day lines: ask for a line every day too")
+        if self.economy and not records_economy(binary):
+            raise RuntimeError(f"This engine cannot record the economy (its ExplorerRL plugin writes no growth_value): "
                                f"{binary}")
         if self.stack_sizes and not shows_stack_sizes(binary):
             raise RuntimeError(f"This engine cannot show stack sizes (its ExplorerRL plugin has no EXPLORER_RL_STACK_SIZE): "
@@ -258,6 +267,14 @@ def records_every_day(binary):
     cannot would ignore EXPLORER_RL_DAY_LINES and write days 7, 14 and 28 alone, so the request is refused instead."""
     plugins = Path(binary).resolve().parent / "AI"
     return any(b"EXPLORER_RL_DAY_LINES" in path.read_bytes() for path in plugins.glob("*ExplorerRL*"))
+
+
+@functools.lru_cache(maxsize=None)
+def records_economy(binary):
+    """Whether the engine at ``binary`` writes each player's economy in its record's day lines (``Engine.economy``).
+    One that cannot would write lines without it, and the economy bonus would pay nothing, so it is refused instead."""
+    plugins = Path(binary).resolve().parent / "AI"
+    return any(b"growth_value" in path.read_bytes() for path in plugins.glob("*ExplorerRL*"))
 
 
 @functools.lru_cache(maxsize=None)

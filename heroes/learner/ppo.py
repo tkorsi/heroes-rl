@@ -126,6 +126,9 @@ class Trajectory:
     penalties: tuple = ()
     # The daily bonus for army growth in the same form (``heroes.growth``). Empty, the default, changes nothing.
     growth: tuple = ()
+    # The daily bonus for the economy's growth in the same form (``heroes.economy``). Empty, the default, changes
+    # nothing.
+    economy: tuple = ()
 
     def __post_init__(self):
         count = len(self.decisions)
@@ -144,6 +147,7 @@ class Trajectory:
         check_bonuses(self.bonuses, count)
         check_bonuses(self.penalties, count)
         check_bonuses(self.growth, count)
+        check_bonuses(self.economy, count)
 
     @property
     def window_penalty(self):
@@ -154,7 +158,7 @@ class Trajectory:
         rewards[-1] = self.reward
         for index in self.window_repeat_indices[:MAX_PENALIZED_WINDOW_REPEATS]:
             rewards[index] += WINDOW_REPEAT_PENALTY
-        for extra in (self.bonuses, self.penalties, self.growth):  # set after construction by heroes.actor.play
+        for extra in (self.bonuses, self.penalties, self.growth, self.economy):  # set by heroes.actor.play
             check_bonuses(extra, len(self.decisions))
             for index, bonus in extra:
                 rewards[index] += bonus

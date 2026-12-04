@@ -33,6 +33,10 @@ The script is the JSON in ``FAKE_VCMI``:
            seat is shown it (default false)
   defeats  true with events: blue's hero also attacks a neutral stack on day 1
            and loses, and red's on day 3 (default false)
+  economy  true for day lines that carry both players' economy, as the
+           plugin of claude-nk-econ-v1 writes it: red's daily income 500 + 50
+           gold a day, blue's 750 + 50, both with 2 wood a day from day 5; a
+           weekly growth value of 300 a day for red, 200 for blue (default false)
   native_winner  the seat the engine's native end-of-game lines name as the
            winner of a game against the built-in opponent (default: winner)
   teacher  the lines the engine's army teacher recorder writes for the
@@ -103,6 +107,7 @@ CAPTURED = SCRIPT.get("captured", False)
 DEFEATS = SCRIPT.get("defeats", False)
 BATTLES = os.environ.get("EXPLORER_RL_BATTLE_RECORD") == "1"
 DAY_LINES = os.environ.get("EXPLORER_RL_DAY_LINES") == "1"  # the record's day line every day, not on three days
+ECONOMY = SCRIPT.get("economy", False)  # day lines with both players' economy, as claude-nk-econ-v1 writes them
 BANDS = os.environ.get("EXPLORER_RL_STACK_SIZE") == "1"
 
 
@@ -168,6 +173,11 @@ class Seat:
                    "hero_total_strength": base + step * day, "garrison_strength": 100}
                   for player, base, step in ((0, 1000, 100), (1, 800, 150))]
         line = {"kind": "day", "player": self.player, "day": day, "first_player": 0, "totals": totals}
+        if ECONOMY:
+            line["economy"] = [{"player": player, "resources": [10, 0, 10, 0, 0, 0, 5000 + 100 * day],
+                                "income": [2 * (day >= 5), 0, 0, 0, 0, 0, gold + 50 * day], "growth_value": growth * day,
+                                "buildings": 1 + day // 3}
+                               for player, gold, growth in ((0, 500, 300), (1, 750, 200))]
         self.record.write(json.dumps(line, separators=(",", ":")) + "\n")
         self.record.flush()
 

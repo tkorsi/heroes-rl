@@ -21,6 +21,8 @@ under the stage's name.
 | `growth1b.json` | Every cell of A1's base arms and of growth1 trained on from update 2108, each arm from its own state; prepared whole or in part (`stage.py prepare --arms ... --name ...`) by the rule fixed before growth1's result | 2026-12-04, "After growth1 ..." |
 | `growthcheck.json` | A check, not an experiment of the tree: the daily bonus for army growth paid in the real engine, one arm from A1's Ba, twelve games with their engine folders kept | 2026-12-04, "A bonus for army growth paid every day ..." |
 | `daily1.json` | The daily bonus for army growth on A1's whole-army arms, trained from update 2108 on growth1b's seeds, so that the chain's stage holds the controls; prepared whole or in part by the rule fixed before its first game | 2026-12-04, "A bonus for army growth paid every day ..." |
+| `econcheck.json` | A check, not an experiment of the tree: the runtime that records each player's economy and the daily bonus for the economy's growth in the real engine, on growthcheck's seeds, twelve games with their engine folders kept | 2026-12-04, "A bonus for the economy's growth ..." |
+| `econ1.json` | The daily bonus for the economy's growth (income and the growth of the built dwellings) on top of daily1's arms, on daily1's seeds, so that daily1 holds the controls | 2026-12-04, "A bonus for the economy's growth ..." |
 
 `signal1` was prepared by hand before `stage.py` existed; its file records the same configuration.
 

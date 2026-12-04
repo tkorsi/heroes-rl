@@ -87,6 +87,22 @@ def _config(arguments):
         changes.update(growth_bonus=arguments.growth_bonus, growth_scale=scale, battle_record=True, day_lines=True)
     elif getattr(arguments, "growth_scale", None) is not None:
         raise ValueError("--growth-scale goes with --growth-bonus")
+    if getattr(arguments, "economy_bonus", None) is not None:
+        from . import economy
+        weights = tuple(float(item) for item in arguments.economy_bonus.split(","))
+        scales = getattr(arguments, "economy_scales", None)
+        scales = config.economy_scales if scales is None else tuple(float(item) for item in scales.split(","))
+        try:
+            economy.check(weights, scales)
+        except ValueError:
+            raise ValueError("--economy-bonus takes two weights of zero or more, not both zero, and --economy-scales "
+                             "two positive scales: income, growth") from None
+        if getattr(arguments, "opponent", None) is not None:
+            raise ValueError("--economy-bonus is for self-play")
+        # The bonus reads the economy in every day's line of the battle record.
+        changes.update(economy_bonus=weights, economy_scales=scales, battle_record=True, day_lines=True)
+    elif getattr(arguments, "economy_scales", None) is not None:
+        raise ValueError("--economy-scales goes with --economy-bonus")
     if getattr(arguments, "opponent", None) is not None:
         changes["opponent"] = arguments.opponent
         # The built-in opponent can hang the engine: such a game fails after this silence and is played again.
@@ -293,6 +309,14 @@ def main(argv=None):
                                       "of the later day (heroes.growth; needs an engine that can record every day)")
             command.add_argument("--growth-scale", type=float,
                                  help="with --growth-bonus: the army in the potential's denominator (default 1000)")
+            command.add_argument("--economy-bonus",
+                                 help="self-play: two weights, income and growth, comma separated; each trained seat "
+                                      "is paid the change of w_income x ln(1 + its daily income in gold / s_income) + "
+                                      "w_growth x ln(1 + the weekly growth value of its dwellings / s_growth) from "
+                                      "each day to the next (heroes.economy; needs an engine that records the "
+                                      "economy every day)")
+            command.add_argument("--economy-scales",
+                                 help="with --economy-bonus: s_income,s_growth (default 1000,1000)")
             command.add_argument("--stack-sizes", action="store_true",
                                  help="show the policy each visible neutral stack's size band, as its hover text "
                                       "names it (needs an engine that can; start from a checkpoint whose band "

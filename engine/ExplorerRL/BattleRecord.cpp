@@ -29,8 +29,9 @@
 // are looked up and never assigned, since assigning one would change the handles the policy is shown later.
 //
 // The same file gets a "day" line at the start of days 7, 14 and 28, or of every day with EXPLORER_RL_DAY_LINES=1:
-// both baseline players' whole armies, as a start line's totals give them, with their hero and town counts. The
-// start of day D is the first turn start the server announces on that day
+// both baseline players' whole armies, as a start line's totals give them, with their hero and town counts, and
+// ("economy") each player's resources, daily income, the weekly growth value of its built dwellings and its number
+// of buildings (playerEconomy). The start of day D is the first turn start the server announces on that day
 // (PlayerStartsTurn, which reaches every player's interface): the server has applied its new-day processing (income,
 // creature growth, movement and mana) and the first player's turn-start events, and no request of day D has been
 // applied yet. Every seat writes the same moment, whichever colour it plays. A day the game does not reach has no line.
@@ -193,6 +194,55 @@ JsonNode playerTotals(const CGameState & state, int player)
 	node["hero_army_strength"].Integer() = clampToInteger(heroArmy);
 	node["hero_total_strength"] = totalKnown ? JsonNode(clampToInteger(heroTotal)) : JsonNode();
 	node["garrison_strength"].Integer() = clampToInteger(garrisons);
+	return node;
+}
+
+/// A baseline player's economy at this moment, for the day line: its stock of the seven resources (wood, mercury,
+/// ore, sulfur, crystal, gems, gold), the daily income of everything it owns (its towns, mines and other ownable
+/// objects, summed as the server's new-day processing sums them before an AI player's bonus), the weekly growth of
+/// its towns' built dwellings valued by the best creature each offers (growth times VCMI's AI value), and the number
+/// of buildings its towns have.
+JsonNode playerEconomy(const CGameState & state, int player)
+{
+	JsonNode node;
+	node["player"].Integer() = player;
+	const auto found = state.players.find(PlayerColor(player));
+	if(found == state.players.end())
+		return node;
+	const PlayerState & owner = found->second;
+	ResourceSet income;
+	for(const auto * object : owner.getOwnedObjects())
+		if(object && object->asOwnable())
+			income += object->asOwnable()->dailyIncome();
+	JsonNode resources, daily;
+	resources.Vector();
+	daily.Vector();
+	for(size_t index = 0; index < 7; ++index)
+	{
+		resources.Vector().emplace_back(static_cast<int64_t>(owner.resources[index]));
+		daily.Vector().emplace_back(static_cast<int64_t>(income[index]));
+	}
+	node["resources"] = resources;
+	node["income"] = daily;
+	uint64_t growthValue = 0;
+	int64_t buildings = 0;
+	for(const auto * town : owner.getTowns())
+	{
+		if(!town)
+			continue;
+		buildings += static_cast<int64_t>(town->getBuildings().size());
+		for(size_t level = 0; level < town->creatures.size(); ++level)
+		{
+			if(town->creatures[level].second.empty())
+				continue; // no dwelling of this level is built
+			const int growth = town->creatureGrowth(static_cast<int>(level));
+			const CCreature * creature = town->creatures[level].second.back().toCreature();
+			if(growth > 0 && creature)
+				growthValue += static_cast<uint64_t>(growth) * static_cast<uint64_t>(std::max(0, creature->getAIValue()));
+		}
+	}
+	node["growth_value"].Integer() = clampToInteger(growthValue);
+	node["buildings"].Integer() = buildings;
 	return node;
 }
 
@@ -363,6 +413,17 @@ void ExplorerRL::recordStartOfDay(PlayerColor first) noexcept
 			const CGameState & state = static_cast<const IGameInfoCallback &>(*callback).gameState();
 			for(const int player : {0, 1})
 				record["totals"].Vector().push_back(playerTotals(state, player));
+			try
+			{
+				for(const int player : {0, 1})
+					record["economy"].Vector().push_back(playerEconomy(state, player));
+			}
+			catch(const std::exception & error)
+			{
+				// The armies stand without the economy: a failure here names itself and erases nothing else.
+				record.Struct().erase("economy");
+				record["economy_failure"].String() = error.what();
+			}
 		}
 		catch(const std::exception & error)
 		{
