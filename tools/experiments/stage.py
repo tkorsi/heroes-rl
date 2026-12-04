@@ -19,10 +19,11 @@ evaluation games, so the launch rule of AGENTS.md applies to whoever starts it.
 
 ``resume`` is for after a restart of the machine, which ends both jobs and brings neither back. It starts again,
 through ``launchd_run.sh`` from the frozen source, whichever of the two has neither ended nor is running: the
-training job when ``job.log`` has no ``LAUNCHD-RUN-EXIT`` line (the driver skips every arm's finished rounds, and
-the trainer plays an unfinished round again from its seed), and the follow-up when the last run in ``after.status``
-neither stopped nor finished. What the interrupted training job wrote is kept as ``job.log.N``, since the launcher
-empties the log it is given, and an evaluation folder without a summary is moved aside as
+training job when ``job.log`` has no line that begins with ``LAUNCHD-RUN-EXIT`` (the driver skips every arm's
+finished rounds, and the trainer plays an unfinished round again from its seed), and the follow-up when the last
+run in ``after.status`` neither stopped nor finished. Only a line that begins with the mark is the launcher's: a
+job may quote another job's last line in a note. What the interrupted training job wrote is kept as ``job.log.N``,
+since the launcher empties the log it is given, and an evaluation folder without a summary is moved aside as
 ``evals/interrupted-TIME-NAME``, since the follow-up refuses one. A job that ended by itself, with whatever status,
 and a follow-up that stopped on a problem are left alone: those are for a person to read. ``--dry`` says what it
 would do and changes nothing. It starts training and evaluation games, so the launch rule applies to its caller too.
@@ -246,6 +247,15 @@ def plan_maps(path):
     return maps
 
 
+def end_mark(log):
+    """The launcher's last line in a job's log (``LAUNCHD-RUN-EXIT <status>``), or None while the job has not ended.
+
+    Only a line that begins with the mark counts: a job may quote another job's last line in a note of its own."""
+    lines = log.read_text(errors="replace").splitlines() if log.is_file() else ()
+    marks = [line.strip() for line in lines if line.startswith("LAUNCHD-RUN-EXIT ")]
+    return marks[-1] if marks else None
+
+
 def after(stage, poll=20.0):
     stage = Path(stage).resolve()
     spec = json.loads((stage / "spec.json").read_text())
@@ -264,9 +274,8 @@ def after(stage, poll=20.0):
 
     note(f"{spec['name']}: the follow-up started; waiting for the training job")
     log = stage / "job.log"
-    while not (log.is_file() and "LAUNCHD-RUN-EXIT" in log.read_text(errors="replace")):
+    while not (ending := end_mark(log)):
         time.sleep(poll)
-    ending = log.read_text(errors="replace").strip().splitlines()[-1]
     note(f"the training job ended: {ending}")
     readout = spec["readout"]
     command = [python, "tools/experiments/training_readout.py", str(stage), "--parent-updates",
@@ -290,7 +299,7 @@ def after(stage, poll=20.0):
         return stop(f"arms not at update {last}: {behind}")
     if valid:
         return stop("the training readout found problems (analysis/training_readout.txt)")
-    if ending.strip() != "LAUNCHD-RUN-EXIT 0":
+    if ending != "LAUNCHD-RUN-EXIT 0":
         return stop("the training job did not exit with 0")
     evaluate = spec["evaluate"]
     if not evaluate["updates"]:
@@ -381,8 +390,8 @@ def resume(stage, dry=False, running=job_running, start=start_job):
 
     started = []
     log = stage / "job.log"
-    if log.is_file() and "LAUNCHD-RUN-EXIT" in log.read_text(errors="replace"):
-        note(f"{name}: the training job ended by itself ({log.read_text(errors='replace').strip().splitlines()[-1]})")
+    if end_mark(log):
+        note(f"{name}: the training job ended by itself ({end_mark(log)})")
     elif running(name):
         note(f"{name}: the training job is running")
     else:

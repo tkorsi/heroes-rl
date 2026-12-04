@@ -14,8 +14,10 @@
 #                    neither ended nor run.
 #   active_jobs.txt  labels (without "local.heroes.") of other jobs started through launchd_run.sh, one a line: a
 #                    chain that waits for one stage and starts the next. Such a job is started again from the
-#                    launcher's own files for it, with its log continued, when that log has no LAUNCHD-RUN-EXIT line
-#                    and the job does not run. It must be safe to run from its beginning again.
+#                    launcher's own files for it, with its log continued, when that log has no line that begins
+#                    with LAUNCHD-RUN-EXIT and the job does not run. (A job may quote another job's last line in a
+#                    note of its own; only a line that begins with the mark is the launcher's.) It must be safe to
+#                    run from its beginning again.
 #
 # Empty lines and lines that begin with "#" are skipped, and so are a name without a prepared stage and a label
 # without the launcher's files. A job that ended by itself or is running is left alone. To keep a job that was
@@ -118,8 +120,8 @@ if [ -f "$STATE/active_jobs.txt" ]; then
     if [ ! -f "$plist" ]; then note "job $label: no launcher files; skipped"; continue; fi
     log=$(/usr/libexec/PlistBuddy -c 'Print :StandardOutPath' "$plist" 2>/dev/null)
     if [ -z "$log" ]; then note "job $label: its launcher file names no log; skipped"; status=1; continue; fi
-    if grep -q "LAUNCHD-RUN-EXIT" "$log" 2>/dev/null; then
-      note "job $label: ended by itself ($(grep "LAUNCHD-RUN-EXIT" "$log" | tail -1))"
+    if grep -q "^LAUNCHD-RUN-EXIT " "$log" 2>/dev/null; then
+      note "job $label: ended by itself ($(grep "^LAUNCHD-RUN-EXIT " "$log" | tail -1))"
     elif running "$label"; then
       note "job $label: running"
     elif [ "$DRY" = 1 ]; then

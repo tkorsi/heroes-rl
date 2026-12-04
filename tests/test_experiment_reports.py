@@ -591,6 +591,14 @@ def test_a_stage_is_resumed_after_a_restart_only_where_a_job_neither_ended_nor_r
     # A second time: the next free name.
     (folder / "job.log").write_text("start arm=Ba round=7\n")
     assert resume(running=("trialev",)) == ["trial"] and (folder / "job.log.2").read_text().endswith("round=7\n")
+    # A line that only quotes the launcher's mark is no end of this job: the follow-up's wait and resume read the
+    # end the same way.
+    (folder / "job.log").write_text("12:00 the job before ended: LAUNCHD-RUN-EXIT 0\n")
+    assert stage.end_mark(folder / "job.log") is None and stage.end_mark(folder / "no-such.log") is None
+    assert resume(running=("trialev",)) == ["trial"] and (folder / "job.log.3").is_file()
+    (folder / "job.log").write_text("LAUNCHD-RUN-EXIT 1\nstarted again\nthe job before: LAUNCHD-RUN-EXIT 0\n"
+                                    "LAUNCHD-RUN-EXIT 0\n")
+    assert stage.end_mark(folder / "job.log") == "LAUNCHD-RUN-EXIT 0"
     # Jobs that run are left alone.
     (folder / "job.log").write_text("start arm=Ba round=9\n")
     assert resume(running=("trial", "trialev")) == [] and (folder / "job.log").is_file()
@@ -652,11 +660,13 @@ def test_the_campaign_resume_script_says_what_it_would_start_and_starts_nothing_
     (stages / "trial/spec.json").write_text(json.dumps(
         {"name": "trial-resumetest", "source": str(tmp_path), "python": sys.executable, "environment": {}}))
     (state / "active.txt").write_text("# the stages\n\ntrial\nabsent\n")
-    for label, log in (("resumetest-ended", "a start\nLAUNCHD-RUN-EXIT 0\n"), ("resumetest-cut", "a start\n")):
+    for label, log in (("resumetest-ended", "a start\nLAUNCHD-RUN-EXIT 0\n"), ("resumetest-cut", "a start\n"),
+                       ("resumetest-quotes", "12:00 the training job ended: LAUNCHD-RUN-EXIT 0\n")):
         (tmp_path / f"{label}.log").write_text(log)
         (launcher / f"local.heroes.{label}.plist").write_bytes(plistlib.dumps(
             {"Label": f"local.heroes.{label}", "StandardOutPath": str(tmp_path / f"{label}.log")}))
-    (state / "active_jobs.txt").write_text("resumetest-ended\nresumetest-cut\nresumetest-nofiles")  # no last newline
+    (state / "active_jobs.txt").write_text(
+        "resumetest-ended\nresumetest-cut\nresumetest-quotes\nresumetest-nofiles")  # no last newline
     script = REPOSITORY / "tools/experiments/resume_campaign.sh"
     environment = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
                    "HEROES_ARTIFACTS": str(artifacts), "HEROES_PYTHON": sys.executable}
@@ -667,6 +677,7 @@ def test_the_campaign_resume_script_says_what_it_would_start_and_starts_nothing_
                      "dry run: would start local.heroes.trial-resumetestev (log after.log)",
                      "job resumetest-ended: ended by itself (LAUNCHD-RUN-EXIT 0)",
                      "dry run: would start local.heroes.resumetest-cut again",
+                     "dry run: would start local.heroes.resumetest-quotes again",  # it only quotes another's mark
                      "job resumetest-nofiles: no launcher files; skipped"):
         assert expected in done.stdout, (expected, done.stdout)
     assert (state / "resume.log").read_text() == done.stdout
