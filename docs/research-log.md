@@ -19184,3 +19184,55 @@ it is the one command to run.
 - Nothing runs this by itself. Starting it at login would take a launch agent in the user's account, a standing
   change to the machine that is the user's to decide; it is asked for, not made.
 - Not tried on a real interrupted stage: there is none to try it on.
+
+### 2026-12-04 — A launch agent starts the campaign's jobs again at login (the user's decision; implemented, tested, installed)
+
+**Decision.** Asked whether to set up a launch agent that resumes the campaign at login after a restart, the user
+answered "Yes, set it up" (at about 13:37). It is a standing change to the user's machine and covers that agent
+only.
+
+**What.** `tools/experiments/resume_campaign.sh [--dry | --install | --remove]`. What is to be running is campaign
+state, kept in `claude-curriculum/chain`:
+
+- `active.txt` names stages. Each goes to `stage.py resume` (the entry above).
+- `active_jobs.txt` names other jobs started through `launchd_run.sh`, by label: a chain that waits for one stage
+  and starts the next. Such a job is started again from the launcher's own files for it, its log continued, when
+  that log has no `LAUNCHD-RUN-EXIT` line and the job does not run. It must be safe to run from its beginning.
+- A job that ended by itself or is running is left alone. A name without a prepared stage, or a label without the
+  launcher's files, is skipped.
+- On battery power nothing is started: it waits for mains power, up to twelve hours, and gives up then.
+- `--install` writes `~/Library/LaunchAgents/local.heroes.resume-campaign.plist` and loads it: the script runs at
+  every login, and once when it is installed. `--remove` takes it away by its exact label.
+- The private `chain/resume_campaign.sh` of the entry above now only calls the tracked script of the tools snapshot
+  named in `chain/resume_tools.txt`.
+
+**Tested.**
+
+- `tests/test_experiment_reports.py`: the script's dry run on written state: a stage without a preparation and a
+  label without files are skipped, an ended job is left, the others are named, and nothing is started or changed.
+  The suite passes: 215 tests.
+- For real, on dummies that echo and sleep (no game, no update), with a scratch state folder:
+  - By hand: a dummy job stopped in mid-run was started again and its log continued; a dummy stage's two jobs were
+    started through `stage.py resume` and both ended; a second run found nothing to start.
+  - The agent itself, installed on the scratch state: launchd ran it, and it started the stopped dummy again. So
+    a job of launchd can load other jobs, which the chain also relies on and has not yet done for real.
+  - The dummies were removed by their exact labels.
+
+**Installed** at 13:46:18 on the campaign's state, from the tools snapshot of commit `ff6ed50`
+(`chain/tools-ff6ed5025103`). Its first run, with A1's three jobs running: `growth1` and `growth1t` "not prepared;
+skipped"; `signal1`, `signal1ev3` and `chain1` "running"; exit 0. Nothing was started.
+
+- `active.txt`: `growth1`, `growth1t` (the chain prepares one of them).
+- `active_jobs.txt`: `signal1`, `signal1ev3`, `chain1`.
+
+**Limits.**
+
+- It runs at login, not when the machine starts: after a restart someone has to log in.
+- To stop a stage for good, its line has to be removed from `active.txt`; otherwise the next login starts it again.
+- It does not watch running jobs. A stage that runs when mains power goes keeps running on battery until the
+  machine stops, as it did last night.
+- A1's own follow-up, started again in the middle of an evaluation, stops at the folder without a summary, by its
+  own rule, and the chain then launches nothing. That hour today is still for a hand. Stages prepared by `stage.py`
+  do not have this gap.
+- macOS lists the agent under its login items as `sh`. Switched off there, it does not run.
+- Not exercised: the wait on battery power (the machine is on mains), and a real restart.
