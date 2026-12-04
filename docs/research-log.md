@@ -19354,3 +19354,42 @@ cannot make a setting "raise Q").
 
 **Not claimed.** A larger paid quantity in self-play is not strength, and here it came with less contact. Whether
 any arm does better against Nullkiller is the benchmark's to say.
+
+### 2026-12-04 — Correction: a job has ended when its log has a line that begins with the launcher's mark (a false signal; fixed, tested, the agent installed again)
+
+**What happened.** At 14:03 a waiter of mine reported A1's follow-up as ended. It had not ended: it was at the
+first of its eight evaluations. The follow-up notes the training job's last line in its own log (`training job
+ended: LAUNCHD-RUN-EXIT 0`, at 14:02:25), and the waiter looked for the mark anywhere in that log. Nothing was read
+or decided on the signal; the entry above reads the training only, which had ended.
+
+**The same test was in the tools.**
+
+- `resume_campaign.sh` (commit `ff6ed50`, the agent installed at 13:46): for a label in `active_jobs.txt` it took
+  the mark anywhere in the job's log for that job's end. Tried on the campaign's state at 14:15:39 with `--dry`,
+  while `signal1ev3` was at its fourth evaluation: "job signal1ev3: ended by itself (2026-12-04 14:02:25 training
+  job ended: LAUNCHD-RUN-EXIT 0)". After a restart in that hour it would not have started the follow-up again, and
+  the chain would have waited for a job that nobody runs.
+- `stage.py`: the follow-up's wait for the training job, and `resume`, read `job.log` the same way. The training
+  job's log does not quote the mark, so no case is known where they were wrong. A follow-up's own state `resume`
+  reads from `after.status` by other words, and that was right.
+- The follow-up of every stage prepared by `stage.py` notes the training job's last line in `after.log` too, so a
+  wait for the mark anywhere in that log ends when the training ends, about an hour early.
+
+**Fix** (commit `738371d`). Only a line that begins with `LAUNCHD-RUN-EXIT ` is the launcher's.
+
+- `stage.py`: one function, `end_mark(log)`, gives the last such line or nothing. The follow-up's wait and
+  `resume` both use it.
+- `resume_campaign.sh`: `grep "^LAUNCHD-RUN-EXIT "`.
+- Tests: a `job.log` that only quotes the mark is resumed; a job whose log only quotes it "would start"; a log with
+  an earlier end, a quote and a later end gives the later end. The suite passes: 215 tests.
+- The frozen sources of stages prepared before this commit keep the old wait in their follow-up. It reads the
+  training job's log, which does not quote the mark.
+
+**Installed again** at 14:15:46 from the tools snapshot of commit `738371d` (`chain/tools-738371d688e3`; the user's
+approval of this agent, entry above). Its run: `growth1` and `growth1t` "not prepared; skipped"; `signal1` "ended
+by itself (LAUNCHD-RUN-EXIT 0)"; `signal1ev3` and `chain1` "running"; exit 0; nothing started.
+`chain/resume_tools.txt` names the new snapshot.
+
+**Read the earlier entry so:** where it says a job is started again "when that log has no `LAUNCHD-RUN-EXIT`
+line", it is a line that begins with the mark. My own waits for a follow-up's end use the anchored form, or the
+words "the follow-up is done" and "stopped:" in `after.status`.
