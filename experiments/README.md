@@ -18,5 +18,9 @@ under the stage's name.
 | `plancheck3.json` | The same twelve games for the update's gradient clip: the value head clipped apart from the policy (`--clip-apart`), the trunk setting, and both | 2026-12-04, "The gradient clip ..." |
 | `growth1.json` | A bonus on the army the heroes carry, in the first month (F) and through the game (G), with and without credit by game day, every arm with `--clip-apart`; started if A1 does not adopt the trunk setting | 2026-12-03, "growth1 ...", and 2026-12-04, "The gradient clip ..." |
 | `growth1t.json` | The same stage with `--value-trunk 1` in every arm and one gradient norm over all, as A1's arms with the trunk; started instead if A1 adopts the trunk setting | 2026-12-03, "growth1 ...", and 2026-12-04, "The gradient clip ..." |
+| `growth1b.json` | Every cell of A1's base arms and of growth1 trained on from update 2108, each arm from its own state; prepared whole or in part (`stage.py prepare --arms ... --name ...`) by the rule fixed before growth1's result | 2026-12-04, "After growth1 ..." |
 
 `signal1` was prepared by hand before `stage.py` existed; its file records the same configuration.
+
+A stage that trains a prepared stage's arms on has no file here: `stage.py extend STAGE NAME` derives it from that
+stage's `spec.json`, and the new stage's `spec.json` says in `extends` what it goes on from.

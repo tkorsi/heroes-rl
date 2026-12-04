@@ -515,6 +515,78 @@ def test_a_stage_specification_is_checked_before_anything_is_made(tmp_path, monk
     assert not (tmp_path / "artifacts").exists()
 
 
+def test_a_stage_is_prepared_with_some_of_its_arms_and_its_arms_are_trained_on_in_a_new_stage(
+        tmp_path, monkeypatch, capsys):
+    import subprocess
+
+    import pytest
+    import stage
+
+    artifacts = tmp_path / "artifacts"
+    curriculum = artifacts / "claude-curriculum"
+    parent = curriculum / "stages/old/arms/P"
+    (parent / "checkpoints").mkdir(parents=True)
+    (parent / "checkpoints/update-000010.pt").write_bytes(b"weights at ten")
+    (parent / "latest.json").write_text(json.dumps({"checkpoint": "checkpoints/update-000010.pt", "updates": 10}))
+    monkeypatch.setenv("HEROES_ARTIFACTS", str(artifacts))
+    monkeypatch.chdir(REPOSITORY)
+    path = stage_spec(tmp_path, evaluate={"updates": [12]})
+    # Some of the arms under another name: the specification's order, and of each contrast the pairs among them.
+    for arms, message in ((["La", "Zz"], "not distinct arms among Ba La Bb Lb"), (["La", "La"], "not distinct arms")):
+        with pytest.raises(SystemExit, match=message):
+            stage.main(["prepare", str(path), "--name", "part", "--arms", *arms])
+    with pytest.raises(SystemExit, match="needs a name"):
+        stage.main(["prepare", str(path), "--name", "a part"])
+    assert not (curriculum / "stages/part").exists() and not (curriculum / "stages/trial").exists()
+    assert stage.main(["prepare", str(path), "--name", "part", "--arms", "Lb", "La", "Ba"]) == 0
+    folder = curriculum / "stages/part"
+    written = json.loads((folder / "spec.json").read_text())
+    assert (written["name"], written["of"], [arm["name"] for arm in written["arms"]]) == ("part", "trial", ["Ba", "La", "Lb"])
+    assert written["contrasts"] == {"day": [["La", "Ba"]]} and sorted(p.name for p in (folder / "arms").iterdir()) == [
+        "Ba", "La", "Lb"]
+    assert "--arms Ba La Lb --first $FIRST" in (folder / "job.sh").read_text()
+    assert "launchd_run.sh part " in capsys.readouterr().out and (curriculum / "src-part/SOURCE.commit").is_file()
+    # The stage trained its two rounds; one arm's parent trained on beyond them.
+    for arm, weights in (("Ba", b"Ba at twelve"), ("La", b"La at twelve"), ("Lb", b"Lb at twelve")):
+        (folder / "arms" / arm / "checkpoints/update-000012.pt").write_bytes(weights)
+        (folder / "arms" / arm / "latest.json").write_text(json.dumps(
+            {"checkpoint": "checkpoints/update-000012.pt", "updates": 12, "games": 36}))
+    # Trained on: each arm from its own state, its own settings, the seeds going on, the last update evaluated.
+    assert stage.main(["extend", str(folder), "part2"]) == 0
+    second = curriculum / "stages/part2"
+    written = json.loads((second / "spec.json").read_text())
+    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    assert (written["name"], written["rounds"], written["seed_base"], written["parent"]["updates"]) == ("part2", 2, 502, 12)
+    assert written["extends"] == {"stage": "part", "updates": 12} and "of" not in written and written["commit"] == head
+    assert written["evaluate"]["updates"] == [14] and written["contrasts"] == {"day": [["La", "Ba"]]}
+    assert [(arm["name"], arm["settings"], arm["seed_offset"], arm["parent"]) for arm in written["arms"]] == [
+        (name, settings, offset, {"state": str(folder / "arms" / name), "updates": 12})
+        for name, settings, offset in (("Ba", "", 0), ("La", "--day-lambda 0.95", 0), ("Lb", "--day-lambda 0.95", 20))]
+    for arm in ("Ba", "La", "Lb"):
+        assert (second / "arms" / arm / "checkpoints/update-000012.pt").read_bytes() == f"{arm} at twelve".encode()
+        assert json.loads((second / "arms" / arm / "latest.json").read_text())["updates"] == 12
+    job = (second / "job.sh").read_text()
+    assert "--arms Ba La Lb --first $FIRST --last $LAST --seed-base 502 --parent-updates 12 --games 3" in job
+    assert "FIRST=${1:-1}; LAST=${2:-2}" in job and "--seed-offset Lb=20" in job and f"cd {curriculum}/src-part2" in job
+    assert written["common"] == json.loads((folder / "spec.json").read_text())["common"]
+    # Fewer arms, other rounds; an arm that is not the stage's; never over a stage that exists.
+    assert stage.main(["extend", str(folder), "part3", "--arms", "La", "--rounds", "5"]) == 0
+    written = json.loads((curriculum / "stages/part3/spec.json").read_text())
+    assert ([arm["name"] for arm in written["arms"]], written["rounds"], written["seed_base"]) == (["La"], 5, 502)
+    assert written["contrasts"] == {} and written["evaluate"]["updates"] == [17]
+    with pytest.raises(SystemExit, match="not distinct arms among Ba La Lb"):
+        stage.main(["extend", str(folder), "part4", "--arms", "Bb"])
+    with pytest.raises(SystemExit, match="exists already"):
+        stage.main(["extend", str(folder), "part2"])
+    assert not (curriculum / "stages/part4").exists()
+    # An arm whose state has no record of the stage's last update is refused, and nothing is made.
+    (folder / "arms/La/latest.json").write_text(json.dumps({"checkpoint": "checkpoints/update-000011.pt", "updates": 11}))
+    (folder / "arms/La/log.jsonl").write_text("")
+    with pytest.raises(SystemExit, match="has no record of update 12"):
+        stage.main(["extend", str(folder), "part5"])
+    assert not (curriculum / "stages/part5").exists() and not (curriculum / "src-part5").exists()
+
+
 def test_the_follow_up_reads_the_training_and_stops_on_what_is_wrong(tmp_path, monkeypatch):
     import stage
 
@@ -734,7 +806,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     seen = []
     monkeypatch.setattr(heroes.train, "train", lambda config, games, **options: seen.append((config, games, options)))
     artifacts = tmp_path / "artifacts"
-    plans, trunks, aparts = {}, {}, {}
+    plans, trunks, aparts, updates = {}, {}, {}, {}
     for path in sorted((REPOSITORY / "experiments").glob("*.json")):
         spec = stage.read_spec(path, artifacts, artifacts / "claude-curriculum")
         for arm in spec["arms"]:
@@ -744,6 +816,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
             plans[(spec["name"], arm["name"])] = config.parity_plan()
             trunks[(spec["name"], arm["name"])] = config.ppo.value_trunk
             aparts[(spec["name"], arm["name"])] = config.ppo.clip_apart
+            updates[(spec["name"], arm["name"])] = config.ppo
             assert config.battle_record and config.parity_plan().day_weights()
     later, field, base = plans[("growth1", "GLa")], plans[("growth1", "Fb")], plans[("signal1", "Ba")]
     assert (base.measure, base.days, base.day_weights(), base.complete, base.every_day) == (
@@ -763,7 +836,25 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert {trunks[(name, arm)] for name, arm in trunks if name == "growth1t"} == {1.0}
     assert {trunks[(name, arm)] for name, arm in trunks if name == "growth1"} == {0.0}
     # The value head is clipped apart from the policy in growth1's arms; A1's arms and growth1t's keep one norm.
-    assert {name for (name, arm), apart in aparts.items() if apart and not name.startswith("plancheck")} == {"growth1"}
+    assert {name for (name, arm), apart in aparts.items() if apart and not name.startswith("plancheck")} == {
+        "growth1", "growth1b"}
     assert all(aparts[("growth1", arm)] for name, arm in aparts if name == "growth1")
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "plancheck3"} == {"PFs", "PNs", "PFu", "PNu"}
     assert (trunks[("plancheck3", "PNt")], trunks[("plancheck3", "PNu")], trunks[("plancheck3", "PNs")]) == (1.0, 1.0, 0.0)
+    # growth1b trains both stages' arms on: each with the bonus plan and the update of the stage it comes from, from
+    # its own state there, on seeds of its own. A1's arms differ by the day line every day, which their log keeps.
+    further = stage.read_spec(REPOSITORY / "experiments/growth1b.json", artifacts, artifacts / "claude-curriculum")
+    assert [arm["name"] for arm in further["arms"]] == [cell + replicate for replicate in "ab"
+                                                        for cell in ("B", "L", "F", "FL", "G", "GL")]
+    for arm in further["arms"]:
+        name, origin = arm["name"], "signal1" if arm["name"][0] in "BL" else "growth1"
+        assert updates[("growth1b", name)] == updates[(origin, name)]
+        assert plans[("growth1b", name)] == type(later)(**{**plans[(origin, name)].__dict__, "every_day": True})
+        assert arm["parent"] == {"state": f"stages/{origin}/arms/{name}", "updates": 2108}
+        assert arm["seed_offset"] == (100 if name.endswith("b") else 0)
+    assert (further["seed_base"], further["rounds"], further["evaluate"]["updates"]) == (2026130512, 12, [2120])
+    assert not any(aparts[("growth1b", arm)] for arm in ("Ba", "La", "Bb", "Lb"))
+    # Part of it under another name: the arms asked for and the contrasts' pairs among them.
+    part = stage.narrowed(further, "long2-1", ["Fb", "Bb", "Fa", "Ba"])
+    assert (part["name"], part["of"], [arm["name"] for arm in part["arms"]]) == ("long2-1", "growth1b", ["Ba", "Fa", "Bb", "Fb"])
+    assert part["contrasts"] == {"F": [["Fa", "Ba"], ["Fb", "Bb"]]}

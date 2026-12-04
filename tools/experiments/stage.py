@@ -1,6 +1,7 @@
 """A stage of the experiment tree from one specification: frozen source, arms, training job, and what follows it.
 
-    python tools/experiments/stage.py prepare SPEC.json [--commit HEAD]
+    python tools/experiments/stage.py prepare SPEC.json [--commit HEAD] [--name NAME] [--arms ARM ...]
+    python tools/experiments/stage.py extend STAGE_FOLDER NAME [--rounds N] [--arms ARM ...] [--commit COMMIT]
     python tools/experiments/stage.py after STAGE_FOLDER
     python tools/experiments/stage.py resume STAGE_FOLDER [--dry]
 
@@ -9,7 +10,16 @@
 ``SOURCE.sha256``; ``stages/NAME/arms/ARM`` for every arm, each with its parent's checkpoint and ``latest.json``;
 ``stages/NAME/spec.json``, the specification with every path resolved; and ``stages/NAME/job.sh``, the training job:
 ``pipeline.py`` over the arms from the frozen source. It refuses to overwrite a stage or a source, starts nothing,
-and prints the two commands that start the training job and the follow-up through ``launchd_run.sh``.
+and prints the two commands that start the training job and the follow-up through ``launchd_run.sh``. With
+``--arms`` the stage has only those arms of the specification, and of each contrast the pairs among them; with
+``--name`` it has another name. ``spec.json`` then says in ``of`` which specification it was made of.
+
+``extend`` prepares the stage NAME that trains a prepared stage's arms on: each arm from its own state at that
+stage's last update, with its own settings and seeds that go on where the stage's ended (round r of the new stage
+has the seed of round ``rounds + r`` of the old one), for as many rounds again or ``--rounds``. If the stage
+evaluated an update, the new one evaluates its last. The frozen source is of the stage's own commit unless
+``--commit`` names another. ``spec.json`` says in ``extends`` what it goes on from. Like ``prepare`` it starts
+nothing.
 
 ``after`` is the follow-up job. It waits for the training job's log to end, then: ``training_readout.py`` (validity
 of every update, the paid quantity, the contrasts); for every update listed under ``evaluate``, each arm's checkpoint
@@ -85,8 +95,13 @@ def resolve(value, artifacts, curriculum):
 
 
 def read_spec(path, artifacts, curriculum):
-    """A specification with defaults filled in and checked; raises ValueError with what is wrong."""
-    spec = resolve(json.loads(Path(path).read_text()), artifacts, curriculum)
+    """A specification file with defaults filled in and checked; raises ValueError with what is wrong."""
+    return complete(json.loads(Path(path).read_text()), artifacts, curriculum)
+
+
+def complete(spec, artifacts, curriculum):
+    """A specification with the folder names and defaults filled in, checked; raises ValueError with what is wrong."""
+    spec = resolve(spec, artifacts, curriculum)
     if not re.fullmatch(r"[A-Za-z0-9_-]+", str(spec.get("name", ""))):
         raise ValueError("a stage needs a name of letters, digits, - and _")
     spec.setdefault("games", 100)
@@ -125,6 +140,42 @@ def read_spec(path, artifacts, curriculum):
     for label, pairs in spec["contrasts"].items():
         if any(len(pair) != 2 or pair[0] not in names or pair[1] not in names for pair in pairs):
             raise ValueError(f"contrast {label} names a pair that is not two of the arms")
+    return spec
+
+
+def narrowed(spec, name=None, arms=None):
+    """``spec`` under another name, or with only ``arms`` of its arms (in its own order) and of each contrast the
+    pairs among them. What it was made of stays in ``of``."""
+    spec = dict(spec)
+    if arms:
+        names = [arm["name"] for arm in spec["arms"]]
+        if len(set(arms)) != len(arms) or any(arm not in names for arm in arms):
+            raise ValueError(f"--arms {' '.join(arms)}: not distinct arms among {' '.join(names)}")
+        spec["arms"] = [arm for arm in spec["arms"] if arm["name"] in arms]
+        spec["contrasts"] = {label: pairs for label, found in spec["contrasts"].items()
+                             if (pairs := [pair for pair in found if pair[0] in arms and pair[1] in arms])}
+    if name and not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        raise ValueError("a stage needs a name of letters, digits, - and _")
+    if arms or (name and name != spec["name"]):
+        spec.update(of=spec.get("of") or spec["name"], name=name or spec["name"])
+    return spec
+
+
+def extended(old, name, rounds=None, arms=None):
+    """The specification of the stage that trains a prepared stage's arms on; ``old`` is that stage's spec.json."""
+    last = old["parent"]["updates"] + old["rounds"]
+    rounds = rounds or old["rounds"]
+    spec = {key: value for key, value in old.items() if key not in ("commit", "source", "stage", "of", "extends")}
+    if arms:
+        spec = {key: value for key, value in narrowed(spec, arms=arms).items() if key != "of"}
+    spec.update(
+        name=name, rounds=rounds, seed_base=old["seed_base"] + old["rounds"],
+        note=f"{old['name']} trained on from update {last}, each arm from its own state, for {rounds} rounds.",
+        parent={"state": old["stage"], "updates": last},  # every arm names its own state
+        arms=[{**arm, "parent": {"state": str(Path(old["stage"]) / "arms" / arm["name"]), "updates": last}}
+              for arm in spec["arms"]],
+        evaluate={**old["evaluate"], "updates": [last + rounds] if old["evaluate"]["updates"] else []},
+        extends={"stage": old["name"], "updates": last})
     return spec
 
 
@@ -181,9 +232,19 @@ def job_script(spec, stage, source):
         f"exec {words}", ""])
 
 
-def prepare(path, commit):
+def prepare(path, commit, name=None, arms=None):
     artifacts, curriculum = folders()
-    spec = read_spec(path, artifacts, curriculum)
+    return build(narrowed(read_spec(path, artifacts, curriculum), name, arms), commit, curriculum)
+
+
+def extend(folder, name, rounds=None, arms=None, commit=None):
+    artifacts, curriculum = folders()
+    old = json.loads((Path(folder).resolve() / "spec.json").read_text())
+    return build(complete(extended(old, name, rounds, arms), artifacts, curriculum), commit or old["commit"], curriculum)
+
+
+def build(spec, commit, curriculum):
+    """The frozen source, the arms, ``spec.json`` and the job script of a checked specification."""
     stage, source = curriculum / "stages" / spec["name"], curriculum / f"src-{spec['name']}"
     if stage.exists() or source.exists():
         raise SystemExit(f"{stage} or {source} exists already; nothing was changed")
@@ -435,6 +496,14 @@ def main(arguments=None):
     first = commands.add_parser("prepare", help="make the frozen source, the arms and the job script")
     first.add_argument("spec", type=Path)
     first.add_argument("--commit", default="HEAD")
+    first.add_argument("--name", help="the stage's name, if not the specification's")
+    first.add_argument("--arms", nargs="+", metavar="ARM", help="only these arms of the specification")
+    further = commands.add_parser("extend", help="prepare the stage that trains a prepared stage's arms on")
+    further.add_argument("stage", type=Path)
+    further.add_argument("name")
+    further.add_argument("--rounds", type=int, help="rounds of the new stage (default: as many again)")
+    further.add_argument("--arms", nargs="+", metavar="ARM", help="only these arms of the stage")
+    further.add_argument("--commit", help="the source's commit (default: the stage's own)")
     second = commands.add_parser("after", help="the follow-up job: readout, evaluations, gate quantities")
     second.add_argument("stage", type=Path)
     third = commands.add_parser("resume", help="after a restart: start again the jobs that neither ended nor run")
@@ -443,9 +512,14 @@ def main(arguments=None):
     options = parser.parse_args(arguments)
     if options.command == "prepare":
         try:
-            return prepare(options.spec, options.commit)
+            return prepare(options.spec, options.commit, options.name, options.arms)
         except ValueError as error:
             raise SystemExit(f"{options.spec}: {error}")
+    if options.command == "extend":
+        try:
+            return extend(options.stage, options.name, options.rounds, options.arms, options.commit)
+        except ValueError as error:
+            raise SystemExit(f"{options.stage}: {error}")
     if options.command == "resume":
         resume(options.stage, options.dry)
         return 0
