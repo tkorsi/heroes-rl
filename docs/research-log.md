@@ -19916,3 +19916,45 @@ files), arms Da, DLa, Db, DLb. Each arm's `update-002108.pt` is byte-identical t
 2026130512, `--seed-offset Db=200 DLb=200`, `--growth-bonus 0.2 --growth-scale 1000` in each of the four arms,
 `--slots 12 --updates-at-once 2`. `local.heroes.daily1` and `local.heroes.daily1ev` started at 16:36:48; round 1 of Da
 plays seed 2026130513. growth1 is in its round 5 beside it. `chain/active.txt` names growth1 and daily1.
+
+### 2026-12-04 — The policy hoards its gold: most days begin with gold it does not spend, building stops after the second week, and its heroes move less than once a day (observed, read-only)
+
+**Question.** The policy builds about six times in a benchmark game (entry above). Is it short of gold, or does it
+not spend what it has? `growthcheck` kept its engine folders, and the contextual replay of each game holds every
+view (with the seat's resources) and every action. Read from the seven generated-start games of that round (14
+seats of A1's Ba at 2108, the parent's behaviour: one update had not yet changed anything). Scripts:
+`claude-curriculum/analysis/diag-2026-12-04/spending.py` (per seat and day: the gold at the first view of the day
+and the actions chosen) and `spending_summary.py`; outputs `spending-growthcheck.txt` and `spending-summary.txt`
+beside them.
+
+**Per seat** (median, and range over the 14 seats; every game ran to day 365).
+
+| Measure | Median | Range |
+| --- | --- | --- |
+| Gold at the start of day 28 / 112 / 224 | 2,528 / 10,960 / 27,680 | 825–12,001 / 415–46,293 / 395–211,645 |
+| Share of days that begin with at least 2,500 gold | 82% | 2%–99% |
+| Days with a construct action / of them after day 28 | 11 / 4 | 2–41 / 0–37 |
+| Recruit actions in the year | 157 | 0–1,124 |
+| Hero moves (`move_to`) in the year | 276 | 2–325 |
+| Decisions in the year / of them stack swaps | 35,670 / 9,142 | 3,186–58,327 / 762–14,073 |
+
+- Nine seats of 14 held at least 20,000 gold at the start of day 56, 112, 224 or 364; one held 391,231 at day 364,
+  having built on days 1, 2, 4, 12 and 14 only. Three seats never recruited.
+- A dwelling of levels 1 to 3 costs a few hundred to about a thousand gold here, and a town can build once a day.
+- The decisions go to swapping stacks (a quarter), opening and closing panels and going back; a hero moves less
+  than once a day. Seats that spend (gold below 1,000 on most days) recruit: 442 to 1,124 recruit actions.
+
+**Reading.**
+
+- The policy is not short of gold. In most seats, from the third week on, gold piles up and is neither built with
+  nor recruited with; building is concentrated in the first two weeks.
+- This fits the rewards in use. After day 28 A1's bonus pays nothing more, and a generated-start game that ends at
+  day 365 pays −1 to both seats whatever they did. So after day 28 no decision changes the return in most games,
+  and the policy has had no reason to spend.
+- The daily growth bonus (`daily1`, running) pays for exactly what this gold could buy: an army recruited today is
+  paid tomorrow, on every day of the year. A dwelling is paid through the recruits it allows, within a week.
+- Nullkiller spends: its army doubles every two weeks (entry on its armies by week).
+
+**Not claimed.** These are 14 seats of one checkpoint in self-play. The benchmark records keep no resources, so how
+much gold the policy leaves unspent against Nullkiller is not measured; its few buildings there (entry above) are
+consistent with it.
