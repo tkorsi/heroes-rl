@@ -20083,3 +20083,51 @@ marks logged with a line every day alone, the refused settings); the two specifi
   check that the runtimes play the same games. The growth value counts dwellings, not whether their creatures are
   bought. The prices of the resources are a convention.
 - *Estimate.* 48 arm-updates; beside the other stages, ten to fourteen hours, then four evaluations.
+
+### 2026-12-04 — `econcheck` observed: the new runtime plays growthcheck's games, and the economy is paid as written; the economy against Nullkiller measured next (observed; planned)
+
+**What ran.** `stage.py prepare experiments/econcheck.json --commit dd52eac` (frozen source `src-econcheck`, 87 files);
+`local.heroes.econcheck` 17:04:46–17:07:57, exit 0: 12 games collected in 162 s, the update in 28 s. Check:
+`claude-curriculum/analysis/econcheck/check.py` against growthcheck, output `check-output.txt` beside it.
+
+**Criteria** (registered in the entry before).
+
+1. 12 games, none failed, 4 optimizer steps, the first-step check passed (approximate KL 0.0004); the start record
+   carries `economy_bonus` [0.2, 0.2], `economy_scales` [1000, 1000], the growth bonus and the day lines. **Met.**
+2. All 12 games are growthcheck's in status, reason, last day, decisions, rewards, outcomes, whole and field armies,
+   parity and growth bonuses, tallies, samples, mine captures, start and seeds. The runtime `claude-nk-econ-v1` plays
+   as `claude-nk-days-v1`. **Met.**
+3. Every trained seat's economy summary recomputes from the engine's lines; every day line of both seats carries both
+   players' economy, from day 1 with no day missing. **Met.**
+4. No figure is negative, and the day line's gold equals the gold of the seat's first view of the day on 6,392 of
+   6,392 seat-days. **Met.**
+
+**Reported.**
+
+- 6,368 daily payments; 6,117 of them (96%) are zero, because the economy changes on few days. Mean +0.0012,
+  extremes −0.375 and +0.375. Paid per seat over a game: mean +0.32 (−0.23 to +1.05).
+- The parent's seats on the seven generated starts (14 seats; medians):
+
+  | Day | Daily income: gold / wood / ore | Weekly growth value (largest) | Gold held | Buildings |
+  | --- | --- | --- | --- | --- |
+  | 1 | 500 / 0 / 0 | 0 (0) | 5,000 | 2 |
+  | 28 | 1,000 / 0 / 0 | 1,680 (6,900) | 2,528 | 8 |
+  | 112 | 1,000 / 0 / 0 | 4,877 (13,301) | 10,956 | 10 |
+  | 364 | 1,238 / 0 / 0 | 9,648 (46,104) | 4,229 | 13 |
+
+  The median seat builds its town hall and never takes a sawmill or an ore pit; its income stays where the town hall
+  puts it. This fits the entry on wood and ore.
+- A first dwelling (growth value 1,100 to 1,700) pays 0.15 to 0.20 at the weights in use; a town hall built in a town
+  that has a village hall (500 to 1,000 a day) pays 0.058. Nothing in these figures asks for other weights, so econ1
+  keeps 0.2, 0.2 and 1,000, 1,000.
+
+**Next, before econ1's first game: the economy against Nullkiller** (a measurement, not a gate). A1's Ba at 2108 (the
+parent of econ1's Ea) against Nullkiller on the fixed plan (plan seed 2026130201, 236 map-sides), on
+`claude-nk-econ-v1` with a line every day, the rules' guard, 8 workers (`stages/econcheck/econbench.sh`, launchd label
+`local.heroes.econbench`, output `stages/econcheck/evals/nk-2026130201-Ba-2108-e`).
+
+- *Validity:* every planned game has its row, at most 2% failed, the battle report is valid, every day line carries
+  both players' economy. Benchmark games do not repeat game for game (Nullkiller's side is not deterministic), so
+  the run is compared with A1's `nk-2026130201-Ba-2108` as a sample: no gate measure may differ with p < 0.05.
+- *What it is for:* both sides' income, growth value, gold and buildings by day, with the number of games that reached
+  each day. It also shows that the runtime works in benchmark games before econ1's evaluation depends on it.
