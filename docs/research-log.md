@@ -19880,3 +19880,39 @@ scripted engine, its log and the refused settings; the readout's columns; the tw
   reading 1 checks game by game for round 1. A pooled sign test counts a map-side once for each pair it is in. The
   bonus cannot tell a recruit from a town's garrison taken over, or a hero's levels from troops.
 - *Estimate.* 48 arm-updates. Beside the chain's stage, six to nine hours, then four evaluations.
+
+### 2026-12-04 — `growthcheck` observed: the growth bonus is paid as written in the real engine; `daily1` launched (observed)
+
+**What ran.** `stage.py prepare experiments/growthcheck.json --commit 424d324` (frozen source `src-growthcheck`, 86
+files); `local.heroes.growthcheck` 16:33:10–16:35:55, exit 0: 12 games collected in 144 s, update 2109 in 20 s. The
+follow-up (`growthcheckev`) ran the training readout (validity: every update passed) and ended at 16:36:11, exit 0.
+The check: `claude-curriculum/analysis/growthcheck/check.py`, output in `check-output.txt` beside it.
+
+**Criteria** (registered in the entry before).
+
+1. 12 games admitted, none failed, 4 optimizer steps, the first-step check passed (approximate KL 0.0004). The start
+   record carries `growth_bonus` 0.2, `growth_scale` 1000 and `day_lines`. **Met.**
+2. For all 24 trained seats the logged summary equals the recomputation from the engine's own lines: the number of
+   payments, the first and last days and armies, and the sum, the largest and the smallest payment within 1e-5. Every
+   seat's first measured day is 1 and no day between its first and last lacks a figure. **Met.**
+3. The parity bonus of the same 24 seats recomputes as logged. **Met.**
+4. Reported. 6,368 daily payments: mean +0.0019; 5th percentile −0.0058, median 0, 95th percentile +0.0230; extremes
+   −0.389 and +0.359; zero on 2,229 days. Paid per seat over a game: mean +0.50 (−0.11 to +1.11). The seven
+   generated-start games all reached day 365 (−1 for both seats), with growth paid from −0.11 to +1.11 a seat beside a
+   parity bonus of 0.31 to 1.34.
+   - One fall below a tenth followed within two days by a recovery to half: game 47258, blue, whole army 1,310 on day
+     217, 50 on day 218, 702 on day 219. It is a real event, not a missing figure. On day 217 the seat's last hero
+     attacked and lost (the seat's hero count goes from 1 to 0); on day 218, the first day of a week, the seat lost
+     another battle and the town's garrison rose from 50 to 702 by the next morning. So nothing stands in the way of
+     the stage below.
+
+The tests already establish that the update's returns are built from the step rewards that carry the payments
+(`ppo.targets` calls `Trajectory.step_rewards`); the check adds that the payments the update receives are those the
+engine's lines imply.
+
+**`daily1` launched.** `stage.py prepare experiments/daily1.json --commit 424d324` (frozen source `src-daily1`, 86
+files), arms Da, DLa, Db, DLb. Each arm's `update-002108.pt` is byte-identical to its control's parent in
+`stages/signal1` (SHA-256 `0a073b36…` Ba, `34364172…` La, `3b421fe3…` Bb, `8b1aa5f6…` Lb). `job.sh`: seed base
+2026130512, `--seed-offset Db=200 DLb=200`, `--growth-bonus 0.2 --growth-scale 1000` in each of the four arms,
+`--slots 12 --updates-at-once 2`. `local.heroes.daily1` and `local.heroes.daily1ev` started at 16:36:48; round 1 of Da
+plays seed 2026130513. growth1 is in its round 5 beside it. `chain/active.txt` names growth1 and daily1.
