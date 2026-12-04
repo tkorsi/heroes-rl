@@ -2,6 +2,7 @@
 
     python tools/experiments/stage.py prepare SPEC.json [--commit HEAD]
     python tools/experiments/stage.py after STAGE_FOLDER
+    python tools/experiments/stage.py resume STAGE_FOLDER [--dry]
 
 ``prepare`` (run from the repository) makes, under ``$HEROES_ARTIFACTS/claude-curriculum`` (default
 ``~/Projects/Heroes-artifacts``): the frozen source ``src-NAME`` of the given commit with ``SOURCE.commit`` and
@@ -15,6 +16,16 @@ of every update, the paid quantity, the contrasts); for every update listed unde
 against Nullkiller on the fixed plan (``nullkiller.py``, one at a time) with its battle report; and ``gates.py`` over
 those evaluations and the reference. It writes ``after.status`` and stops at the first step that fails. It plays
 evaluation games, so the launch rule of AGENTS.md applies to whoever starts it.
+
+``resume`` is for after a restart of the machine, which ends both jobs and brings neither back. It starts again,
+through ``launchd_run.sh`` from the frozen source, whichever of the two has neither ended nor is running: the
+training job when ``job.log`` has no ``LAUNCHD-RUN-EXIT`` line (the driver skips every arm's finished rounds, and
+the trainer plays an unfinished round again from its seed), and the follow-up when the last run in ``after.status``
+neither stopped nor finished. What the interrupted training job wrote is kept as ``job.log.N``, since the launcher
+empties the log it is given, and an evaluation folder without a summary is moved aside as
+``evals/interrupted-TIME-NAME``, since the follow-up refuses one. A job that ended by itself, with whatever status,
+and a follow-up that stopped on a problem are left alone: those are for a person to read. ``--dry`` says what it
+would do and changes nothing. It starts training and evaluation games, so the launch rule applies to its caller too.
 
 The specification (JSON; ``{curriculum}`` and ``{artifacts}`` in strings stand for the two folders):
 
@@ -43,6 +54,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -336,6 +348,78 @@ def after(stage, poll=20.0):
     return 0
 
 
+def job_running(label):
+    """Whether launchd runs a job of exactly this label for the user now (an ended job stays listed, without a pid)."""
+    listed = subprocess.run(["launchctl", "list"], capture_output=True, text=True).stdout
+    return any(line.split("\t")[2:] == [f"local.heroes.{label}"] and line.split("\t")[0] != "-"
+               for line in listed.splitlines())
+
+
+def start_job(spec, label, log, command):
+    """Start a job of the stage through the launcher, from the frozen source; the launcher's exit status and text."""
+    environment = {"HOME": str(Path.home()), "PATH": "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+                   **({"HEROES_ARTIFACTS": os.environ["HEROES_ARTIFACTS"]} if os.environ.get("HEROES_ARTIFACTS") else {}),
+                   **{key: str(value) for key, value in spec["environment"].items()}}
+    started = subprocess.run(["/bin/sh", "tools/experiments/launchd_run.sh", label, str(log), *command],
+                             cwd=spec["source"], env=environment, capture_output=True, text=True)
+    return started.returncode, (started.stdout + started.stderr).strip()
+
+
+def resume(stage, dry=False, running=job_running, start=start_job):
+    """Start again the stage's jobs that neither ended nor are running; the labels started (with ``dry``: that
+    would be). ``running`` and ``start`` are ``job_running`` and ``start_job`` unless a test gives its own."""
+    stage = Path(stage).resolve()
+    spec = json.loads((stage / "spec.json").read_text())
+    name = spec["name"]
+
+    def note(text):
+        line = f"{time.strftime('%F %T')} {'dry run: ' if dry else ''}{text}"
+        if not dry:
+            with (stage / "resume.status").open("a") as stream:
+                stream.write(line + "\n")
+        print(line, flush=True)
+
+    started = []
+    log = stage / "job.log"
+    if log.is_file() and "LAUNCHD-RUN-EXIT" in log.read_text(errors="replace"):
+        note(f"{name}: the training job ended by itself ({log.read_text(errors='replace').strip().splitlines()[-1]})")
+    elif running(name):
+        note(f"{name}: the training job is running")
+    else:
+        if log.is_file() and log.stat().st_size:  # the launcher empties the log it is given
+            kept = next(path for number in itertools.count(1) if not (path := stage / f"job.log.{number}").exists())
+            note(f"{name}: the interrupted training job's log is kept as {kept.name}")
+            if not dry:
+                log.rename(kept)
+        started.append((name, log, ["/bin/sh", str(stage / "job.sh")]))
+    status = (stage / "after.status").read_text() if (stage / "after.status").is_file() else ""
+    last_run = status.rsplit("the follow-up started", 1)[-1]
+    if "stopped:" in last_run or "the follow-up is done" in last_run:
+        note(f"{name}: the follow-up ended by itself ({last_run.strip().splitlines()[-1]})")
+    elif running(name + "ev"):
+        note(f"{name}: the follow-up is running")
+    else:
+        for folder in sorted((stage / "evals").glob("nk-*")):
+            if folder.is_dir() and not (folder / "summary.json").is_file():  # the follow-up refuses such a folder
+                aside = folder.with_name(f"interrupted-{time.strftime('%Y%m%d-%H%M%S')}-{folder.name}")
+                note(f"{name}: an evaluation without a summary is moved aside: {folder.name} -> {aside.name}")
+                if not dry:
+                    folder.rename(aside)
+        started.append((name + "ev", stage / "after.log", [spec["python"], "tools/experiments/stage.py", "after",
+                                                          str(stage)]))
+    for label, path, command in started:
+        if dry:
+            note(f"would start local.heroes.{label} (log {path.name})")
+            continue
+        code, said = start(spec, label, path, command)
+        note(f"launchd job local.heroes.{label}: exit {code}; {said}")
+        if code:
+            raise SystemExit(f"{name}: local.heroes.{label} could not be started")
+    if not started:
+        note(f"{name}: nothing to start")
+    return [label for label, _, _ in started]
+
+
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -344,12 +428,18 @@ def main(arguments=None):
     first.add_argument("--commit", default="HEAD")
     second = commands.add_parser("after", help="the follow-up job: readout, evaluations, gate quantities")
     second.add_argument("stage", type=Path)
+    third = commands.add_parser("resume", help="after a restart: start again the jobs that neither ended nor run")
+    third.add_argument("stage", type=Path)
+    third.add_argument("--dry", action="store_true", help="say what would be done; change and start nothing")
     options = parser.parse_args(arguments)
     if options.command == "prepare":
         try:
             return prepare(options.spec, options.commit)
         except ValueError as error:
             raise SystemExit(f"{options.spec}: {error}")
+    if options.command == "resume":
+        resume(options.stage, options.dry)
+        return 0
     return after(options.stage)
 
 

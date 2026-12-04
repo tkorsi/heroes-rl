@@ -19141,3 +19141,46 @@ Where the journal's wording left a choice, the script takes these, fixed here be
   for growth1's: every step ran. Its tables were not read, and the stand-in was removed: A1's rounds 7 to 12 are
   not read before the stage is complete.
 - Not tried: the `gates.py` step, which needs evaluations of both stages.
+
+### 2026-12-04 — A stage can be started again after a restart by one command (implemented, tested; nothing started by it)
+
+**Why.** The machine has restarted twice in four days under a running stage (2026-12-03, run p3; today, the loss of
+power). Today's resume was done by hand: which rounds were complete, a new log name because the launcher empties the
+one it is given, a rewritten follow-up, the chain again. That is slow and easy to get wrong, and the next stages
+are prepared by `stage.py`, which can know all of it.
+
+**What.** `tools/experiments/stage.py resume STAGE_FOLDER [--dry]` starts again, through `launchd_run.sh` from the
+stage's frozen source, whichever of the stage's two jobs has neither ended nor is running.
+
+- *The training job* is started again when `job.log` has no `LAUNCHD-RUN-EXIT` line and launchd runs no job of the
+  stage's exact label. What the interrupted job wrote is kept as `job.log.N`. The driver skips each arm's finished
+  rounds, and the trainer plays an unfinished round again from its seed (see the entry on A1's interruption).
+- *The follow-up* is started again when the last run recorded in `after.status` neither stopped nor finished and
+  no job of its label runs. An evaluation folder without a summary is moved aside as `evals/interrupted-TIME-NAME`
+  first: the follow-up refuses such a folder, and the evaluation is then played anew. Nothing is deleted.
+- *Left alone:* a job that is running; a training job that ended by itself, with whatever status; a follow-up that
+  stopped on a problem. Those are for a person to read.
+- `--dry` says what it would do, changes nothing and starts nothing. Its notes go to the stage's `resume.status`.
+- It starts training and evaluation games, so the launch rule of AGENTS.md applies to whoever runs it.
+
+**Tested.** `tests/test_experiment_reports.py`, one test with the launcher and the job list stood in for: a stage
+never started; a stop in training (log kept, both jobs started); a job that runs (left alone); a stop in an
+evaluation (the folder moved aside, a finished evaluation and its reports kept); a job that ended with an error
+and a follow-up that stopped (nothing started); a later run of the follow-up that neither stopped nor finished; a
+launcher that fails. The suite passes: 214 tests.
+
+**Tried** (read-only): `--dry` on `plancheck3`, which has finished: both jobs "ended by itself", nothing to start.
+Its test of a running job, on the labels loaded now: true for `signal1`, `signal1ev3` and `chain1`; false for a
+finished stage's label, an unknown one and a prefix of one (`signal`), since it compares whole labels.
+
+**For the campaign** (private): `claude-curriculum/chain/resume_campaign.sh [--dry]` hands every stage named in
+`chain/active.txt` to `stage.py resume`, from the tools snapshot named in `chain/resume_tools.txt`. After a restart
+it is the one command to run.
+
+**Limits.**
+
+- A1 (`signal1`) was prepared by hand before `stage.py` and has no `spec.json`: it is not covered. Nor is a chain
+  script that waits for a follow-up; it is started again by hand.
+- Nothing runs this by itself. Starting it at login would take a launch agent in the user's account, a standing
+  change to the machine that is the user's to decide; it is asked for, not made.
+- Not tried on a real interrupted stage: there is none to try it on.

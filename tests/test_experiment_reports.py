@@ -558,6 +558,83 @@ def test_the_follow_up_reads_the_training_and_stops_on_what_is_wrong(tmp_path, m
     assert len(json.loads((folder / "analysis/training_readout.json").read_text())["notes"]) == 2
 
 
+def test_a_stage_is_resumed_after_a_restart_only_where_a_job_neither_ended_nor_runs(tmp_path, capsys):
+    import stage
+
+    folder = tmp_path / "stage"
+    (folder / "evals").mkdir(parents=True)
+    spec = {"name": "trial", "source": str(tmp_path / "source"), "python": "/python", "environment": {"A": 1}}
+    (folder / "spec.json").write_text(json.dumps(spec))
+    calls = []
+
+    def start(given, label, log, command):
+        calls.append((label, Path(log).name, command))
+        return 0, f"started {label}"
+
+    def resume(running=(), dry=False):
+        calls.clear()
+        return stage.resume(folder, dry=dry, running=lambda label: label in running, start=start)
+
+    # A stage that was prepared and never started: both jobs.
+    assert resume() == ["trial", "trialev"]
+    assert calls == [("trial", "job.log", ["/bin/sh", str(folder / "job.sh")]),
+                     ("trialev", "after.log", ["/python", "tools/experiments/stage.py", "after", str(folder)])]
+    # The machine went down in training: neither log has an end. The first job's log is kept under another name.
+    (folder / "job.log").write_text("start arm=Ba round=3\n")
+    (folder / "after.status").write_text("12:00 trial: the follow-up started; waiting for the training job\n")
+    before = (folder / "resume.status").read_text()
+    assert resume(dry=True) == ["trial", "trialev"] and calls == []
+    assert (folder / "job.log").is_file() and not (folder / "job.log.1").exists()  # a dry run changes nothing
+    assert (folder / "resume.status").read_text() == before
+    assert resume() == ["trial", "trialev"]
+    assert (folder / "job.log.1").read_text() == "start arm=Ba round=3\n" and not (folder / "job.log").exists()
+    # A second time: the next free name.
+    (folder / "job.log").write_text("start arm=Ba round=7\n")
+    assert resume(running=("trialev",)) == ["trial"] and (folder / "job.log.2").read_text().endswith("round=7\n")
+    # Jobs that run are left alone.
+    (folder / "job.log").write_text("start arm=Ba round=9\n")
+    assert resume(running=("trial", "trialev")) == [] and (folder / "job.log").is_file()
+    # The training ended by itself; the follow-up was in an evaluation: that folder is moved aside, a finished one
+    # and the reports beside it stay.
+    (folder / "job.log").write_text("...\nLAUNCHD-RUN-EXIT 0\n")
+    for name, summary in (("nk-1-Ba-12", True), ("nk-1-La-12", False)):
+        (folder / "evals" / name).mkdir()
+        (folder / "evals" / name / "games.jsonl").write_text("{}\n")
+        if summary:
+            (folder / "evals" / name / "summary.json").write_text("{}")
+    (folder / "evals/nk-1-Ba-12-report.json").write_text("{}")
+    assert resume() == ["trialev"]
+    kept = sorted(path.name for path in (folder / "evals").iterdir())
+    assert kept[0].startswith("interrupted-") and kept[0].endswith("-nk-1-La-12") and kept[1:] == [
+        "nk-1-Ba-12", "nk-1-Ba-12-report.json"]
+    assert (folder / "evals" / kept[0] / "games.jsonl").is_file()
+    # A training job that ended with an error, and a follow-up that stopped on a problem, are for a person to read.
+    (folder / "job.log").write_text("...\nLAUNCHD-RUN-EXIT 1\n")
+    with (folder / "after.status").open("a") as stream:
+        stream.write("12:30 trial: the follow-up started; waiting for the training job\n12:31 stopped: arms not at update 12\n")
+    assert resume() == []
+    # A later run of the follow-up that neither stopped nor finished is resumed; one that finished is not.
+    with (folder / "after.status").open("a") as stream:
+        stream.write("13:00 trial: the follow-up started; waiting for the training job\n13:01 the training job ended\n")
+    assert resume() == ["trialev"]
+    with (folder / "after.status").open("a") as stream:
+        stream.write("13:30 trial: the follow-up is done\n")
+    assert resume() == []
+    text = (folder / "resume.status").read_text()
+    assert "nothing to start" in text and "launchd job local.heroes.trialev: exit 0; started trialev" in text
+    assert "dry run" not in text and "the interrupted training job's log is kept as job.log.1" in text
+    # A launcher that fails is an error.
+    with (folder / "after.status").open("a") as stream:
+        stream.write("14:00 trial: the follow-up started; waiting for the training job\n")
+    try:
+        stage.resume(folder, running=lambda label: False, start=lambda *given: (1, "no"))
+    except SystemExit as refused:
+        assert "could not be started" in str(refused)
+    else:
+        raise AssertionError("a failed launch")
+    capsys.readouterr()
+
+
 def test_the_benchmark_command_names_the_checkpoint_the_guard_and_the_plan(tmp_path):
     import stage
 
