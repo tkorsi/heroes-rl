@@ -20224,3 +20224,34 @@ Games with any wood or ore income (a sawmill or an ore pit), policy / Nullkiller
 At Pawn that bonus is negative: `weeklyBonusesAI` takes 175% of a day's gold income over a week, a quarter of
 the gold paid each day, from both seats alike, since the engine counts both as AI players. Medians on later days come from fewer and different games: the
 games that reach day 56 or later are mostly the ones the policy did not lose early.
+
+### 2026-12-04 — econ1's first round is daily1's, game for game; the first updates of both stages are valid (observed)
+
+**What was read** (logs only, after both stages logged update 2109 in all four arms, 18:28): `same_games.py` from
+`src-econ1` with each daily1 arm's log as the reference, and the update and game records of both stages.
+
+**econ1's reading 1, the first round against its controls.**
+
+| econ1's arm | Control (daily1) | Job draws in both | The same game (status, last day, outcomes, whole armies at days 7, 14, 28) | Also the same reason and trained decisions |
+| --- | --- | --- | --- | --- |
+| Ea | Da | 100 of 100 | 100 | 100 |
+| ELa | DLa | 100 of 100 | 100 | 99 |
+| Eb | Db | 100 of 100 | 100 | 100 |
+| ELb | DLb | 100 of 100 | 100 | 100 |
+
+Every arm has its control's 100 games; the limit was 95. Both replicates are read as same-seed pairs across the two
+stages. In one game of ELa the trained decisions differ by one (its batch has 5,335,767 samples against DLa's
+5,335,768); self-play is not bit-exact across sources and runtimes, and the game is otherwise the same.
+
+**Update 2109 in all eight arms.** 100 games admitted, none failed; 20 optimizer steps; the first-step check passed
+(largest difference of a log-probability 1.3e-5 to 4.7e-5, limit 0.02). Each E arm starts from its control's
+weights (the same digest before the update), and the weights after it differ from the control's, as they should
+once the economy is paid. The start records carry `economy_bonus` [0.2, 0.2] in econ1's arms and the growth bonus in
+both stages' arms.
+
+**Summaries.** Every trained seat has its summary: the economy in econ1 (200 of 200 in each arm) and the growth in
+daily1 (200 of 200). Mean paid per trained seat in round 1, the parent's behaviour: economy +0.34 to +0.45; growth
++0.46 to +0.57.
+
+**Not yet read.** daily1's reading 1 against its own controls, which the chain trains from 2108 after growth1.
+Nothing of round 2 or later.
