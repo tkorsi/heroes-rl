@@ -19958,3 +19958,23 @@ beside them.
 **Not claimed.** These are 14 seats of one checkpoint in self-play. The benchmark records keep no resources, so how
 much gold the policy leaves unspent against Nullkiller is not measured; its few buildings there (entry above) are
 consistent with it.
+
+### 2026-12-04 — Correction to the entry on hoarded gold: what stops the building is wood and ore (observed, read-only)
+
+The entry above says the gold "is neither built with nor recruited with". It left out the other resources, and
+most buildings need wood or ore besides gold. Read from the same 14 seats (`materials.py`, output
+`materials-growthcheck.txt`; the resources of a view are wood, mercury, ore, sulfur, crystal, gems, gold):
+
+- In 11 of the 14 seats, wood or ore is below 5 at the first view of 98% to 100% of the days. These seats start
+  with 5 to 15 of each, use them in the first two weeks, and hold 0 to 4 of one of them for the rest of the year,
+  whatever their gold (the seat with 391,231 gold at day 364 had 0 wood and 1 ore from day 14 on).
+- The three seats with materials (below 5 on 13%, 18% and 29% of the days; up to 112 wood or 180 ore at day 224) are
+  three of the seats that spend: gold under 1,000 at the start of most days, and 442, 450 and 1,124 recruit actions.
+
+**Corrected reading.** In most seats the building stops because the town runs out of wood and ore, which come from
+mines, resource piles and the marketplace, that is from heroes who move. The gold then piles up because the town's
+income goes on and there is little to buy: few dwellings were built. Recruiting needs only gold for most creatures,
+but a dwelling must be built first. So the chain that the policy lacks is longer than the entry above says: heroes
+who move and take mines or pick up resources, then buildings, then recruits. The daily growth bonus pays the end of
+that chain only; whether it reaches back to its beginning is a question for `daily1`'s readings, not an
+expectation.
