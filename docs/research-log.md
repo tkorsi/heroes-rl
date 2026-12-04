@@ -19520,3 +19520,167 @@ jobs for real.
 
 **For a restart.** `chain/active.txt` names `growth1` alone; `chain/active_jobs.txt` is empty (A1's jobs and the
 chain have ended). A dry run of the resume at 14:33:28: both of growth1's jobs "running", nothing to start.
+
+### 2026-12-04 — After growth1: its rule carried out by a chain, twelve more rounds for every cell where the rule asks for them, and a long run read on the benchmark every 12 updates (planned before any result of growth1; implemented, tested, tried dry)
+
+**Why now.** growth1's follow-up ends this evening. Its decision rule (entry of 2026-12-03, reading 7) names what
+follows in words, and three of its branches cannot be carried out as written.
+
+- "A reward is adopted for the next stage": the next stage was never designed.
+- "The stage's arms get 12 more rounds and the benchmark at 2120 decides by the same rule": the same rule compares
+  a reward's arms with the whole-army arms at the same update, and A1's arms end at 2108.
+- "A2 follows (larger updates and the step size)": written before A1's result. A1's base arms rose on their own (Q
+  by 0.149 and 0.097; G0 is open on the whole-army bonus), so the present update needs no A2 to show learning.
+
+The machine should also not wait for the assistant between two stages: last night's restart cost ten hours. What
+follows growth1 is therefore fixed here and handed to a chain.
+
+**Seen of growth1 when this is written** (15:03): its launch, Fa's first start record, the time Fa's first 100
+games took, and each arm's update counter (all eight had made update 2097 by 15:00:47). No update record, game
+record, readout or evaluation of growth1 has been read.
+
+**The question of the long run.** A1's twelve updates moved the benchmark's early measures. The base arms are at
+or above Nullkiller's army at day 14 on 62 and 61 map-sides against the parent's 40, lose to it before day 14 on 30
+and 34 against 50, and are without a hero at day 7 on 40 and 28 against 61. G1 asks for at most 24 and 12, G2 for
+at least 118, and no arm wins a game. Does the movement go on when the same arms are trained on, and where does it
+stop?
+
+- This is the tree's E1 (a long run with a gate every 12 updates, two replicates) brought forward. The tree put it
+  behind G3 because the paid quantity had not risen over long1's 18 updates; in A1 it rose.
+- B1 (heroless starts), B4, C and D stay candidates. Each would be read against controls that are themselves
+  moving, and the long run shows how far the controls go and on which gate they stall. They are designed while it
+  runs, from its points.
+
+**The rule: what follows each outcome of growth1.**
+
+| growth1 ends with | What the chain starts |
+| --- | --- |
+| its follow-up stopped on a problem | nothing |
+| rule 7: a reward is adopted | the long run from update 2108, on four arms: the adopted cell (the reward, with the day credit if rule 7 gives it) and the whole-army cell with the same day credit |
+| rule 7: 12 more rounds | `growth1b`: all twelve arms get 12 more rounds and the benchmark at 2120. Then rule 7 on that benchmark, and the long run from 2120: the adopted cell and its whole-army control, or the two whole-army cells if no reward is adopted |
+| rule 7: G0 is closed on two rewards, A2 follows | the long run from 2108 on the two whole-army cells (Ba, La, Bb, Lb); A2 is not run |
+| a case rule 7 does not cover, or readings that cannot be computed | `growth1b`, all twelve arms, and nothing after it by rule: the case is read by hand, as registered |
+
+**Changes to growth1's rule 7.** They are made knowing A1's training and benchmark, and nothing of growth1.
+
+1. "The next stage" of an adopted reward is the long run. B1 is not started by the chain.
+2. The 12 more rounds go to the whole-army base arms too (Ba, La, Bb, Lb from their own update 2108 of A1), so that
+   the rule at 2120 has controls at 2120. Rule 7 is then read on pairs inside one stage: same runtime, same day
+   lines, same job draws.
+3. At 2120 the rule is applied once. A reward that helps there on a primary measure and harms on none is adopted.
+   Otherwise the whole-army cells go on, also when a reward helps on one measure and harms on another: that case
+   is read by hand afterwards and may add a long run of its own.
+4. "A2 follows" is replaced as in the table: G0 is open on the whole-army bonus, so its two cells go on.
+
+Unchanged: the three primary measures, help (p < 0.017 in favour with at least three of four pairs), harm (p < 0.05
+against with at least three pairs), G over F when both are adopted unless the later weeks harm, and the day credit
+going with the adopted reward if its contrast raises Y or helps on a primary measure and harms on none.
+
+**`growth1b`** (`experiments/growth1b.json`).
+
+- Twelve arms, each from its own update 2108 with its own settings: growth1's eight (`Fa FLa Ga GLa Fb FLb Gb GLb`,
+  from `stages/growth1`, with `--clip-apart` as there) and A1's four whole-army arms (`Ba La Bb Lb`, from
+  `stages/signal1`: `--parity-bonus 0.5 --parity-scales 4400,5100,15500`, L with `--day-lambda 0.95`, one gradient
+  norm as in A1).
+- Common settings as growth1's without `--clip-apart`: runtime `claude-nk-days-v1`, `--day-lines`, the rules,
+  100 games a round, 12 rounds (updates 2109–2120), the pipeline's defaults.
+- Seeds. Round r of the stage is an arm's round 12 + r. Replicate a has 2026130500 + 12 + r, replicate b 200 more.
+  The six arms of a replicate play the same job draws, so each reward has four same-seed pairs with the whole-army
+  arms inside the stage, and the day credit on the whole army has two. None of these seeds was used before.
+- Readout and evaluation as growth1's: the yardstick Y on the field army for every arm (the whole-army arms log
+  their field armies here, which A1's logs did not), each arm's update 2120 against Nullkiller on the fixed plan
+  with a line every day, and the gates with five contrasts: the later weeks, the day credit, F and G against the
+  whole-army arms, and the day credit on the whole army.
+- The frozen source is the commit named below. Its `heroes/`, engine files and `pipeline.py` are those of growth1's
+  source `02a568b`; outside `docs/` the two differ in `tools/experiments/stage.py`, `resume_campaign.sh`,
+  `plan_pay.py`, `same_games.py`, the tests and the specifications.
+
+**The long run, `long2`.**
+
+- Stages `long2-1`, `long2-2`, …, each 12 rounds of 100 games on four arms: two cells, two replicates, every arm
+  from its own last update with its own settings. The first is a part of `growth1b.json` under another name (from
+  2108) or `growth1b` trained on with four of its arms (from 2120); each later one trains the stage before it on
+  (`stage.py extend`). Seeds go on by the same rule: an arm's round R has 2026130500 + R, replicate b 200 more.
+- Every stage ends with the training readout and the benchmark of its four arms (236 map-sides, PPO off, the
+  rules' guard, a line every day) and the gates table with the contrasts among its arms.
+- *A cell's step* is read after every stage: its two arms at the stage's last update against themselves 12 updates
+  earlier, the two arms pooled (472 pairs of map-sides), by the sign test of the gates tool on each primary
+  measure. A measure is better if p < 0.017 in its favour and both arms' own counts point that way; worse if
+  p < 0.05 against it and both arms point that way. A cell moved forward if it is better on at least one primary
+  measure and worse on none.
+- *The run goes on* while a cell moved forward in one of the last two stages. It ends after nine stages (108
+  updates), or when both arms of a cell meet G4 on the benchmark (the second set of fresh maps, E2, is then
+  prepared by hand), or when a stage's follow-up stops on a problem.
+- *Reported at every point and not judged by the chain:* each arm's counts against the gates G1 to G4 and against
+  the parent B5-2096-x, the lead cell against its control (two same-seed pairs; with the whole-army cells, the day
+  credit), and the training readout.
+
+**Limits, stated before any game.**
+
+1. A step compares a policy with its own earlier state on the same 236 map-sides. An evaluation of a frozen policy
+   repeats almost game for game, so a step is a difference between two policies; but an arm is one training run,
+   and "both arms" are two.
+2. Under no change a measure is called better with a probability below 0.0085 (half of 0.017), so a stage counts
+   as a step forward by chance in about 5% of stages at most (three measures, two cells). The pooled test counts a
+   map-side once for each arm.
+3. The stop rule can end a slow but real rise: two stages without a step at p < 0.017 end the run. The points are
+   then read by hand over the 24 updates.
+4. The first step of a whole-army cell from 2108 compares A1's evaluation (runtime `claude-nk-bands-v1`, no day
+   lines) with one on the newer runtime. The parent evaluated on both differed on three map-sides at day-14
+   parity.
+5. The whole-army arms are trained on with a line every day on the newer runtime, which their A1 runs did not
+   have; `dayscheck` replayed A1's first round game for game on it. They keep one gradient norm and growth1's arms
+   keep `--clip-apart`, so a reward's contrast with a whole-army cell carries that setting with it, as growth1's
+   reading 6 does.
+6. From an arm's second round on, same seeds give the same job draws and not the same games. The lead against its
+   control has two pairs in the long run: reported, no verdict.
+7. A long run has no arm that is not trained. It shows where the arms go, not why.
+
+**Implemented and tested.**
+
+- `stage.py prepare --name NAME --arms ARM…` prepares a specification under another name or with some of its arms
+  (and of each contrast the pairs among them); `stage.py extend STAGE NAME [--arms …]` trains a prepared stage's
+  arms on in a new stage: each arm from its last update, the seeds continued, the benchmark at the new last
+  update. Commit `0b32bc8`, with tests; the suite passed there, 216 tests.
+- `experiments/growth1b.json` as above, commit `58cfb0e` (replicate b's seeds 200 above replicate a's; with 100, an
+  eighth stage would have reused replicate b's first seeds). The 19 tests of the experiment tools pass there.
+- The chain is private and not tracked: `claude-curriculum/chain/after_growth1.py` (SHA-256 `590a9a8fd0a8f433…`),
+  to run as the launchd job `local.heroes.chain2`. It takes its tools and the specification from a snapshot of the
+  commit it is given (`chain/tools-58cfb0e8ab6d`), writes its notes to `chain/after_growth1.status`, adds every
+  stage it starts to `chain/active.txt`, and can be run again from its beginning after a restart: a stage that
+  exists is not prepared again, and only jobs that neither ended nor run are started.
+- It runs growth1's registered readings with the script of the entry on the tools for growth1's readings
+  (`analysis/growth1/growth1_read.py`, unchanged) and takes rule 7's decision from its output.
+
+**Tried** (dry runs on stand-in stages in a scratch folder; A1's arms with the trunk stood in for growth1's, and
+copies of A1's evaluations for later updates. Nothing was read of growth1, and nothing was started).
+
+- The readings script end to end, with the gates step that had never run: exit 0. On the stand-in it reproduced
+  A1's trunk contrast as that entry's tables give it (day-14 parity 111 / 117, p 0.74; Nullkiller won before day
+  14 97 / 70, p 0.044).
+- Each branch of the table, by a decision given from a file: a reward adopted (`prepare … --name long2-1 --arms Ba
+  Fa Bb Fb`); G0 closed (`--arms Ba La Bb Lb`); 12 more rounds (`prepare` of the whole specification; with a
+  finished stand-in `growth1b`, rule 7 at 2120 and `extend …/growth1b long2-1 --arms Ba La Bb Lb`); not covered
+  (`growth1b`, then by hand); a stopped follow-up of growth1 or of `growth1b` (nothing more); growth1 still
+  running (it waits).
+- The long run on finished stand-in stages: the steps are read, and the figures agree with the gates tool run by
+  hand on the same evaluation folders; a second stage is named (`extend …/long2-1 long2-2`); after two stages
+  without a step the run ends.
+- The chain's pure parts on made-up inputs (`chain/after_growth1_checks.py`): the arms of a long run for each
+  lead, what follows each of rule 7's decisions, the verdicts at both thresholds and with the arms disagreeing,
+  and rule 7 inside a stage (one reward, both, both with the later weeks harming, help and harm together, the day
+  credit by Y, by help, and not with harm). All as intended.
+- One real preparation, under a probe name (`prepcheck`: `growth1b.json` at `58cfb0e` with the four whole-army
+  arms): each arm's checkpoint is the same file as A1's update 2108 of that arm, the seed offsets are 0 and 200,
+  the job script names the four arms with their settings, and a dry resume names the two jobs to start. The
+  probe's two folders were removed.
+- Not tried for real: `stage.py extend` (tested on scripted stages only), a start of jobs through `stage.py
+  resume` (its call of the launcher is the one the first chain used at 14:33), and a preparation with growth1's
+  arms, which have no update 2108 yet.
+
+**Not claimed in any case.** A step on parity or on survival is not strength: no arm has won a game. More decided
+games, shorter games or a larger bonus in self-play are not evidence of strength. A long run that stops says the
+arms stopped moving on these three measures under this rule, not that the update cannot learn more.
+
+**Estimate.** `growth1b`: 144 arm-updates, about seven hours with its twelve evaluations. A stage of the long run:
+48 arm-updates and four evaluations, about three hours; nine stages a day and a few hours.
