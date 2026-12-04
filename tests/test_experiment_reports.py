@@ -230,6 +230,118 @@ def test_a_yardstick_reads_every_arm_by_the_same_armies_and_other_start_mixes_dr
             raise AssertionError(bad)
 
 
+def edit_log(path, change):
+    """Rewrite a log with ``change(record)`` applied to every record of it."""
+    lines = [json.loads(line) for line in Path(path).read_text().splitlines()]
+    for line in lines:
+        change(line)
+    Path(path).write_text("".join(json.dumps(line) + "\n" for line in lines))
+
+
+def test_a_bonus_plan_is_computed_for_every_arm_from_the_armies_its_log_keeps(tmp_path, capsys):
+    import plan_pay
+
+    rounds = [[(0.2, 0.4), (0.6, 0.8), (1.5, 1.5)]] * 2
+    for arm in ("F", "G", "old"):
+        write_arm(tmp_path, arm, 10, rounds)
+
+    def weekly(record):  # a day line every day: the log keeps each week's start, here day 21
+        if record["event"] == "start":
+            record.update(day_lines=True, parity_measure="field", parity_scales=[2000, 4000, 9000])
+        if record["event"] == "game":
+            record["field"]["red"]["21"], record["field"]["blue"]["21"] = [300, 5200], [5200, 300]
+            if record["update"] == 12:
+                record["field"]["red"]["21"] = [600, 5200]
+
+    def planned(record):  # G is paid on day 21 too, a tenth as much
+        if record["event"] == "start":
+            record.update(parity_days=[7, 14, 21, 28], parity_weights=[0.5, 0.5, 0.05, 0.5],
+                          parity_scales=[2000, 4000, 6000, 9000])
+
+    edit_log(tmp_path / "arms/F/log.jsonl", weekly)
+    edit_log(tmp_path / "arms/G/log.jsonl", weekly)
+    edit_log(tmp_path / "arms/G/log.jsonl", planned)
+    out = tmp_path / "pay.json"
+    arguments = [str(tmp_path), "--parent-updates", "10", "--early", "1-1", "--late", "2-2", "--json", str(out)]
+    assert plan_pay.main(arguments + ["--plan-of", "G", "--part", "early=7,14,28"]) == 0
+    report = json.loads(out.read_text())
+    assert report["parts"] == {"whole": [7, 14, 21, 28], "early": [7, 14, 28], "rest": [21]}
+    assert abs(report["most"]["whole"] - 1.55) < 1e-9 and abs(report["most"]["rest"] - 0.05) < 1e-9
+    # Red's heroes carry 400, nothing and 300 on days 7, 14 and 21, blue's 1800, 2600 and 5200; day 28 has no figure.
+    early = (0.5 * 400 / 2000 + 0.0 + 0.5 * 1800 / 2000 + 0.5 * 2600 / 4000) / 2
+    rest = (0.05 * 300 / 6000 + 0.05 * 5200 / 6000) / 2
+    for arm in "FG":  # F is paid on three days only and is read by G's plan all the same
+        first = report["arms"][arm]["rounds"]["1"]
+        assert first["seats"] == 4  # the two games from generated starts
+        assert abs(first["early"] - early) < 1e-9 and abs(first["rest"] - rest) < 1e-9
+        assert abs(first["whole"] - early - rest) < 1e-9
+        rises = report["arms"][arm]["rises"]
+        assert abs(rises["rest"]["rise"] - 0.05 * 300 / 6000 / 2) < 1e-9 and abs(rises["early"]["rise"]) < 1e-12
+    # A log without a line every day keeps days 7, 14 and 28 alone: no figure for a sum over day 21.
+    old = report["arms"]["old"]["rounds"]["1"]
+    assert old["whole"] is None and old["rest"] is None and abs(old["early"] - early) < 1e-9
+    assert report["arms"]["old"]["rises"]["rest"] == {"early": None, "late": None, "rise": None}
+    text = capsys.readouterr().out
+    assert "old: its log does not keep every day of: whole, rest" in text and "at most whole 1.55 (4 days)" in text
+    # F's own plan, read from another stage's log by its path: three days, no rest.
+    assert plan_pay.main(arguments + ["--plan-of", str(tmp_path / "arms/F/log.jsonl")]) == 0
+    report = json.loads(out.read_text())
+    assert report["parts"] == {"whole": [7, 14, 28]} and abs(report["arms"]["old"]["rounds"]["2"]["whole"] - early) < 1e-9
+    for bad, said in ((["--plan-of", "nothing"], "neither an arm"), (["--plan-of", "old"], "no bonus plan"),
+                      (["--plan-of", "G", "--part", "early=7,99"], "--part"),
+                      (["--plan-of", "G", "--part", "a=7", "--part", "b=7,14"], "another part"),
+                      (["--plan-of", "G", "--part", "rest=7"], "--part")):
+        try:
+            plan_pay.main(arguments + bad)
+        except SystemExit as refused:
+            assert said in str(refused), (bad, str(refused))
+        else:
+            raise AssertionError(bad)
+
+
+def test_two_arms_round_is_compared_game_by_game(tmp_path, capsys):
+    import same_games
+
+    rounds = [[(0.2, 0.4), (0.6, 0.8), (1.5, 1.5)]] * 2
+    write_arm(tmp_path, "A", 10, rounds)
+    write_arm(tmp_path, "B", 10, [[(9.0, 9.0), (9.0, 9.0), (9.0, 9.0)]] * 2)  # paid otherwise: the same games
+    write_arm(tmp_path, "C", 10, rounds)
+    write_arm(tmp_path, "other", 10, rounds, seed=300)  # another seed: other job draws
+    replace_a_failed_game(tmp_path / "arms/B/log.jsonl", 11, 2)  # one of B's games failed; another draw was played
+
+    def changed(record):
+        if record["event"] == "game" and record["update"] == 11:
+            if record["number"] == 0:
+                record["day"] = 39
+            if record["number"] == 1:
+                record["parity"]["blue"]["14"] = [3001, 2000]
+            if record["number"] == 2:  # the same game by what is compared
+                record["reason"] = "another"
+                record["parity"]["red"]["56"] = [1, 2]  # a later day one log keeps and the other does not
+
+    edit_log(tmp_path / "arms/C/log.jsonl", changed)
+    logs = {arm: tmp_path / "arms" / arm / "log.jsonl" for arm in ("A", "B", "C", "other")}
+    out = tmp_path / "same.json"
+    assert same_games.main([str(logs["A"]), str(logs["B"]), str(logs["C"]), str(logs["other"]), "--update", "11",
+                            "--json", str(out)]) == 0
+    report = json.loads(out.read_text())["logs"]
+    b, c, other = (report[str(logs[arm])] for arm in ("B", "C", "other"))
+    assert (b["games"], b["both"], b["same"], b["same_also_in_reason_and_decisions"]) == (3, 2, 2, 2)
+    assert (c["both"], c["same"], c["same_also_in_reason_and_decisions"]) == (3, 1, 0)
+    assert c["differ"] == {"status": 0, "day": 1, "outcomes": 0, "armies": 1}
+    assert (other["both"], other["same"]) == (0, 0)
+    assert "the same game in 1 of 3 (differing: day 1, armies 1)" in capsys.readouterr().out
+    # The round after is untouched in C: the same three games.
+    assert same_games.main([str(logs["A"]), str(logs["C"]), "--update", "12", "--json", str(out)]) == 0
+    assert json.loads(out.read_text())["logs"][str(logs["C"])]["same"] == 3
+    try:
+        same_games.main([str(logs["A"]), str(logs["C"]), "--update", "99"])
+    except SystemExit as refused:
+        assert "no admitted game" in str(refused)
+    else:
+        raise AssertionError("an update the reference has not played")
+
+
 def test_the_day_curve_reads_evaluations_and_training_logs(tmp_path, capsys):
     import day_curve
 

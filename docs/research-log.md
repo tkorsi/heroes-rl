@@ -19080,3 +19080,64 @@ update has closed are the round in flight and give none.
   before the stage is complete.
 - Not done, and the user's to decide: nothing starts these jobs again by itself after another restart. That would
   take a launch agent in the user's account, a standing change to the machine.
+
+### 2026-12-04 — Tools for growth1's readings, written before its first game: a round compared game by game, a bonus plan's pay from the logs, and the rules as a script (implemented, tested; tried on saved logs)
+
+**Why.** Three of growth1's registered readings had no tool: round 1 of every arm against its control's, game by
+game (reading 1); the later weeks' own pay T (reading 4); the benchmark's verdicts and the decision rule (readings
+6 and 7). They are written while A1's last two rounds train, so that growth1 is read by a script that existed before
+its first game. Nothing was launched for it.
+
+**Two tracked tools** (read-only; both read a training log as `training_readout.py` does, so a run that ended
+without its update is left out).
+
+- `tools/experiments/same_games.py REFERENCE_LOG LOG... --update N`: pairs the admitted games of one update in two
+  logs by their job draws and counts the pairs that are the same game: status, last day, outcomes and both seats'
+  whole armies at the start of days 7, 14 and 28. For the others it says which of the four differ. A day that only
+  one of the two logs keeps is not compared.
+- `tools/experiments/plan_pay.py ROOT --parent-updates N --plan-of ARM_OR_LOG [--part NAME=DAYS]`: what one arm's
+  bonus plan would have paid the trained seats of every arm, per round, from the logged armies: weight × min(1, own
+  army / reference) over the plan's days, a winner's completion left out. `--part early=7,14,28` gives the three
+  early days (growth1's yardstick Y) and the rest (its T) apart. The plan is read from the start record of the arm
+  or log named. A sum over a day the arm's log does not keep has no figure and is not given as zero: without a day
+  line every day a log keeps days 7, 14 and 28 only.
+- `tests/test_experiment_reports.py`: two tests, on written logs. The suite passes: 213 tests.
+
+**The rules as a script** (private, not tracked: `claude-curriculum/analysis/growth1/growth1_read.py`, SHA-256
+`3bece1e20803bf8a…`). It runs the two tools, `gates.py` over A1's and the stage's evaluations with the pairs across the two
+stages, and the readout with the stage's arms beside their controls by the whole-army yardstick (reading 5,
+described only); reads the stage's own training readout; and prints readings 1 to 4, 6 and 7 with their verdicts.
+Where the journal's wording left a choice, the script takes these, fixed here before growth1's first game:
+
+- *Reading 1.* "A replicate with fewer than 95 identical games of 100": a replicate is read as same-seed pairs
+  across the two stages only if each of its four arms has at least 95 games the same as its control's.
+- *Readings 2 and 4.* An arm's rise needs every one of rounds 1, 2 and 7 to 12; a cell with an arm short of one
+  does not rise.
+- *Reading 6.* The side a measure favours: fewer map-sides without a hero at day 7, more at or above parity at day
+  14, fewer on which Nullkiller won before day 14. "At least three of the four pairs point that way" counts the
+  pairs whose own map-side counts point that way (`gates.py`: `pairs_with`, `pairs_without`).
+- *Reading 7.* The order of the rule as written: a reward that helps on at least one primary measure and harms on
+  none is adopted; with both adopted, G unless the later weeks harm; else twelve more rounds if a cell of a reward
+  rose and that reward harms nowhere; else A2 if no cell rose and no reward helps. One case is not covered by the
+  rule: a cell rose or a reward helps, and that reward harms on another measure. The script says so and decides
+  nothing; it is then read by hand, with the reason journaled.
+
+**Tried on saved logs** (read-only).
+
+- `same_games.py` on A1's round 1 (update 2097): La, Ta and TLa each have the same 100 games as Ba, and so has
+  `dayscheck`'s arm D, played from the newer source and runtime. Lb, Tb and TLb each have the same 100 as Bb. Ba
+  and Bb share no job draw, as their seeds say.
+- `plan_pay.py` with G's plan (from `plancheck2`'s PG log) on `dayscheck`'s D: 0.518 on the three early days and
+  0.487 on the 49 others over 140 seats. These are the parent's levels recorded on 2026-12-03 from another script
+  (`plan_dry_run.py`), which shares no code with it. On A1's logs it gives no figure: they keep no field armies.
+- The script's verdicts on made-up inputs, one for each branch: nothing rises and nothing helps (A2); a cell rises
+  without help or harm (twelve more rounds); one replicate short of 0.05 (no rise); help on a measure where fewer
+  is better; the same counts the other way on a measure where more is better (harm); p between 0.017 and 0.05 (no
+  help); p below 0.017 with two pairs of four (no help); both rewards adopted (G), and F when the later weeks
+  harm; the day credit going along when its contrast raises Y or helps, and not when it harms; help and harm
+  together (not covered); an arm short of a round (no rise); an arm with 94 identical games (its replicate not
+  paired). All as intended.
+- The script end to end on a stand-in stage made of links to A1's logs, with A1's arms with the trunk standing in
+  for growth1's: every step ran. Its tables were not read, and the stand-in was removed: A1's rounds 7 to 12 are
+  not read before the stage is complete.
+- Not tried: the `gates.py` step, which needs evaluations of both stages.
