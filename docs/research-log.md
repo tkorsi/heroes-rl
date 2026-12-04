@@ -19684,3 +19684,44 @@ arms stopped moving on these three measures under this rule, not that the update
 
 **Estimate.** `growth1b`: 144 arm-updates, about seven hours with its twelve evaluations. A stage of the long run:
 48 arm-updates and four evaluations, about three hours; nine stages a day and a few hours.
+
+### 2026-12-04 — The chain after growth1 is armed; growth1's first round is its controls' first round, game for game (observed)
+
+**Armed.** At 15:04:18, after the entry above was committed (`28800ff`): launchd label `local.heroes.chain2`, log
+`claude-curriculum/chain/chain2.log`, command `after_growth1.py 58cfb0e8ab6dc28d9ead115acfc80bc18e17335a`. Its
+first notes: the commit, and "waiting for the follow-up of growth1". `chain/active_jobs.txt` names `chain2`, so a
+login after a restart starts it again; a dry run of the resume at 15:04:20 found growth1's two jobs and the chain
+running and nothing to start. The whole suite at `58cfb0e`: 216 tests pass.
+
+**Reading 1, the first round against the controls** (`growth1_read.py growth1 --round1`, 15:04:26; logs only).
+
+| growth1's arms | Control in A1 | Job draws in both | Admitted | Games differing in status, last day, outcomes, or whole armies at days 7, 14, 28 |
+| --- | --- | --- | --- | --- |
+| Fa, Ga | Ba | 100 of 100 | 100 and 100 | 0, 0, 0, 0 |
+| FLa, GLa | La | 100 of 100 | 100 and 100 | 0, 0, 0, 0 |
+| Fb, Gb | Bb | 100 of 100 | 100 and 100 | 0, 0, 0, 0 |
+| FLb, GLb | Lb | 100 of 100 | 100 and 100 | 0, 0, 0, 0 |
+
+Every arm has its control's 100 games; the limit was 95. Both replicates are read as same-seed pairs across the
+two stages. The new source and runtime, the day lines and `--clip-apart` change no game before the first update,
+as intended.
+
+**First start records and first updates** (each arm's `log.jsonl`, update 2097 only).
+
+- Start records: seed 2026130401 in replicate a and 2026130421 in b; the field army as the measure in all eight;
+  three bonus days in the F arms, 52 with the completion in the G arms; `day_lambda` 0.95 in the four L arms and 1
+  in the others; `clip_apart` true, `value_trunk` 0, a line every day, the rules' guard.
+- Update 2097 in every arm: 100 games admitted, none failed; the first-step check passed (largest difference of a
+  log-probability 2e-5, limit 0.02); the weights before it are the parent's (`e425a5d5770e…`) and the weights
+  after it differ in all eight. The four arms of a replicate trained on the same batch (200 trajectories; 4,851,406
+  samples in replicate a, 3,783,471 in b).
+- Optimizer steps: 20 in seven arms, 10 in Fa, whose update stopped after its first epoch at the KL target. In A1
+  one update of 96 did so (Tb's first).
+- The gradient norms of the two groups are recorded at every step: the policy's between 0.001 and 0.064, the value
+  head's between 0.02 and 2.3.
+
+**Timing.** Round 2's first arm started 22.9 minutes after round 1's. At that pace the training ends at about
+19:10 to 19:35 and the follow-up about 45 minutes later.
+
+**Not read.** Nothing of round 2 or later except the pipeline's timing lines. Rounds 7 to 12 are read when the
+stage is complete.
