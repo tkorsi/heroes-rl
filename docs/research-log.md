@@ -19393,3 +19393,91 @@ by itself (LAUNCHD-RUN-EXIT 0)"; `signal1ev3` and `chain1` "running"; exit 0; no
 **Read the earlier entry so:** where it says a job is started again "when that log has no `LAUNCHD-RUN-EXIT`
 line", it is a line that begins with the mark. My own waits for a follow-up's end use the anchored form, or the
 words "the follow-up is done" and "stopped:" in `after.status`.
+
+### 2026-12-04 — A1's benchmark observed: all eight arms are ahead of the parent at day 14 and none wins; neither setting is adopted (observed)
+
+**What ran.** A1's follow-up (`signal1ev3`, 14:02:25–14:32:31, exit 0): each arm's update 2108 against Nullkiller
+on the fixed plan (plan seed 2026130201, the 118 kept fresh maps from both sides, 236 map-sides), PPO off, the
+rules' guard, 24 workers, one evaluation after another (184 to 265 s each). No game failed; every battle report is
+valid. Evidence: `stages/signal1/evals/nk-2026130201-<arm>-2108`, `analysis/gates_2108.txt` and `.json`.
+
+**Counts** (of 236 map-sides; B5-2096-x is the parent at 2096 under the same guard).
+
+| Measure | B5-2096-x | Ba | Bb | Ta | Tb | La | Lb | TLa | TLb |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Wins / losses / to day 365 | 1 / 213 / 22 | 0 / 208 / 28 | 0 / 208 / 28 | 0 / 214 / 22 | 0 / 215 / 21 | 0 / 206 / 30 | 0 / 208 / 28 | 0 / 212 / 24 | 0 / 213 / 23 |
+| At or above Nullkiller's army, day 7 | 41 | 51 | 48 | 54 | 56 | 44 | 55 | 48 | 57 |
+| At or above, day 14 | 40 | 62 | 61 | 57 | 63 | 49 | 61 | 53 | 54 |
+| At or above, day 28 | 26 | 35 | 43 | 40 | 45 | 36 | 41 | 33 | 36 |
+| Nullkiller won before day 14 | 50 | 30 | 34 | 42 | 33 | 45 | 40 | 52 | 49 |
+| No hero at day 7 | 61 | 40 | 28 | 33 | 31 | 53 | 37 | 55 | 45 |
+| No hero at day 14 | 73 | 70 | 65 | 62 | 56 | 77 | 65 | 82 | 64 |
+| Recruited anything | 146 | 118 | 146 | 141 | 134 | 147 | 150 | 137 | 149 |
+| Took a Nullkiller town | 16 | 6 | 5 | 7 | 4 | 15 | 6 | 11 | 11 |
+
+No gate is met. The nearest counts against the thresholds: Nullkiller won before day 14 on 30 (G1 asks for at most
+24), no hero at day 7 on 28 (at most 12), recruited anything on 150 (at least 212), parity at day 14 on 63 and at
+day 28 on 45 (G2: at least 118 each), no win (G3: at least 24).
+
+**Reading 5 as registered: day-14 parity, per setting over its same-seed pairs pooled** (map-sides where only the
+arm with the setting is at or above parity / only the arm without it; pairs pointing each way).
+
+- Trunk: 111 / 117, p 0.74; two pairs for, two against. **Neither harms nor helps.**
+- Day credit: 90 / 116, p 0.081; no pair for, three against, one level. **No harm by the rule** (it asks for
+  p < 0.05); no help.
+- Both together (two pairs, reported): 40 / 56, p 0.125; both pairs against.
+
+**Reported the same way** (with only / without only, p, pairs for / against "more with the setting").
+
+| Measure | Trunk | Day credit | Both (two pairs) |
+| --- | --- | --- | --- |
+| At or above parity, day 7 | 94 / 77, 0.22, 4/0 | 87 / 92, 0.77, 2/2 | 53 / 47, 0.62, 1/1 |
+| At or above parity, day 28 | 75 / 76, 1.00, 2/2 | 72 / 89, 0.21, 1/3 | 30 / 39, 0.34, 0/2 |
+| Nullkiller won before day 14 | 97 / 70, 0.044, 3/1 | 118 / 71, 0.001, 4/0 | 56 / 19, < 0.001, 2/0 |
+| No hero at day 7 | 114 / 104, 0.54, 3/1 | 147 / 92, < 0.001, 4/0 | 72 / 39, 0.002, 2/0 |
+| No hero at day 14 | 117 / 111, 0.74, 3/1 | 135 / 94, 0.008, 3/0 | 73 / 50, 0.047, 2/0 |
+| Recruited anything | 140 / 140, 1.00, 1/3 | 161 / 117, 0.010, 3/1 | 81 / 59, 0.076, 2/0 |
+| Took a Nullkiller town | 31 / 30, 1.00, 2/2 | 42 / 21, 0.011, 4/0 | 21 / 10, 0.071, 2/0 |
+| Wins | 0 / 0 | 0 / 0 | 0 / 0 |
+
+- *The day credit.* Its arms are without a hero at day 7 more often and lose to Nullkiller before day 14 more
+  often, in all four pairs. They also take a Nullkiller town more often, in all four pairs, and recruit more often.
+  This is the benchmark's side of what training showed: with the day credit the arms kept fighting and losing
+  heroes at the parent's rate. On these measures they stand about where the parent stands (Nullkiller won before
+  day 14 on 45, 40, 52 and 49 against 50; a town taken on 15, 6, 11 and 11 against 16).
+- *The trunk.* Nullkiller wins before day 14 more often with it (p 0.044, three pairs of four); nothing else moves.
+- A pooled sign test counts a map-side once for each pair it is in; the counts of pairs are the safer reading.
+
+**Each arm against the parent** (map-sides where only the arm has the measure / only the parent; exact sign test).
+
+| Measure | Ba | Bb | Ta | Tb | La | Lb | TLa | TLb |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| At or above parity, day 7 | 29/19 (0.19) | 26/19 (0.37) | 33/20 (0.098) | 30/15 (0.036) | 20/17 (0.74) | 34/20 (0.076) | 26/19 (0.37) | 36/20 (0.044) |
+| At or above parity, day 14 | 44/22 (0.009) | 41/20 (0.010) | 40/23 (0.043) | 45/22 (0.007) | 31/22 (0.27) | 39/18 (0.008) | 36/23 (0.12) | 37/23 (0.092) |
+| At or above parity, day 28 | 17/8 (0.11) | 29/12 (0.012) | 25/11 (0.029) | 26/7 (0.001) | 20/10 (0.099) | 25/10 (0.017) | 18/11 (0.27) | 21/11 (0.11) |
+| Nullkiller won before day 14 | 14/34 (0.006) | 19/35 (0.040) | 18/26 (0.29) | 18/35 (0.027) | 24/29 (0.58) | 23/33 (0.23) | 27/25 (0.89) | 28/29 (1.00) |
+| No hero at day 7 | 25/46 (0.017) | 11/45 (< 0.001) | 19/48 (0.001) | 17/49 (< 0.001) | 29/39 (0.28) | 22/47 (0.004) | 32/38 (0.55) | 27/42 (0.091) |
+| No hero at day 14 | 29/42 (0.15) | 27/41 (0.11) | 25/38 (0.13) | 22/46 (0.005) | 33/35 (0.90) | 27/42 (0.091) | 35/28 (0.45) | 23/35 (0.15) |
+| Recruited anything | 22/50 (0.001) | 37/37 (1.00) | 39/44 (0.66) | 33/45 (0.21) | 34/33 (1.00) | 44/40 (0.74) | 32/41 (0.35) | 41/38 (0.82) |
+| Took a Nullkiller town | 5/15 (0.041) | 5/16 (0.027) | 6/15 (0.078) | 3/15 (0.008) | 12/13 (1.00) | 6/16 (0.052) | 11/16 (0.44) | 8/13 (0.38) |
+
+- *Twelve updates moved the benchmark.* All eight arms are at or above Nullkiller's army at day 14 on more
+  map-sides than the parent (49 to 63 against 40), and at day 28 (33 to 45 against 26). The base arms: 62 and 61
+  at day 14 (p 0.009 and 0.010), Nullkiller winning before day 14 on 30 and 34 against 50 (p 0.006 and 0.040), no
+  hero at day 7 on 40 and 28 against 61 (p 0.017 and < 0.001).
+- *How sharp the comparison is.* An evaluation of a frozen policy repeats almost game for game: the parent
+  evaluated again on the newer runtime differed from B5-2096-x on three map-sides at day-14 parity and on two for
+  Nullkiller winning before day 14 (entry of 2026-12-03 on Nullkiller's armies by week). So these are differences
+  between policies. The eight arms are eight training runs on two seeds, which move the same way.
+- *What it cost.* The four arms without the day credit took a Nullkiller town on 4 to 7 map-sides against the
+  parent's 16, and Ba recruited on 118 against 146. None of the eight wins a game; the parent won one.
+- This is the policy that training described: it stays at home more, keeps its heroes and its army longer, and
+  meets Nullkiller less. It is nearer to G1 and G2 and further from G3. The counts are far from every threshold.
+
+**Decision, by A1's rule: unchanged from the entry on its training.** Neither setting raises the paid quantity, so
+neither is adopted; the benchmark judges neither as harming at day-14 parity. growth1 crosses the day credit again
+under its two rewards. There its primary measures include the two on which the day credit is worse here (no hero
+at day 7, Nullkiller won before day 14), so its harm on them is judged by growth1's rule, not only reported.
+
+**Not claimed.** That the update's settings of the performance work or the guard rules caused the movement: A1 has
+no arm without the rules (entry on its training). That more parity at day 14 is strength: no arm wins.
