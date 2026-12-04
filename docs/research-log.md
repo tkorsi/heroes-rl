@@ -19062,3 +19062,21 @@ update has closed are the round in flight and give none.
   those of `after2.sh`.
 - The chain is started again with the commit of this entry, so that the next stage's own readout knows a discarded
   batch too. It reads `after3.status`. Its rule is unchanged.
+
+### 2026-12-04 — A1's follow-up and the chain are running again (observed)
+
+- The suite passes at the commit of the entry above (`02a568b`): 211 tests.
+- 13:04:42: `stages/signal1/after3.sh` started under the launchd label `local.heroes.signal1ev3`. It waits for the
+  resumed training job.
+- 13:09:29: the chain started again under `local.heroes.chain1` with commit `02a568b` (log `chain/chain1b.log`).
+  `chain/growth1_chain.py` now reads `after3.status` and is otherwise as it was (SHA-256 `83ebbbd1fe20313f…`). Tried
+  in its dry mode first, on four hand-written stand-in folders and not on A1's files: the trunk adopted gives
+  `growth1t`; a reading of "unclear" gives `growth1`; harm on the benchmark gives `growth1`; a follow-up that stopped
+  launches nothing.
+- Ta's round 11, played again, was saved at 13:09:06 (429 s).
+- `stages/signal1/analysis/a1_readings.py` prints A1's training readings 1 to 4 from the readout's JSON, with the
+  clip's factor on the policy's step beside them. It was tried on rounds 1 to 3 only, which were read before
+  (trunk +0.051 in round 3, four of four pairs; day credit +0.035, three of four). Rounds 7 to 12 are not read
+  before the stage is complete.
+- Not done, and the user's to decide: nothing starts these jobs again by itself after another restart. That would
+  take a launch agent in the user's account, a standing change to the machine.
