@@ -20131,3 +20131,35 @@ parent of econ1's Ea) against Nullkiller on the fixed plan (plan seed 2026130201
   the run is compared with A1's `nk-2026130201-Ba-2108` as a sample: no gate measure may differ with p < 0.05.
 - *What it is for:* both sides' income, growth value, gold and buildings by day, with the number of games that reached
   each day. It also shows that the runtime works in benchmark games before econ1's evaluation depends on it.
+
+### 2026-12-04 — `econ1` and the economy benchmark launched (observed)
+
+**What ran.**
+
+- `econ1`: `stage.py prepare experiments/econ1.json --commit dd52eac` (frozen source `src-econ1`, 87 files), then
+  `stage.py resume econ1` (launchd labels `local.heroes.econ1` and `local.heroes.econ1ev`). Training started at
+  17:10:21: arms Ea, ELa, Eb and ELb, rounds 1 to 12 (updates 2109 to 2120), seed base 2026130512 (Eb and ELb offset
+  by 200), 12 slots, two updates at once, runtime `claude-nk-econ-v1`. The first game set was Ea's round 1 at update
+  2109, seed 2026130513.
+- The parents are byte-identical to A1's checkpoints at update 2108, the same as daily1's: Ea is Ba (SHA-256
+  `0a073b36…`), ELa is La (`34364172…`), Eb is Bb (`3b421fe3…`), ELb is Lb (`8b1aa5f6…`).
+- `econbench`: started at 17:10:15 through `launchd_run.sh` (label `local.heroes.econbench`) from the frozen source
+  `src-econcheck`, with 8 workers, writing to `stages/econcheck/evals/nk-2026130201-Ba-2108-e`. At 17:14, 91 of the
+  236 planned games had rows and none had failed.
+
+**Registered for a restart.** `chain/active.txt` lists growth1, daily1 and econ1; `chain/active_jobs.txt` lists
+chain2 and econbench. `nullkiller.py` refuses an output folder that already exists, so a restarted econbench would
+have failed at once. `econbench.sh` now writes to a folder of its own, named with the time, when the planned one
+exists. The reading uses the run that has a row for every planned game. The running benchmark had already replaced
+its shell with Python, so the edit does not affect it.
+
+**A departure from the plan.** The econcheck entry put the benchmark "before econ1's first game", but both started
+within ten seconds of each other. econ1's training reads nothing from the benchmark. The benchmark matters for
+econ1's evaluation at update 2120, which needs the runtime to work in benchmark games. That evaluation comes after
+twelve rounds, many hours after the benchmark ends, and the benchmark's validity is read before it.
+
+**Machine.** growth1 (round 6 of 12), daily1 (round 1), econ1 (round 1) and econbench are running together. The
+one-minute load is 132 on 16 cores, against about 65 with growth1 and daily1 alone, and nothing is swapped out.
+Self-play games have no limit on engine silence; a benchmark game fails after 120 s of silence. No game of the 21
+earlier benchmark runs in this campaign failed (6,136 games), and none of econbench's first 91 has. Every stage's
+validity criteria still apply, and the rounds of all stages will take longer while all four run.
