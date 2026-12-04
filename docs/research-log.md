@@ -19481,3 +19481,42 @@ at day 7, Nullkiller won before day 14), so its harm on them is judged by growth
 
 **Not claimed.** That the update's settings of the performance work or the guard rules caused the movement: A1 has
 no arm without the rules (entry on its training). That more parity at day 14 is strength: no arm wins.
+
+### 2026-12-04 — growth1 launched by the chain (observed)
+
+**The chain's decision** (`chain/growth1_chain.py`, launchd label `local.heroes.chain1`, notes in
+`chain/growth1_chain.status`), at 14:33:00, half a minute after A1's follow-up ended:
+
+- A1's validity: no problem, five notes.
+- The trunk setting: training reading "no effect shown"; day-14 parity 111 with it only against 117 without it
+  only, p 0.74, pairs 2/2; harms no; **not adopted**. So `growth1`, not `growth1t`.
+- The day credit, reported: training reading "no effect shown".
+
+**Launch.** `stage.py prepare` of `experiments/growth1.json` at commit `02a568b` (frozen source `src-growth1`, 82
+files, `SOURCE.sha256` verifies); `local.heroes.growth1` (training) and `local.heroes.growth1ev` (follow-up)
+started at 14:33:00; the chain ended with exit 0. It is the first time a job of launchd started the next stage's
+jobs for real.
+
+**As launched** (read from `stages/growth1/spec.json`, `job.sh` and the first start record).
+
+- Eight arms, `Fa FLa Ga GLa Fb FLb Gb GLb`, each from B5L's `update-002096.pt` (`69eb077eddc1…`, weights
+  `e425a5d5770e…`, 46,052 games), 12 rounds of 100 games, updates 2097–2108.
+- Seeds: round r of replicate a has 2026130400 + r, of replicate b 2026130420 + r, as in A1.
+- Common settings: `--seat-relative --both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3
+  --target-kl 0.02 --win-discount 0.97 --starts maps/parity1/train-mix.json --stack-sizes --reorders 2
+  --useful-windows --day-lines --clip-apart`, runtime `claude-nk-days-v1`; `HEROES_SEGMENT_WINDOWS=512`; the
+  pipeline's defaults (24 slots, two updates at once).
+- F arms: `--parity-bonus 0.5 --parity-scales 4400,5100,15500 --parity-measure field`. G arms: the 52 weekly
+  bonus days with their weights and references, the field army, the amended completion. L arms: `--day-lambda
+  0.95`.
+- The plan, its readings and the decision rule: entry of 2026-12-03 "growth1 …", with the completion as amended
+  after `plancheck` and `--clip-apart` in every arm as amended on 2026-12-04. The script that applies them:
+  `claude-curriculum/analysis/growth1/growth1_read.py` (entry on the tools for growth1's readings).
+- The follow-up: the training readout with the yardstick on the field army, each arm's update 2108 against
+  Nullkiller with a line every day, and the gates with the two contrasts inside the stage.
+
+**First minutes.** Fa's round 1: 100 games handed over after 128 s. At that pace a round of eight arms takes 17 to
+25 minutes with its updates, and the 12 rounds four to five hours; the eight evaluations about 45 minutes.
+
+**For a restart.** `chain/active.txt` names `growth1` alone; `chain/active_jobs.txt` is empty (A1's jobs and the
+chain have ended). A dry run of the resume at 14:33:28: both of growth1's jobs "running", nothing to start.
