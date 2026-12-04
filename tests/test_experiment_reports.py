@@ -851,7 +851,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
         assert updates[("growth1b", name)] == updates[(origin, name)]
         assert plans[("growth1b", name)] == type(later)(**{**plans[(origin, name)].__dict__, "every_day": True})
         assert arm["parent"] == {"state": f"stages/{origin}/arms/{name}", "updates": 2108}
-        assert arm["seed_offset"] == (100 if name.endswith("b") else 0)
+        assert arm["seed_offset"] == (200 if name.endswith("b") else 0)  # nine further stages of 12 rounds fit
     assert (further["seed_base"], further["rounds"], further["evaluate"]["updates"]) == (2026130512, 12, [2120])
     assert not any(aparts[("growth1b", arm)] for arm in ("Ba", "La", "Bb", "Lb"))
     # Part of it under another name: the arms asked for and the contrasts' pairs among them.
