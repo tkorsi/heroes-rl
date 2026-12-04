@@ -19000,3 +19000,65 @@ launchd label `local.heroes.chain1` with the commit of this entry. It waits for 
 prepares `growth1t` if A1's trunk reading is "raises the paid quantity" and the benchmark shows no harm, otherwise
 `growth1`, and starts the stage's training job and follow-up. Tried in its dry mode on stand-in files for the three
 cases on 2026-12-03; a launchd job starting another through `launchd_run.sh` was tried with two echo jobs.
+
+### 2026-12-04 — A1 interrupted in round 11 by a loss of power and resumed from its checkpoints; the readout leaves out a run that ended without its update (observed; a second amendment to A1's validity reading, before the rerun is read; implemented)
+
+**What happened** (read from `pmset -g log`, the stage's logs and the arms' folders at 12:59).
+
+- 01:51:19: the machine went from mains to battery (charge 77%). Battery warnings at 02:31 (10%) and 02:46 (2%).
+  The last line any job wrote is of 03:04:42. The machine came up again at about 12:40, on mains.
+- Why the mains went is not known from the machine. The load was not the cause: the adapter (140 W) was connected
+  and charging before and is again.
+- A launchd job started through `launchd_run.sh` does not come back after a restart. Gone with it: A1's training
+  job, its follow-up (`signal1ev2`) and the chain (`chain1`). Nothing ran from 03:05 to 13:02: ten hours lost.
+
+**A1's state at the stop.**
+
+- Rounds 1 to 10 were complete in all eight arms (update 2106). `plancheck3` had ended at 00:27, so rounds 7 to 10
+  had the machine to themselves, apart from this session.
+- Round 11: Ba's update 2107 was saved (its run exited at 03:03:00). Ta's run had handed out 85 of its 100 jobs and
+  logged 61 games, with no update. No other arm had started the round.
+- Nothing is damaged: the eight latest checkpoints load, and their weights have the hashes `latest.json` records;
+  every log ends at a line's end; the frozen source verifies.
+
+**The resume** (13:01:57, launchd label `local.heroes.signal1`, `job.sh 11 12` from the same frozen source, log
+`stages/signal1/job2.log`: the launcher empties the log file it is given, so the first job's `job.log` is kept by
+giving it another). The driver skips Ba in round 11 and starts the seven other arms of that round, then round 12,
+under the settings and seeds of the stage. Ta's round 11 is played again from update 2106 with its seed 2026130411:
+the trainer discards an unfinished batch and numbers the new games after it.
+
+**A second amendment to A1's validity reading, written before the rerun's records are read.**
+
+- The trainer's rule is that the games of a batch that got no update are discarded, and they stay in the log. Both
+  readouts frozen for A1 would count Ta's 61 records to update 2107 with the 100 of the rerun: a problem line, and
+  a round's mean over 161 records.
+- The rule now: game records that a new start record follows before their update's record are no games of that
+  update. They are left out and listed in a note, with how many of the job draws that both runs finished ended the
+  same (status, reason, last day, outcomes, armies, trained decisions). That count is a check of its own: the same
+  weights and seeds should give the same games.
+- Nothing else of A1's readings changes. The round's games are those of its seed from the weights of update 2106,
+  as they would have been. What differs is the hour, and that this run had no neighbours at its start.
+
+**Implemented and tested.** `tools/experiments/training_readout.py`: `load` returns such records apart and
+`played_again` writes the note. `tests/test_experiment_reports.py`: a round interrupted after two games and played
+again gives the tables of the uninterrupted log, no problem and the note; records after the last start that no
+update has closed are the round in flight and give none.
+
+**The amended readout against A1's frozen one, on the logs as they stood at 13:03** (rounds 1 to 10, and Ba's 11):
+
+- All 2,349 table cells are equal.
+- A1's frozen readout lists the four problem lines of the failed game in Tb's third round, as before. The amended
+  one lists none, and five notes: the four of that game and
+  `Ta update 2107: … its 61 game records are left out and the round was played again; 43 of the 43 draws both runs
+  finished ended the same`. The rerun was six minutes old: every game it had finished by then that the first run
+  had also finished ended the same.
+
+**A1's follow-up and the chain, started again.**
+
+- `stages/signal1/after3.sh` replaces `after2.sh`. It waits for `job2.log`, reads the training with the readout
+  frozen from the commit of this entry (`analysis/tools-resume`; tables, contrasts and validity in one run, one
+  failed game an update allowed), keeps the output of A1's own frozen readout beside it
+  (`analysis/training_readout_a1tools.txt`), and evaluates and reads the gates as before. Its stop conditions are
+  those of `after2.sh`.
+- The chain is started again with the commit of this entry, so that the next stage's own readout knows a discarded
+  batch too. It reads `after3.status`. Its rule is unchanged.

@@ -53,19 +53,47 @@ COLUMNS = ("Q", "army7", "army14", "army28", "field7", "field14", "field28", "he
 
 
 def load(path):
-    """An arm's log as (start records, {update: game records}, {update: update record})."""
-    starts, games, updates = [], {}, {}
+    """An arm's log as (start records, {update: game records}, {update: update record}, discarded).
+
+    A run that ended before its update (it was stopped, or the machine went down) leaves its game records in the
+    log, and the next run plays the round again from its seed under new game numbers (heroes.train). Those records
+    are no games of the update: they come back apart as ``discarded``, {update: game records}. The records after
+    the last start that no update has closed yet are the round in flight and stay with the games."""
+    starts, games, updates, discarded = [], {}, {}, {}
+    waiting = []  # the game records no update record has closed yet
     with Path(path).open() as stream:
         for line in stream:
             if line.startswith('{"event": "game"'):
-                record = json.loads(line)
-                games.setdefault(record.get("update"), []).append(record)
+                waiting.append(json.loads(line))
             elif line.startswith('{"event": "update"'):
                 record = json.loads(line)
                 updates[record["update"]] = record
+                games.setdefault(record["update"], []).extend(
+                    game for game in waiting if game.get("update") == record["update"])
+                waiting = [game for game in waiting if game.get("update") != record["update"]]
             elif line.startswith('{"event": "start"'):
                 starts.append(json.loads(line))
-    return starts, games, updates
+                for game in waiting:  # the run before this start ended without their update
+                    discarded.setdefault(game.get("update"), []).append(game)
+                waiting = []
+    for game in waiting:
+        games.setdefault(game.get("update"), []).append(game)
+    return starts, games, updates, discarded
+
+
+SAME_GAME = ("status", "reason", "day", "outcomes", "parity", "field", "samples")
+
+
+def played_again(discarded, games):
+    """A note for a round whose first run ended without its update: how many game records are left out, and how
+    many of the draws both runs finished ended the same (the same weights and seeds should give the same games)."""
+    key = lambda game: (game.get("engine_seed"), tuple(game.get("policy_seeds") or ()), game.get("learner"),
+                        game.get("start"))
+    again = {key(game): game for game in games if game.get("status") != "failed"}
+    both = [(game, again[key(game)]) for game in discarded if game.get("status") != "failed" and key(game) in again]
+    same = sum(all(first.get(name) == second.get(name) for name in SAME_GAME) for first, second in both)
+    return (f"a run before it ended without an update: its {len(discarded)} game records are left out and the round "
+            f"was played again; {same} of the {len(both)} draws both runs finished ended the same")
 
 
 def mean(values):
@@ -288,12 +316,14 @@ def main(arguments=None):
                              "and optionally :field")
     arms, problems, notes, seeds, drawn, kinds = {}, [], [], {}, {}, {}
     for folder in sorted(path for path in (options.root / "arms").iterdir() if (path / "log.jsonl").is_file()):
-        starts, games, updates = load(folder / "log.jsonl")
+        starts, games, updates, discarded = load(folder / "log.jsonl")
         arm = folder.name
         found, noted = check(arm, starts, games, updates, options.parent_updates, options.games,
                              options.failed_allowed)
         problems.extend(found)
         notes.extend(noted)
+        notes.extend(f"{arm} update {number}: {played_again(batch, games.get(number, []))}"
+                     for number, batch in sorted(discarded.items(), key=lambda item: item[0] or 0))
         limit = ((starts[-1] if starts else {}).get("ppo") or {}).get("max_grad_norm")
         arms[arm] = {number - options.parent_updates: round_metrics(games.get(number, []), update, options.starts,
                                                                     yardstick, limit)

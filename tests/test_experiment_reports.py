@@ -148,6 +148,40 @@ def test_a_failed_game_that_was_replaced_is_a_note_within_the_allowance(tmp_path
     assert "A and T round 1: the same seed and other job draws" in capsys.readouterr().out
 
 
+def test_a_run_that_ended_without_its_update_is_left_out_when_the_round_was_played_again(tmp_path, capsys):
+    import training_readout
+
+    rounds = [[(0.2, 0.4), (0.6, 0.8), (1.5, 1.5)]] * 2
+    write_arm(tmp_path, "A", 10, rounds)
+    write_arm(tmp_path, "B", 10, rounds)
+    arguments = [str(tmp_path), "--parent-updates", "10", "--games", "3", "--early", "1-1", "--late", "2-2",
+                 "--json", str(tmp_path / "out.json")]
+    assert training_readout.main(arguments) == 0
+    whole = json.loads((tmp_path / "out.json").read_text())
+    # The machine went down in B's second round after two of its games: the run's records stay in the log, and the
+    # round is played again from its seed, under new game numbers.
+    path = tmp_path / "arms/B/log.jsonl"
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    second = next(index for index, line in enumerate(lines) if line["event"] == "start"
+                  and line["progress"]["updates"] == 11)
+    left = [lines[second], *(dict(line, number=line["number"] + 500) for line in lines[second + 1:second + 3])]
+    left[2]["day"] = 5  # one of them had ended otherwise
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines[:second] + left + lines[second:]))
+    capsys.readouterr()
+    assert training_readout.main(arguments) == 0
+    report = json.loads((tmp_path / "out.json").read_text())
+    assert report["arms"] == whole["arms"] and report["problems"] == []
+    assert report["notes"] == ["B update 12: a run before it ended without an update: its 2 game records are left "
+                               "out and the round was played again; 1 of the 2 draws both runs finished ended the same"]
+    assert "validity: every update passed; 1 notes" in capsys.readouterr().out
+    # Records that no update has closed after the last start are the round in flight: nothing is said of them.
+    flight = [dict(left[0], progress={"updates": 12}), *(dict(line, update=13) for line in left[1:])]
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines + flight))
+    assert training_readout.main(arguments) == 0 and json.loads((tmp_path / "out.json").read_text())["notes"] == []
+    starts, games, updates, discarded = training_readout.load(path)
+    assert (len(games[12]), len(games[13]), discarded) == (3, 2, {})
+
+
 def test_the_readout_gives_the_factors_by_which_the_clip_scaled_the_steps():
     import training_readout
 
