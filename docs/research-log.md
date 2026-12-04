@@ -20163,3 +20163,63 @@ one-minute load is 132 on 16 cores, against about 65 with growth1 and daily1 alo
 Self-play games have no limit on engine silence; a benchmark game fails after 120 s of silence. No game of the 21
 earlier benchmark runs in this campaign failed (6,136 games), and none of econbench's first 91 has. Every stage's
 validity criteria still apply, and the rounds of all stages will take longer while all four run.
+
+### 2026-12-04 — The economy against Nullkiller: by day 7 Nullkiller has a sawmill and an ore pit in 223 of 233 games and the policy in 8; by day 28 its income is 4.6 times the policy's (observed)
+
+**What ran.** `econbench` (entry before): A1's Ba at 2108 against Nullkiller on the fixed plan, runtime
+`claude-nk-econ-v1` with a line every day, 8 workers, 17:10:15–17:22:35 (714 s), exit 0. Read with
+`battle_report.py` (`nk-2026130201-Ba-2108-e-report.txt` beside the run), `gates.py` against A1's
+`nk-2026130201-Ba-2108` (`claude-curriculum/analysis/econbench/gates.txt`), and
+`claude-curriculum/analysis/econbench/economy.py` (output `economy-output.txt`, `economy.json`).
+
+**Validity** (registered in the econcheck entry). 236 of 236 planned games have their rows and none failed; the
+battle report passes every check; all 19,672 day lines of the policy's seat carry both players' economy, from day 1
+with no day missing, and no figure is negative. Against A1's run of the same checkpoint on `claude-nk-days-v1`:
+
+| Measure | Ba-2108 (A1) | Ba-2108-e (this run) | Map-sides only in one, A1 / this | p |
+| --- | --- | --- | --- | --- |
+| Wins / losses / cutoffs | 0 / 208 / 28 | 0 / 207 / 29 | — | — |
+| Took a Nullkiller town | 6 | 7 | 1 / 2 | 1.000 |
+| Recruited anything | 118 | 116 | 6 / 4 | 0.754 |
+| At or above parity, day 7 / 14 / 28 | 51 / 62 / 35 | 49 / 58 / 29 | 3 / 1, 6 / 2, 7 / 1 | 0.625, 0.289, 0.070 |
+| Nullkiller won before day 14 | 30 | 31 | 1 / 2 | 1.000 |
+| No hero at day 7 / 14 | 40 / 70 | 39 / 67 | 1 / 1, 3 / 1 | 1.000, 0.625 |
+
+No gate measure differs with p < 0.05. **Met.** The closest is parity at day 28 (p = 0.070). Benchmark games do not
+repeat game for game, and the same runtime played growthcheck's 12 self-play games identically (econcheck), so this
+reads as sampling variation.
+
+**The economy by day** (medians, policy / Nullkiller, over the games whose policy seat had a line that day; income
+is the daily yield of the owned towns, mines and heroes valued in gold, before the AI's weekly bonus).
+
+| Day | Games | Income | Gold part | Wood / ore a day | Weekly growth value | Gold held | Buildings | Policy at or above Nullkiller: income, growth |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 236 | 500 / 500 | 500 / 500 | 0 / 0 | 0 / 0 | 5,000 / 5,000 | 2 / 2 | 197, 236 |
+| 7 | 233 | 500 / 2,000 | 500 / 1,000 | 0 / 2 | 0 / 2,240 | 2,813 / 2,310 | 5 / 7 | 9, 47 |
+| 14 | 205 | 500 / 3,000 | 500 / 2,000 | 0 / 2 | 0 / 2,800 | 2,775 / 3,460 | 6 / 12 | 9, 39 |
+| 28 | 167 | 1,000 / 4,631 | 631 / 3,000 | 0 / 2 | 0 / 5,800 | 5,505 / 5,770 | 7 / 13 | 8, 24 |
+| 56 | 85 | 1,000 / 5,500 | 1,000 / 4,256 | 0 / 2 | 2,254 / 25,849 | 11,689 / 11,847 | 8 / 21 | 6, 4 |
+| 112 | 35 | 1,000 / 5,850 | 500 / 4,350 | 0 / 3 | 2,240 / 30,608 | 10,900 / 17,084 | 8 / 28 | 3, 3 |
+| 364 | 29 | 1,000 / 8,000 | 500 / 6,000 | 0 / 3 | 2,415 / 55,428 | 15,375 / 5,655 | 8 / 42 | 1, 2 |
+
+Games with any wood or ore income (a sawmill or an ore pit), policy / Nullkiller: day 7, 8 / 223 of 233; day 14,
+16 / 195 of 205; day 28, 22 / 159 of 167; day 56, 19 / 80 of 85; day 364, 6 / 28 of 29.
+
+**Reading.**
+
+- The economies part in the first week. By day 7 Nullkiller has, in the median game, a town hall (gold income 1,000),
+  a sawmill and an ore pit (2 wood and 2 ore a day) and a first dwelling (growth value 2,240); its income is four
+  times the policy's. The policy has none of these in the median game, and its income stays at the village hall's
+  500 to the third week.
+- From there the gap only widens: by day 28 Nullkiller's income is 4.6 times the policy's, its growth value 5,800
+  against 0, its buildings 13 against 7. Gold held is about the same on both sides through day 56, so Nullkiller
+  spends a far larger income as it comes; the policy's gold piles up only in the long games.
+- The policy almost never takes a sawmill or an ore pit (8 to 22 games of 167 to 233), which fits the entry on wood and
+  ore: without them, the building stops.
+- At the economy bonus's weights (0.2, 0.2 and scales 1,000, 1,000), Nullkiller's median economy at day 28 has a
+  potential of 0.73 and the policy's 0.14. A policy that matched Nullkiller's first month would be paid about 0.59 more
+  over the game than this one, beside a terminal reward of ±1. econ1 asks whether the policy learns to earn it.
+
+**Not claimed.** These are one checkpoint's games. The income excludes the AI's weekly bonus, which both seats get
+alike at Pawn, and artifacts' resource bonuses. Medians on later days come from fewer and different games: the
+games that reach day 56 or later are mostly the ones the policy did not lose early.
