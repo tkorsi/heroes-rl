@@ -123,7 +123,8 @@ def _play_job(env, model, job, config, report):
                 game = play(env, model, job, directory, guard=config.guard, on_progress=report,
                             both_seats=config.both_seats, record=record,
                             parity=config.parity_plan(),
-                            defeat_penalty=config.defeat_penalty, defeat_limit=config.defeat_limit)
+                            defeat_penalty=config.defeat_penalty, defeat_limit=config.defeat_limit,
+                            growth=(config.growth_bonus, config.growth_scale) if config.growth_bonus else None)
             if config.backend == "mlx":
                 compiling = time.monotonic()
                 for trajectory in game.trajectories:
@@ -592,6 +593,7 @@ class Batch:
                                            if game.gold_mine_captures is not None else None),
                        **({} if game.mechanics is None else {"mechanics": dict(zip(COLORS, game.mechanics))}),
                        **({} if not self.config.defeat_penalty else {"defeats": game.defeats}),
+                       **({} if not self.config.growth_bonus else {"growth": game.growth}),
                        choices=list(game.choices), samples=samples, seconds=round(game.seconds, 1),
                        compile_seconds=round(game.compile_seconds, 1), update=self.update,
                        weights=game.weights, detail=game.detail,
@@ -760,6 +762,7 @@ def _train(config, games, update_policy, fresh, out, seed=None):
               parity_complete_decay=config.ppo.day_discount * config.ppo.day_lambda,
               parity_measure=config.parity_measure, parity_weights=list(config.parity_weights),
               defeat_penalty=config.defeat_penalty, defeat_limit=config.defeat_limit,
+              growth_bonus=config.growth_bonus, growth_scale=config.growth_scale,
               **({} if starts is None else {"starts": starts.shares(), "starts_file": str(config.starts)}))
     # Failed and discarded games keep their numbers, so a number never names two games.
     numbers = itertools.count(max(state.progress["games"], log.last_game) + 1)

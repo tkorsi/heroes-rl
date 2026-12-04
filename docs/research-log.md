@@ -19725,3 +19725,158 @@ as intended.
 
 **Not read.** Nothing of round 2 or later except the pipeline's timing lines. Rounds 7 to 12 are read when the
 stage is complete.
+
+### 2026-12-04 — How the benchmark games are lost: about six buildings a game, a dwelling in about half of them, and two neutral battles lost for each one won (observed, read-only)
+
+**Question.** A1's arms and growth1 pay for a larger army. Where, in the games it loses, does the policy's army fall
+behind Nullkiller's? Read from saved records only, while growth1 trains: the benchmark records of the parent
+(B5-2096-x) and of six of A1's arms at 2108, and A1's self-play logs. Script:
+`claude-curriculum/analysis/diag-2026-12-04/losses.py` (building names, battles and recruits from each game's
+`mechanics`).
+
+**The benchmark** (of 236 map-sides each).
+
+| Measure | B5-2096-x | Ba | Bb | La | Lb | Ta | Tb |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Lost on days 1–7 / 8–14 / 15–28 | 11 / 43 / 38 | 6 / 27 / 36 | 10 / 27 / 42 | 13 / 37 / 30 | 7 / 36 / 40 | 12 / 33 / 40 | 7 / 28 / 40 |
+| Lost on days 29–56 / 57–112 / 113–364 | 60 / 51 / 10 | 85 / 47 / 7 | 73 / 41 / 15 | 70 / 44 / 12 | 68 / 43 / 14 | 67 / 50 / 12 | 79 / 45 / 16 |
+| Median day of a loss | 34 | 38 | 37 | 38 | 36 | 38 | 40 |
+| Built a creature dwelling | 139 | 117 | 146 | 142 | 150 | 141 | 131 |
+| Dwelling levels built, mean | 1.03 | 0.81 | 1.21 | 1.06 | 1.23 | 1.18 | 1.12 |
+| Buildings built, mean | 6.3 | 5.5 | 6.6 | 6.2 | 6.6 | 6.9 | 6.4 |
+| Built a citadel | 177 | 196 | 188 | 174 | 172 | 176 | 188 |
+| Recruited / recruited without a dwelling built | 146 / 7 | 118 / 1 | 146 / 1 | 147 / 5 | 150 / 0 | 141 / 0 | 134 / 3 |
+| Hired a hero | 152 | 135 | 155 | 140 | 145 | 150 | 143 |
+| Neutral battles won / lost, all games | 360 / 883 | 253 / 445 | 303 / 653 | 312 / 940 | 292 / 658 | 295 / 735 | 256 / 542 |
+| Attacked at home and lost | 164 | 181 | 182 | 160 | 182 | 187 | 180 |
+| Lost by day 28, with a dwelling built | 41 of 139 | 20 of 117 | 30 of 146 | 35 of 142 | 36 of 150 | 35 of 141 | 21 of 131 |
+| Lost by day 28, without | 51 of 97 | 49 of 119 | 49 of 90 | 45 of 94 | 47 of 86 | 50 of 95 | 54 of 105 |
+
+**Self-play** (A1's logs, seats of generated-map games, nearly all of them 365 days long).
+
+| Arm, update | Built a dwelling | Buildings a seat | Recruited | Hired a hero | Neutral battles won / lost a seat | Heroes lost a seat |
+| --- | --- | --- | --- | --- | --- | --- |
+| Ba / La, 2097 (the same batch) | 82% | 12.7 | 84% | 68% | 2.8 / 18.8 | 25.8 |
+| Bb / Lb, 2097 (the same batch) | 77% | 10.6 | 77% | 64% | 2.3 / 15.7 | 20.4 |
+| Ba, 2108 | 80% | 12.8 | 80% | 72% | 3.0 / 12.5 | 15.4 |
+| Bb, 2108 | 79% | 13.6 | 80% | 81% | 3.2 / 13.4 | 16.5 |
+| La, 2108 | 74% | 13.5 | 77% | 69% | 3.3 / 17.1 | 23.1 |
+| Lb, 2108 | 89% | 15.3 | 89% | 82% | 3.4 / 16.1 | 19.3 |
+
+One game of Bb's last round, for illustration: red built a citadel and a marketplace, lost its hero to a neutral
+stack on day 11 and ended its turn for the 354 days that remained; blue's whole army was 1,280 on days 7, 14 and 28.
+Both seats were paid −1 at day 365.
+
+**Reading.**
+
+- A town can build once a day. The policy builds about six times in a benchmark game whose median loss is on day
+  37, and 11 to 15 times in a self-play year.
+- Towns on generated maps start with a fort only, so recruiting needs a dwelling first. In nearly every game the
+  policy recruits if and only if it built one. On the benchmark it builds one in half to two thirds of the games,
+  and a citadel in three games of four, more often than any dwelling.
+- It loses about two neutral battles for each it wins on the benchmark (1.8 to 3.0), and four to seven for each in
+  self-play, where it keeps hiring heroes and losing them, 15 to 26 a seat a game.
+- Games without a dwelling are lost by day 28 about twice as often as games with one (41–55% against 16–30%). This
+  is an association: a seat that builds may differ in other ways.
+- Nullkiller's median army doubles every two weeks after day 28, and the parent's grows by about 1,300 a week
+  (entry on Nullkiller's armies by week). The economy behind that, dwellings and recruits, is what the policy
+  barely has.
+- The rewards in use pay the army on days 7, 14 and 28 (A1), or once a week (growth1's G). A recruit, or a hero lost
+  with its army, changes the army on the day it happens. Between the paying days its effect reaches a decision only
+  through a game's whole return, and the value head explains under a tenth of that return's variance (entry of
+  2026-12-03).
+
+**Not claimed.** That building more would win games. Nullkiller's own buildings are not in the records.
+
+### 2026-12-04 — A bonus for army growth paid every day: implemented and tested; a check in the real engine and a stage beside the chain's (planned before either is launched)
+
+**The setting.** `--growth-bonus W --growth-scale S` (`heroes/growth.py`). With the engine's line at the start of
+every day, a trained seat is paid the change of a potential of its whole army from each day to the next,
+`W × (ln(1 + A(d+1)/S) − ln(1 + A(d)/S))`, at its first decision of the later day. A day without a figure is skipped.
+It reads the seat's own whole army only, as the parity bonus does: not the opponent's, not towns or buildings.
+
+- Over a game a seat is paid `W × (ln(1 + last/S) − ln(1 + first/S))`, its first and last measured armies. No
+  sequence of days pays more than where it ends, so nothing can be earned by going round in circles. Troops
+  recruited are paid the next morning; troops lost in a battle cost the next morning; a hero who carries the
+  garrison out changes nothing.
+- The logarithm pays every doubling alike. Nullkiller's army doubles every two weeks; under this bonus each such
+  doubling is worth `W ln 2`.
+- With `W` = 0.2 and `S` = 1,000: a seat that doubles its starting army (1,280) on day 1 is paid 0.089 on day 2; a hero
+  lost with 1,500 of a 2,000 army costs 0.139 the next day. The parent's median whole army, from day 1 to day 28, would
+  be paid 0.21; Nullkiller's median 0.34; Nullkiller's median through day 364, 1.37.
+- Winning stays better than holding out in all but a corner case. A win on day T is worth 0.97^(T−1), and it spares
+  the −1 of a game cut off at day 365. Holding out from a won position until day 365 could add at most the growth
+  from the winner's army to Nullkiller's median at day 364. That gap exceeds 1 only for a winner whose army is below
+  13,300, and the win is worth more than 1 on any day.
+- Unlike `heroes.defeats`, it costs only what a lost battle took, and it pays for what a won one brought.
+
+**Implemented** (in the commit that adds this entry): the module, the options (refused with `--opponent`, and
+without an engine that records every day), each game's summary in the log (`growth`: paid, number of payments,
+first and last measured days and armies, largest and smallest payment), the settings in the start record, and in
+`training_readout.py` three described columns: the growth paid a seat, the share of seats that built a dwelling, and
+the buildings a seat built. Tests: the potential's payments, their placement and their sum on written lines; the
+payments in a trajectory's rewards beside the parity bonus and the defeat penalty; a training run against the
+scripted engine, its log and the refused settings; the readout's columns; the two specifications below.
+
+**`growthcheck`, a check in the real engine** (`experiments/growthcheck.json`; not an experiment of the tree).
+
+- One arm, GB, from A1's Ba at update 2108 with Ba's settings and `--growth-bonus 0.2 --growth-scale 1000`; growth1b's
+  common settings (runtime `claude-nk-days-v1`, a line every day, the rules) and `--keep-game-files`; one round of 12
+  games, seed 2026131801, 8 slots beside growth1.
+- Criteria, read by `claude-curriculum/analysis/growthcheck/check.py`. It recomputes from the kept engine folders with
+  arithmetic of its own and imports nothing from `heroes`.
+  1. 12 games admitted, at least one optimizer step, the first-step check passed; the start record carries the
+     settings.
+  2. For every trained seat, the logged summary equals the recomputation from the engine's own lines. The number of
+     payments, the first and last days and armies must be equal, and the sum, the largest and the smallest payment
+     within 1e-5. The first measured day is 1, and no day between the first and the last lacks a figure.
+  3. The parity bonus of the same seats recomputes as logged.
+  4. Reported: the distribution of the daily payments, and the number of falls of an army below a tenth followed
+     within two days by a recovery to half (the signature of a missing figure read as an empty army). If there is
+     such a fall, the stage below is not started before it is explained.
+
+**`daily1`, the stage** (`experiments/daily1.json`).
+
+- *Question.* Does paying for the army's growth every day, on top of A1's whole-army bonus, make the policy build,
+  recruit and keep its army, so that the benchmark's early measures improve beyond what the bonus alone does over
+  the same 12 updates?
+- *Arms.* Da, DLa, Db, DLb, each from A1's Ba, La, Bb, Lb at update 2108 with that arm's settings and
+  `--growth-bonus 0.2 --growth-scale 1000`. Nothing else differs from growth1b's arms of those names: the same
+  parents, update settings (one gradient norm), parity bonus, common settings, seeds (`seed_base` 2026130512,
+  replicate b 200 above), 12 rounds, and the benchmark at 2120 with a line every day.
+- *Controls.* growth1b's or long2-1's Ba, La, Bb, Lb, which the chain trains from 2108 in every outcome of growth1
+  but two. Each D arm plays its control's job draws in every round, and round 1 is its control's batch. daily1
+  starts with all four arms before growth1's result. If the chain's stage then trains only one whole-army cell (a
+  reward adopted by rule 7) or none (growth1's follow-up stopped), the missing controls are trained in a stage of
+  their own, `daily1c`: growth1b's arms of those names, with their settings and seeds, prepared from
+  `growth1b.json` under that name.
+- *Machine.* 12 slots (`--slots 12`), beside the chain's 24; the stage starts after `growthcheck` meets its criteria,
+  while growth1 still trains. Both stages share the machine, and each runs slower.
+- *Readings, fixed now.*
+  1. Validity, as growth1's reading 1, with the growth summary logged for every trained seat. Round 1 of each arm
+     against its control's round 1, game by game: the same games are expected (the same weights and seeds; the
+     bonus changes no game before the first update). A replicate is read as same-seed pairs only if each of its arms
+     has at least 95 of 100 games the same as its control's.
+  2. The growth paid, a seat's mean over the generated-start games of each round; each arm's rise from rounds 1–2 to
+     7–12. Described.
+  3. `Q` by the whole-army yardstick (`0.5:4400,5100,15500`), each D arm minus its control, rounds 7–12, by the
+     readout's rule over the pairs: raised if every pair is positive with a mean of at least 0.02. Described beside
+     it: dwellings built, buildings, recruited, heroes lost, neutral battles won and lost.
+  4. The benchmark at 2120, as growth1's reading 6: the three primary measures (no hero at day 7, at or above
+     Nullkiller's army at day 14, Nullkiller won before day 14), each D arm against its control, the pairs pooled
+     (Da:Ba, DLa:La, Db:Bb, DLb:Lb). It helps on a measure if p < 0.017 in its favour and at least three of four pairs
+     point that way; it harms if p < 0.05 against it and at least three point that way. With two pairs, both must
+     point that way. Reported, not judged: recruited anything, built a dwelling, buildings a game, neutral battles won
+     and lost, parity at days 7 and 28, a Nullkiller town taken, wins, losses by day bands; the day credit inside the
+     stage (DLa:Da, DLb:Db).
+  5. *Decision.* Adopted if it helps on at least one primary measure and harms on none. Then daily1's arms are trained
+     on as a long run of their own (`stage.py extend`, 12 rounds a stage), read by long2's step rule and stop rule,
+     and the next new stage of the tree carries the bonus. Not adopted but `Q` raised with no harm: 12 more rounds
+     and the benchmark at 2132 decides by the same rule. Otherwise it is closed, and the reason is looked for in
+     readings 2 and 3 before anything else is built on it.
+- *Not claimed in any case.* A larger army or more growth paid in self-play is not strength. Strength is read from
+  the benchmark only.
+- *Limits.* The controls are trained in another stage. Their pairing rests on the same seeds and settings, which
+  reading 1 checks game by game for round 1. A pooled sign test counts a map-side once for each pair it is in. The
+  bonus cannot tell a recruit from a town's garrison taken over, or a hero's levels from troops.
+- *Estimate.* 48 arm-updates. Beside the chain's stage, six to nine hours, then four evaluations.

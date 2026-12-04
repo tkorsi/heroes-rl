@@ -124,6 +124,8 @@ class Trajectory:
     bonuses: tuple = ()
     # Penalties in the same form: neutral battles lost (``heroes.defeats``). Empty, the default, changes nothing.
     penalties: tuple = ()
+    # The daily bonus for army growth in the same form (``heroes.growth``). Empty, the default, changes nothing.
+    growth: tuple = ()
 
     def __post_init__(self):
         count = len(self.decisions)
@@ -141,6 +143,7 @@ class Trajectory:
             raise ValueError("Window repeat indices must be distinct, ascending and within the trajectory")
         check_bonuses(self.bonuses, count)
         check_bonuses(self.penalties, count)
+        check_bonuses(self.growth, count)
 
     @property
     def window_penalty(self):
@@ -151,7 +154,7 @@ class Trajectory:
         rewards[-1] = self.reward
         for index in self.window_repeat_indices[:MAX_PENALIZED_WINDOW_REPEATS]:
             rewards[index] += WINDOW_REPEAT_PENALTY
-        for extra in (self.bonuses, self.penalties):  # set after construction by heroes.actor.play
+        for extra in (self.bonuses, self.penalties, self.growth):  # set after construction by heroes.actor.play
             check_bonuses(extra, len(self.decisions))
             for index, bonus in extra:
                 rewards[index] += bonus

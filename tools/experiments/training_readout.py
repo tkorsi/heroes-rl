@@ -14,7 +14,9 @@ the day limit, the mean last day and the share of seats that saw the enemy's tow
 KL, optimizer steps, value loss and value readout. Then each arm's mean ``Q`` over the early and the late rounds.
 A second table per arm is about what its seats did with their heroes: the mean number of heroes a seat lost, the
 mean number of battles with neutral stacks it fought and the share of them it lost, and, from logs that keep it, the
-mean field army (the heroes' alone, without the towns' garrisons) at the start of days 7, 14 and 28.
+mean field army (the heroes' alone, without the towns' garrisons) at the start of days 7, 14 and 28. A third is
+about the economy: the mean daily bonus for army growth a seat was paid (``heroes.growth``; only arms paid it), the
+share of seats that built a creature dwelling, and the mean number of buildings a seat built.
 
 Arms that are paid on different days or by different scales cannot be compared by what they were paid. With
 ``--yardstick WEIGHT:SCALE7,SCALE14,SCALE28`` ``Q`` is instead computed for every arm from the logged armies: the
@@ -49,7 +51,8 @@ import sys
 SEATS = ("red", "blue")
 DAYS = ("7", "14", "28")
 COLUMNS = ("Q", "army7", "army14", "army28", "field7", "field14", "field28", "heroes_lost", "fights", "fights_lost",
-           "never_recruited", "decided", "day_limit", "days", "saw_town", "kl", "explained", "policy_step")
+           "never_recruited", "decided", "day_limit", "days", "saw_town", "kl", "explained", "policy_step", "growth",
+           "dwelling", "buildings")
 
 
 def load(path):
@@ -124,7 +127,7 @@ def round_metrics(games, update, prefix, yardstick=None, limit=None):
     yard_key = {"whole": "parity", "field": "field"}[yardstick[2] if yardstick and len(yardstick) > 2 else "whole"]
     admitted = [game for game in games if game.get("status") != "failed"]
     chosen = [game for game in admitted if (game.get("start") or "").startswith(prefix)]
-    bonuses, armies, fields, seats = [], {day: [] for day in DAYS}, {day: [] for day in DAYS}, []
+    bonuses, armies, fields, seats, grown = [], {day: [] for day in DAYS}, {day: [] for day in DAYS}, [], []
     for game in chosen:
         for seat in SEATS:
             paid = (game.get("parity_bonuses") or {}).get(seat)
@@ -144,6 +147,9 @@ def round_metrics(games, update, prefix, yardstick=None, limit=None):
             mechanics = (game.get("mechanics") or {}).get(seat)
             if mechanics is not None:
                 seats.append(mechanics)
+            paid_growth = ((game.get("growth") or {}).get(seat) or {}).get("paid")
+            if paid_growth is not None:
+                grown.append(float(paid_growth))
     readout = (update or {}).get("value_readout") or {}
     fights = [battle for seat in seats for battle in seat.get("neutral_battles") or ()]
     row = {
@@ -160,6 +166,9 @@ def round_metrics(games, update, prefix, yardstick=None, limit=None):
         "decided": mean(game.get("status") == "completed" for game in chosen),
         "day_limit": mean(game.get("reason") == "game_day_limit" for game in chosen),
         "days": mean(game["day"] for game in chosen),
+        "growth": mean(grown),
+        "dwelling": mean(any(".dwelling" in name for name in seat.get("built") or {}) for seat in seats),
+        "buildings": mean(sum((seat.get("built") or {}).values()) for seat in seats),
     }
     if update:
         row.update(kl=update.get("approximate_kl"), steps=update.get("optimizer_steps"),
@@ -177,7 +186,7 @@ def settings(start):
     """What must stay the same over an arm's runs: the update's settings, the guard and the rewards."""
     names = ("ppo", "guard", "both_seats", "seat_relative", "stack_sizes", "parity_bonus", "parity_scales",
              "parity_days", "parity_complete", "parity_measure", "parity_weights", "day_lines", "defeat_penalty",
-             "defeat_limit",
+             "defeat_limit", "growth_bonus", "growth_scale",
              "starts_file", "games",
              "games_per_update", "limits", "opponent", "backend")
     return {name: start.get(name) for name in names}
@@ -369,6 +378,9 @@ def main(arguments=None):
                   f"{show(row['fights_lost'], '7.1%')} {show(row['field7'], '9.0f')} {show(row['field14'], '6.0f')} "
                   f"{show(row['field28'], '6.0f')} {show(row.get('policy_step'), '12.2f')} "
                   f"{show(row.get('value_step'), '11.2f')} {show(row.get('policy_clipped'), '8.0%')}")
+        print("  round  growth paid  built a dwelling  buildings")
+        for r, row in rows.items():
+            print(f"  {r:5d} {show(row['growth'], '12.3f')} {show(row['dwelling'], '17.1%')} {show(row['buildings'], '10.2f')}")
         a, b = over(rows, early, "Q"), over(rows, late, "Q")
         print(f"  Q over rounds {options.early}: {show(a, '.3f')}; over rounds {options.late}: {show(b, '.3f')}; rise "
               f"{show(None if a is None or b is None else b - a, '+.3f')}")

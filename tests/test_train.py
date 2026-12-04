@@ -553,6 +553,46 @@ def test_the_bonus_can_read_the_field_army_and_the_log_keeps_both(fake_engine, t
         assert refused.value.code == 2
 
 
+def test_the_growth_bonus_pays_every_day_and_reaches_the_log(fake_engine, tmp_path):
+    import math
+    from pathlib import Path
+    from heroes.engine import process
+    engine = fake_engine(days=15, winner=1)  # the scripted record: whole armies red 1100 + 100 a day, blue 900 + 150
+    plugins = Path(engine.binary).parent / "AI"
+    plugins.mkdir()
+    (plugins / "libExplorerRL.dylib").write_bytes(b"EXPLORER_RL_BATTLE_RECORD")
+    process.records_battles.cache_clear()
+    process.records_every_day.cache_clear()
+    arguments = ["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--both-seats",
+                 "--growth-bonus", "0.2", "--state", str(tmp_path / "state"), "--legacy", str(tmp_path / "legacy"),
+                 "--vcmi", str(engine.binary), "--game-data", str(engine.data), "--backend", "torch"]
+    with pytest.raises(RuntimeError, match="cannot record every day"):  # refused before any game
+        main(arguments)
+    (plugins / "libExplorerRL.dylib").write_bytes(b"EXPLORER_RL_BATTLE_RECORD\0EXPLORER_RL_DAY_LINES")
+    process.records_every_day.cache_clear()
+    main(arguments)
+    records = [json.loads(line) for line in (tmp_path / "state" / "log.jsonl").read_text().splitlines()]
+    start = records[0]
+    assert (start["growth_bonus"], start["growth_scale"], start["battle_record"], start["day_lines"],
+            start["parity_bonus"]) == (0.2, 1000.0, True, True, 0.0)
+    assert Config().growth_bonus == 0
+    games = [record for record in records if record["event"] == "game"]
+    assert len(games) == 2 and any(record["event"] == "update" for record in records)
+    for game in games:
+        assert set(game["parity_bonuses"].values()) == {0}  # the parity bonus stays off
+        for seat, (base, step) in (("red", (1100, 100)), ("blue", (900, 150))):
+            paid = game["growth"][seat]
+            (first_day, first), (last_day, last) = paid["first"], paid["last"]
+            assert (first_day, first, last) == (1, base + step, base + step * last_day) and last_day >= 14
+            assert paid["count"] == last_day - first_day and paid["least"] > 0  # the armies grow every day
+            assert paid["paid"] == pytest.approx(0.2 * (math.log1p(last / 1000) - math.log1p(first / 1000)), abs=1e-5)
+    for bad in (["--growth-scale", "500"], ["--growth-bonus", "0"], ["--growth-bonus", "-1"],
+                ["--growth-bonus", "0.2", "--growth-scale", "0"], ["--growth-bonus", "0.2", "--opponent", "nullkiller"]):
+        with pytest.raises(SystemExit) as refused:
+            main(["train", "2", *bad, "--state", str(tmp_path / "unused")])
+        assert refused.value.code == 2
+
+
 def test_a_line_for_every_day_alone_logs_each_week_without_changing_rewards(fake_engine, tmp_path):
     from pathlib import Path
     from heroes.engine import process

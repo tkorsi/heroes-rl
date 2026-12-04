@@ -75,6 +75,18 @@ def _config(arguments):
             changes["defeat_limit"] = arguments.defeat_limit or None
     elif getattr(arguments, "defeat_limit", None) is not None:
         raise ValueError("--defeat-limit goes with --defeat-penalty")
+    if getattr(arguments, "growth_bonus", None) is not None:
+        scale = getattr(arguments, "growth_scale", None)
+        scale = config.growth_scale if scale is None else scale
+        if not (math.isfinite(arguments.growth_bonus) and arguments.growth_bonus > 0
+                and math.isfinite(scale) and scale > 0):
+            raise ValueError("--growth-bonus takes a positive weight and --growth-scale a positive army")
+        if getattr(arguments, "opponent", None) is not None:
+            raise ValueError("--growth-bonus is for self-play")
+        # The bonus reads every day's line of the battle record.
+        changes.update(growth_bonus=arguments.growth_bonus, growth_scale=scale, battle_record=True, day_lines=True)
+    elif getattr(arguments, "growth_scale", None) is not None:
+        raise ValueError("--growth-scale goes with --growth-bonus")
     if getattr(arguments, "opponent", None) is not None:
         changes["opponent"] = arguments.opponent
         # The built-in opponent can hang the engine: such a game fails after this silence and is played again.
@@ -275,6 +287,12 @@ def main(argv=None):
             command.add_argument("--defeat-limit", type=int,
                                  help="with --defeat-penalty: how many of a game's lost battles cost it (default 4); "
                                       "0: every one")
+            command.add_argument("--growth-bonus", type=float,
+                                 help="self-play: each trained seat is paid the change of this times ln(1 + its own "
+                                      "whole army / --growth-scale) from each day to the next, at its first decision "
+                                      "of the later day (heroes.growth; needs an engine that can record every day)")
+            command.add_argument("--growth-scale", type=float,
+                                 help="with --growth-bonus: the army in the potential's denominator (default 1000)")
             command.add_argument("--stack-sizes", action="store_true",
                                  help="show the policy each visible neutral stack's size band, as its hover text "
                                       "names it (needs an engine that can; start from a checkpoint whose band "

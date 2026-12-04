@@ -121,6 +121,11 @@ class Config:
     # Self-play only; 0, the default, leaves the rewards as they are.
     defeat_penalty: float = 0.0
     defeat_limit: int | None = 4  # the battles of a game that cost it; None: every one (journal, 2026-12-03)
+    # With ``growth_bonus`` above 0, each trained seat is paid the change of ``growth_bonus × ln(1 + its whole army /
+    # growth_scale)`` from each day to the next (heroes.growth; journal, 2026-12-04). It needs ``day_lines``.
+    # 0, the default, leaves the rewards as they are.
+    growth_bonus: float = 0.0
+    growth_scale: float = 1000.0
     # Every visible neutral stack shows the policy its size band (Engine.stack_sizes; temporary restriction "No
     # neutral stack size"). A checkpoint shown bands for the first time starts with those inputs' weights at zero
     # (tools/experiments/stack_size_parent.py).

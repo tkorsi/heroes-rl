@@ -19,6 +19,8 @@ under the stage's name.
 | `growth1.json` | A bonus on the army the heroes carry, in the first month (F) and through the game (G), with and without credit by game day, every arm with `--clip-apart`; started if A1 does not adopt the trunk setting | 2026-12-03, "growth1 ...", and 2026-12-04, "The gradient clip ..." |
 | `growth1t.json` | The same stage with `--value-trunk 1` in every arm and one gradient norm over all, as A1's arms with the trunk; started instead if A1 adopts the trunk setting | 2026-12-03, "growth1 ...", and 2026-12-04, "The gradient clip ..." |
 | `growth1b.json` | Every cell of A1's base arms and of growth1 trained on from update 2108, each arm from its own state; prepared whole or in part (`stage.py prepare --arms ... --name ...`) by the rule fixed before growth1's result | 2026-12-04, "After growth1 ..." |
+| `growthcheck.json` | A check, not an experiment of the tree: the daily bonus for army growth paid in the real engine, one arm from A1's Ba, twelve games with their engine folders kept | 2026-12-04, "A bonus for army growth paid every day ..." |
+| `daily1.json` | The daily bonus for army growth on A1's whole-army arms, trained from update 2108 on growth1b's seeds, so that the chain's stage holds the controls; prepared whole or in part by the rule fixed before its first game | 2026-12-04, "A bonus for army growth paid every day ..." |
 
 `signal1` was prepared by hand before `stage.py` existed; its file records the same configuration.
 

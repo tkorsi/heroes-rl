@@ -10,8 +10,10 @@ def game(update, number, start, bonuses, *, status="truncated", recruited=(True,
     """A training game record as the trainer logs it, with what the readout reads."""
     seats = {seat: {"recruited": {"0": 5} if has else {}, "enemy_town_seen_day": None, "enemy_town_captures": []}
              for seat, has in zip(("red", "blue"), recruited)}
-    seats["red"].update(events={"hero_lost": 3}, neutral_battles=[[3, 10, "lost"], [5, 10, "won"], [9, 40, "lost"]])
-    seats["blue"].update(events={"turn_end": 9}, neutral_battles=[[4, 10, "won"]])
+    seats["red"].update(events={"hero_lost": 3}, neutral_battles=[[3, 10, "lost"], [5, 10, "won"], [9, 40, "lost"]],
+                        built={"building.core.castle.citadel.name": 1, "building.core.castle.dwellingLvl1.name": 2})
+    seats["blue"].update(events={"turn_end": 9}, neutral_battles=[[4, 10, "won"]],
+                         built={"building.core.castle.tavern.name": 1})
     return {"event": "game", "number": number, "engine_seed": seed + number, "policy_seeds": [number, number + 1],
             "learner": "red", "status": status, "reason": "game_day_limit" if status == "truncated" else "natural_terminal",
             "day": 366 if status == "truncated" else 40, "update": update, "start": start,
@@ -82,6 +84,8 @@ def test_the_training_readout_reads_rounds_checks_updates_and_contrasts_same_see
     # What the seats did with their heroes: red lost three heroes and two of its three fights, blue won its one.
     assert first["heroes_lost"] == 1.5 and first["fights"] == 2.0 and first["fights_lost"] == 0.5
     assert (first["field7"], first["field14"], first["field28"]) == (1100, 1300, None)
+    # The economy: red built a dwelling (three buildings), blue a tavern only; no arm was paid for growth.
+    assert (first["dwelling"], first["buildings"], first["growth"]) == (0.5, 2.0, None)
     day = report["contrasts"]["day"]
     assert [round(pair["differences"]["Q"], 9) for pair in day["pairs"]] == [0.15, 0.15]
     assert day["columns"]["Q"]["positive"] == 2 and day["reading"] == "raises the paid quantity"
@@ -806,7 +810,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     seen = []
     monkeypatch.setattr(heroes.train, "train", lambda config, games, **options: seen.append((config, games, options)))
     artifacts = tmp_path / "artifacts"
-    plans, trunks, aparts, updates = {}, {}, {}, {}
+    plans, trunks, aparts, updates, growths = {}, {}, {}, {}, {}
     for path in sorted((REPOSITORY / "experiments").glob("*.json")):
         spec = stage.read_spec(path, artifacts, artifacts / "claude-curriculum")
         for arm in spec["arms"]:
@@ -817,6 +821,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
             trunks[(spec["name"], arm["name"])] = config.ppo.value_trunk
             aparts[(spec["name"], arm["name"])] = config.ppo.clip_apart
             updates[(spec["name"], arm["name"])] = config.ppo
+            growths[(spec["name"], arm["name"])] = (config.growth_bonus, config.growth_scale, config.day_lines)
             assert config.battle_record and config.parity_plan().day_weights()
     later, field, base = plans[("growth1", "GLa")], plans[("growth1", "Fb")], plans[("signal1", "Ba")]
     assert (base.measure, base.days, base.day_weights(), base.complete, base.every_day) == (
@@ -858,3 +863,24 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     part = stage.narrowed(further, "long2-1", ["Fb", "Bb", "Fa", "Ba"])
     assert (part["name"], part["of"], [arm["name"] for arm in part["arms"]]) == ("long2-1", "growth1b", ["Ba", "Fa", "Bb", "Fb"])
     assert part["contrasts"] == {"F": [["Fa", "Ba"], ["Fb", "Bb"]]}
+    # daily1 is growth1b's whole-army arms with the daily bonus for army growth and nothing else changed: the same
+    # parents, update, parity bonus and seeds, so that each arm plays its control's job draws. Only daily1's arms and
+    # the plan check's arm are paid for growth.
+    daily = stage.read_spec(REPOSITORY / "experiments/daily1.json", artifacts, artifacts / "claude-curriculum")
+    controls = {"Da": "Ba", "DLa": "La", "Db": "Bb", "DLb": "Lb"}
+    assert [arm["name"] for arm in daily["arms"]] == list(controls)
+    by_name = {arm["name"]: arm for arm in further["arms"]}
+    for arm in daily["arms"]:
+        control = by_name[controls[arm["name"]]]
+        assert updates[("daily1", arm["name"])] == updates[("growth1b", control["name"])]
+        assert plans[("daily1", arm["name"])] == plans[("growth1b", control["name"])]
+        assert (arm["parent"], arm["seed_offset"]) == (control["parent"], control["seed_offset"])
+        assert arm["settings"] == control["settings"] + " --growth-bonus 0.2 --growth-scale 1000"
+    assert (daily["seed_base"], daily["rounds"], daily["evaluate"], daily["common"]) == (
+        further["seed_base"], further["rounds"], further["evaluate"], further["common"])
+    assert {key for key, (bonus, _, _) in growths.items() if bonus} == {
+        ("daily1", "Da"), ("daily1", "DLa"), ("daily1", "Db"), ("daily1", "DLb"), ("growthcheck", "GB")}
+    assert {growths[key] for key in growths if growths[key][0]} == {(0.2, 1000.0, True)}
+    check = stage.read_spec(REPOSITORY / "experiments/growthcheck.json", artifacts, artifacts / "claude-curriculum")
+    assert check["arms"][0]["parent"] == by_name["Ba"]["parent"] and check["arms"][0]["settings"] == daily["arms"][0]["settings"]
+    assert check["common"] == further["common"] + " --keep-game-files" and check["games"] == 12
