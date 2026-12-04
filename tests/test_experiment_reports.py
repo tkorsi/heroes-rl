@@ -635,6 +635,47 @@ def test_a_stage_is_resumed_after_a_restart_only_where_a_job_neither_ended_nor_r
     capsys.readouterr()
 
 
+def test_the_campaign_resume_script_says_what_it_would_start_and_starts_nothing_when_dry(tmp_path):
+    import plistlib
+    import shutil
+    import subprocess
+
+    import pytest
+
+    if shutil.which("launchctl") is None or not Path("/usr/libexec/PlistBuddy").is_file():
+        pytest.skip("the jobs are launchd's")
+    artifacts = tmp_path / "artifacts"
+    state, stages, launcher = (artifacts / "claude-curriculum/chain", artifacts / "claude-curriculum/stages",
+                               artifacts / "launchd")
+    for folder in (state, stages / "trial", launcher):
+        folder.mkdir(parents=True)
+    (stages / "trial/spec.json").write_text(json.dumps(
+        {"name": "trial-resumetest", "source": str(tmp_path), "python": sys.executable, "environment": {}}))
+    (state / "active.txt").write_text("# the stages\n\ntrial\nabsent\n")
+    for label, log in (("resumetest-ended", "a start\nLAUNCHD-RUN-EXIT 0\n"), ("resumetest-cut", "a start\n")):
+        (tmp_path / f"{label}.log").write_text(log)
+        (launcher / f"local.heroes.{label}.plist").write_bytes(plistlib.dumps(
+            {"Label": f"local.heroes.{label}", "StandardOutPath": str(tmp_path / f"{label}.log")}))
+    (state / "active_jobs.txt").write_text("resumetest-ended\nresumetest-cut\nresumetest-nofiles")  # no last newline
+    script = REPOSITORY / "tools/experiments/resume_campaign.sh"
+    environment = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                   "HEROES_ARTIFACTS": str(artifacts), "HEROES_PYTHON": sys.executable}
+    done = subprocess.run(["/bin/sh", str(script), "--dry"], env=environment, capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    for expected in ("stage absent: not prepared; skipped",
+                     "dry run: would start local.heroes.trial-resumetest (log job.log)",
+                     "dry run: would start local.heroes.trial-resumetestev (log after.log)",
+                     "job resumetest-ended: ended by itself (LAUNCHD-RUN-EXIT 0)",
+                     "dry run: would start local.heroes.resumetest-cut again",
+                     "job resumetest-nofiles: no launcher files; skipped"):
+        assert expected in done.stdout, (expected, done.stdout)
+    assert (state / "resume.log").read_text() == done.stdout
+    # Nothing was started or changed: no status file in the stage, no log emptied, no agent file.
+    assert sorted(path.name for path in (stages / "trial").iterdir()) == ["spec.json"]
+    assert (tmp_path / "resumetest-cut.log").read_text() == "a start\n" and not (tmp_path / "home").exists()
+    assert subprocess.run(["/bin/sh", str(script), "--everything"], env=environment, capture_output=True).returncode == 2
+
+
 def test_the_benchmark_command_names_the_checkpoint_the_guard_and_the_plan(tmp_path):
     import stage
 
