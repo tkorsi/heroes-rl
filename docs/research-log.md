@@ -20361,7 +20361,7 @@ reward 14 days later at 0.49, 28 days at 0.24 and 60 days at 0.05. The return th
 early decisions keep most of the parity marks (from day 1: day 7 at 0.74, day 14 at 0.51, day 28 at 0.26). The
 hypothesis: with it, the update follows the daily payments, and the quantities they pay for rise faster per update.
 
-- Earlier evidence: in the round-1 table of the update experiments of 2026-11-26 (one map, outcome only), arm B,
+- Earlier evidence: in the round-1 table of the six-arm experiment of 2026-11-27 (one map, outcome only), arm B,
   `--day-discount 0.98`, moved the policy four times as far as its control (KL 1.3e-4 against 3.5e-5). The
   recommendation then was not to use the discount. The target there was the day of a win on one map, which a discount
   on losses and draws blurs. Here seven self-play games in eight end at day 365 with −1 for both seats, whatever they
