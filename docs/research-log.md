@@ -20703,3 +20703,11 @@ move meet neutral stacks, and more battles are lost and more heroes with them (G
 `--seed-offset PBb=200 PGb=200`, `--gathering-bonus 0.05` in each of the four arms, 24 slots, two updates at once.
 `local.heroes.gather1` and `local.heroes.gather1ev` started at 10:11:05 through `launchd_run.sh`; `chain/active.txt`
 names the stage. Training on the machine: long2-1, disc1, step1, gather1, and daily1c's last update.
+
+**Where the moves go** (observed, read-only, after the launch; `move_days.py`, Ea at 2120, days 1 to 14 of the 236
+benchmark games, 3,173 game-days). The heroes step on 768 game-days (24%), 5.5 tiles on such a day on average, and on
+533 of them (69%) they also visit an object other than their own town (piles 355 times, neutral stacks 169, chests
+24). On the other 2,405 game-days they stay where they are. So when the policy moves a hero, the move mostly ends at
+something; what is missing is the move itself, on three days of four. This is why the bonus pays for what is gathered
+and leaves the move action as it is; a rule that would let the move action choose only tiles with objects is not
+needed for this.
