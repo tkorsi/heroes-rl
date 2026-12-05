@@ -20780,3 +20780,43 @@ the limit 30.
 - *The first updates* (update 2109, described). Approximate KL 0.0037, 0.00038, 0.00053 and 0.00046, against the
   controls' 0.00099, 0.00041, 0.00072 and 0.00064. All took 20 optimizer steps. The value loss is 0.035, 0.232, 0.049
   and 0.220, against 0.030, 0.209, 0.043 and 0.204.
+
+### 2026-12-05 — step1 stopped when SGa's second update passed its memory reserve; restarted from the same point with smaller update segments (observed; a technical deviation)
+
+**What happened.**
+
+- At 12:04:54 SGa's run of round 2 (update 2110) had collected its 100 games and failed in the update:
+  `MemoryError: MLX peak memory exceeded the declared reserve`. An update may use a quarter of the GPU's recommended
+  working set (about 29 GB here, `heroes/learner/mlx/model.py`), so that two updates and the games fit side by side.
+- The pipeline then started no further runs (12:09:21, "arm SGa round 2 exited with 1"). It let the running ones finish:
+  SBb's and SGb's round 2 wrote update 2110. It ended at 12:14:58.
+- The follow-up stopped at 12:15:11, because the arms were not at update 2120 (SBa, SBb and SGb at 2110, SGa at 2109).
+  The training readout it wrote found every update so far valid.
+
+**Why.** After their first update the G arms play very differently:
+
+| Arm | Decisions in the batch, round 1 / round 2 | Longest seat, round 1 / round 2 |
+| --- | --- | --- |
+| SGa | 5.83 / 2.18 million | 85,643 / 21,963 |
+| SGb | 6.09 / 2.43 million | 93,829 / 20,476 |
+| SBa, SBb | about 5.3 and 5.7 million in both rounds | about 110,000 and 100,000 in both rounds |
+
+- A seat that answers less often per frame has loss windows that span more frames. A segment's GPU memory grows with
+  the frames its windows span (`heroes/learner/mlx/games.py`).
+- With 512 windows a segment (`HEROES_SEGMENT_WINDOWS`, set in every stage's job since A1), SGa's batch passed the
+  reserve; SGb's did not.
+
+**The restart** (12:18:29).
+
+- `HEROES_SEGMENT_WINDOWS` is now 256 in step1's specification, the code's default. The earlier specification is kept as
+  `spec.json.1`.
+- Both jobs were started again through `launchd_run.sh` under their own labels, from the frozen source. The ended logs
+  are kept as `job.log.1` and `after.log.1`.
+- The pipeline skips every run whose arm is not at its round's expected update. So it started SGa's round 2 again (seed
+  2026130514, update 2109's weights), and it then continues the schedule.
+- SGa's round 2 replays the same draws with the same weights. The readout leaves out a run that ended without its
+  update.
+
+**Deviation.** The segment size changes only how many windows are differentiated in one pass: the gradient is the same
+sum, added in another order. SGa's updates from 2110 on, and the other arms' from 2111 on, use segments of 256 windows.
+Their earlier updates, and the controls' in long2-1, use 512.
