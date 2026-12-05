@@ -20696,3 +20696,10 @@ move meet neutral stacks, and more battles are lost and more heroes with them (G
   read from the benchmark only.
 - *Limits.* One weight. The controls train in long2-1 on the other runtime; reading 1 checks the pairing. The readout's
   mine visits count a visit whose battle was lost; the payment does not.
+
+**`gather1` launched** (observed). `stage.py prepare experiments/gather1.json --commit aa42936` (frozen source
+`src-gather1`, 88 files). The arms' `update-002108.pt` are their controls' in long2-1, file for file: PBa and Ba
+`0a073b36…`, PGa and Ga `ca62077c…`, PBb and Bb `3b421fe3…`, PGb and Gb `d07df792…`. `job.sh`: seed base 2026130512,
+`--seed-offset PBb=200 PGb=200`, `--gathering-bonus 0.05` in each of the four arms, 24 slots, two updates at once.
+`local.heroes.gather1` and `local.heroes.gather1ev` started at 10:11:05 through `launchd_run.sh`; `chain/active.txt`
+names the stage. Training on the machine: long2-1, disc1, step1, gather1, and daily1c's last update.
