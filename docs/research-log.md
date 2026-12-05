@@ -21147,3 +21147,64 @@ against long2-1's Ba, DLa against daily1c's La, Db against long2-1's Bb, DLb aga
 - Described, not judged: DLb at 2120 meets two of G1's three counts, no hero at day 7 (5, at most 12) and Nullkiller
   won before day 14 (23, at most 24). It recruits in 134 games, against G1's 212.
 - DLb is one arm of one stage. No policy of the campaign meets G1 as a whole.
+
+### 2026-12-05 — disc1 observed: the discount per game day is closed by its rule; no arm wins more than one game (observed)
+
+**What ran** (`local.heroes.disc1` and `disc1ev`, started through `stage.py`; source `src-disc1` of commit `9c45709`).
+Training of Ka, KEa, Kb and KEb ended at 18:06:39 (`LAUNCHD-RUN-EXIT 0`; rounds 1–12, updates 2109–2120, seeds
+2026130513–2026130524, replicate b 200 above). It was interrupted once, by the restart at 15:44, and resumed (entry
+"The machine restarted at 15:44 ..."). Its follow-up wrote the training readout, evaluated each arm's update 2120 on
+the fixed plan (236 map-sides, the rules' guard, a line every day, PPO off) from 18:06:39 to 18:21:00, 211 to 219 s an
+arm with no game failed, and ended at 18:21:01 (`LAUNCHD-RUN-EXIT 0`). The readings are `pair_read.py disc1`, run
+once afterwards. Evidence: `stages/disc1/evals/nk-2026130201-*-2120`, `analysis/gates_2120.txt`, `analysis/pairs.json`
+and the files beside it.
+
+**Readings** (registered in the entry "A discount per game day ...", 2026-12-05).
+
+1. *Validity.* Round 1 of each arm is its control's round 1 in 100 of 100 games: Ka against long2-1's Ba, KEa against
+   econ1's Ea, Kb against long2-1's Bb, KEb against econ1's Eb. The four pairs are read as same-seed pairs. Every start
+   record of the four arms carries `day_discount` 0.95. The stage's own readout finds no problem and two notes, the
+   runs of the restart: Ka's and KEa's update 2118 were played again, with the same result in 82 of 82 and 3 of 3 draws
+   that both attempts finished.
+2. *The mechanism, described.* The mean KL per update, arm over control: Ka 0.53, KEa 1.05, Kb 0.73, KEb 0.96. Over
+   the 12 updates the discount did not enlarge the step. Ka's first two updates were larger (KL 0.0042 against
+   0.0008); from the third on, the discounted arms were in their controls' range, as the entry "More passes over each
+   batch ..." found. Rounds 1–2 to rounds 7–12, arm then control:
+   - heroes lost a seat: Ka 14.3 → 12.3, Ba 14.3 → 13.8; KEa 13.1 → 9.7, Ea 15.0 → 11.5; Kb 14.9 → 13.0, Bb
+     15.0 → 9.3; KEb 16.4 → 11.4, Eb 15.9 → 13.5;
+   - the economy bonus paid: KEa 0.45 → 0.47, Ea 0.45 → 0.43; KEb 0.51 → 0.49, Eb 0.51 → 0.48;
+   - the mean income at day 28: KEa 880 → 947, Ea 902 → 921; KEb 933 → 963, Eb 954 → 974;
+   - over rounds 7–12, the share of seats that built a dwelling, arm / control: Ka 0.79 / 0.79, KEa 0.79 / 0.75, Kb
+     0.82 / 0.84, KEb 0.85 / 0.79; the share that never recruited: 0.20 / 0.20, 0.20 / 0.24, 0.18 / 0.17,
+     0.14 / 0.20.
+3. *`Q` by the whole-army yardstick,* each arm minus its control over rounds 7–12: −0.0154, +0.0359, −0.0243, +0.0292
+   (mean +0.0063, two of four positive). No effect shown.
+4. *The benchmark at 2120,* the four pairs pooled (map-sides in favour / against, p, pairs in favour / against):
+   - no hero at day 7: 64 / 63, p 1.0, 2 / 2;
+   - at or above parity at day 14: 118 / 110, p 0.64, 3 / 1;
+   - Nullkiller won before day 14: 83 / 77, p 0.69, 2 / 2.
+
+   Reported, not judged, in the discount's favour / against: at or above parity at day 28 96 / 68 (p 0.035, pairs
+   3 / 1), a Nullkiller town taken 31 / 19 (p 0.12), recruited anything 142 / 127 (p 0.39), won 1 / 0.
+5. *Decision:* closed. It helps on no primary measure, harms on none, and does not raise `Q`. The discount is not
+   carried on; no later stage exists to carry it, since the campaign is finalized.
+
+**The benchmark at 2120, gates** (`stages/disc1/analysis/gates_2120.txt`; each control in brackets).
+
+| Policy (control) | Wins / losses / cutoffs | Took a Nullkiller town | Recruited anything | At or above parity, day 7 / 14 / 28 | Nullkiller won before day 14 | No hero at day 7 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Ka-2120 (Ba-2120) | 0 / 212 / 24 (0 / 214 / 22) | 14 (7) | 123 (118) | 50 / 58 / 33 (50 / 59 / 35) | 34 (45) | 29 (23) |
+| KEa-2120 (Ea-2120) | 0 / 212 / 24 (0 / 206 / 30) | 3 (5) | 117 (130) | 65 / 71 / 47 (70 / 69 / 38) | 37 (30) | 22 (26) |
+| Kb-2120 (Bb-2120) | 0 / 213 / 23 (0 / 211 / 25) | 6 (3) | 135 (126) | 52 / 69 / 47 (55 / 67 / 38) | 36 (35) | 10 (16) |
+| KEb-2120 (Eb-2120) | 1 / 216 / 19 (0 / 207 / 29) | 9 (5) | 145 (131) | 63 / 73 / 46 (60 / 68 / 34) | 35 (38) | 23 (20) |
+| G1 asks for | | | at least 212 | | at most 24 | at most 12 |
+
+- No arm meets a gate. Kb-2120 is within G1's limit on no hero at day 7 (10), not on the other two counts.
+- KEb-2120's one win (described): map `rmg-2SM2c-36-normal-s2026129740`, blue seat, day 197. Its heroes first saw
+  Nullkiller's town on day 176, took a neutral town on day 187 and Nullkiller's town on day 190. The parent and Fb-2108
+  also won one game each.
+- The stage's own contrast, the growth and economy bonuses under the discount (KEa against Ka, KEb against Kb, two
+  pairs, reported): at or above parity at day 7 67 / 41 (p 0.016, pairs 2 / 0); nothing else with p < 0.05.
+
+**Not claimed.** That a discount per game day cannot help: one value (0.95) at one step size was tried, for 12
+updates. That KEb is stronger than its control: one win in 236 games against none is not a difference.
