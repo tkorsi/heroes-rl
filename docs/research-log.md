@@ -20426,3 +20426,138 @@ SHA-256 `0a073b36…` (Ba), Kb and KEb `3b421fe3…` (Bb). `job.sh`: seed base 2
 `local.heroes.disc1ev` started at 02:56:51 by `stage.py resume`; `chain/active.txt` names the stage. Five training
 stages now share the machine: long2-1, daily1c, disc1 (24 slots each), daily1 and econ1 (12 each, in their last
 rounds).
+
+### 2026-12-05 — econ1 observed: the economy bonus is closed; the policy still takes no mines and recruits in about half of the benchmark games; daily1's benchmark is in, its decision waits for its controls (observed)
+
+**What ran** (launched by the assistant through `stage.py`, source `src-econ1`). Training of econ1's four arms ended
+at 08:21:54 (`LAUNCHD-RUN-EXIT 0`; rounds 1–12, updates 2109–2120, seeds 2026130512+r, replicate b 200 above). The
+follow-up read the training (every update passed the readout's validity) and played the benchmark of each arm at 2120
+from 08:22 to 09:11 (plan seed 2026130201, 236 map-sides, Pawn, the rules' guard, 24 workers, 719–776 s each; no
+game failed; every battle report joined every game). daily1's follow-up did the same for its arms from 06:54 to 07:49
+(649–921 s each; no game failed).
+
+**econ1's readings** (as registered on 2026-12-04; `stages/econ1/analysis/pairs.json`, `pair_read.py econ1`, controls
+daily1's Da, DLa, Db, DLb at 2120).
+
+1. *Validity.* Round 1 of each arm is its control's round 1 in 100 of 100 games (four pairs); the stage's readout has
+   no problem and no note. Read as same-seed pairs.
+2. *Described, rounds 1–2 → 7–12, the four arms* (the controls ran on the runtime without the economy record):
+   - economy bonus paid a seat: Ea 0.452 → 0.428, ELa 0.452 → 0.478, Eb 0.513 → 0.476, ELb 0.556 → 0.516;
+   - median income at day 28: 902 → 921, 859 → 947, 954 → 974, 1,011 → 996;
+   - growth value at day 28: 1,592 → 1,350, 1,880 → 1,692, 1,702 → 1,526, 1,791 → 1,566 (lower in every arm);
+   - gold held at day 112: 23,730 → 25,640, 17,160 → 21,140, 21,220 → 24,440, 20,530 → 23,290;
+   - buildings: the arms 13.0 → 12.0, 13.0 → 13.2, 14.1 → 13.2, 15.8 → 14.3; their controls 12.0 → 14.2, 12.7 → 14.2,
+     14.8 → 13.9, 15.5 → 15.1;
+   - heroes lost a seat fall in arms and controls alike (Ea 15.0 → 11.5 against 14.2 → 10.7; ELb 17.6 → 10.2 against
+     15.9 → 9.4).
+3. *Q by the whole-army yardstick,* each arm minus its control over rounds 7–12: −0.0471, −0.0203, −0.0002, −0.0162
+   (mean −0.0209, none positive). Not raised.
+4. *The benchmark at 2120,* the four pairs pooled (map-sides in favour / against, p, pairs in favour / against):
+   no hero at day 7 49 / 53, p 0.77, 1 / 2; at or above parity at day 14 109 / 105, p 0.84, 1 / 3; Nullkiller won
+   before day 14 79 / 81, p 0.94, 2 / 2. It helps on none and harms on none.
+5. *Decision:* **closed** (it helps on no primary measure, and `Q` is not raised). Readings 2 and 3 read first: paid
+   for income and growth value every day, the arms did not raise either in 12 updates, and the amount paid did not
+   rise. The bonus is not carried into later stages.
+
+**The benchmark at 2120, gates** (`stages/econ1/analysis/gates_2120.txt`, `stages/daily1/analysis/gates_2120.txt`).
+
+| Policy | Wins / losses / cutoffs | Took a Nullkiller town | Recruited anything | Parity d14 | Nullkiller won before d14 | No hero d7 |
+| --- | --- | --- | --- | --- | --- | --- |
+| reference B5-2096-x | 1 / 213 / 22 | 16 | 146 | 40 | 50 | 61 |
+| Ea / ELa / Eb / ELb | 0 / 206–211 / 25–30 | 5, 9, 5, 3 | 130, 144, 131, 128 | 69, 61, 68, 71 | 30, 39, 38, 33 | 26, 16, 20, 8 |
+| Da / DLa / Db / DLb | 0 / 205–215 / 21–31 | 4, 3, 1, 2 | 118, 137, 125, 134 | 51, 67, 69, 78 | 40, 32, 43, 23 | 24, 16, 21, 5 |
+
+No arm meets a gate. DLb meets two of G1's three counts (Nullkiller won before day 14 on 23, no hero at day 7 on 5);
+none comes near the third (recruited anything on at least 212). daily1's own decision needs its controls at 2120
+(long2-1's Ba and Bb, daily1c's La and Lb; registered on 2026-12-04, `pair_read.py daily1`).
+
+**The economy in the benchmark** (`economy.py`, Ea-2120 and ELb-2120; economy validity met, no problem). Medians,
+policy / Nullkiller: income 500 / 2,000 at day 7, 694–975 / 3,000–3,425 at day 14, 1,000 / 4,500 at day 28 and
+1,000–1,350 / 5,628–5,850 at day 112; buildings 7 / 14 at day 28 and 7–9 / 28 at day 112. Wood or ore income at day 7
+in 11–12 games of 230–234 against Nullkiller's 220–224. As in the economy benchmark of 2026-12-04, before econ1.
+
+**Recruitment, the count no stage has moved.** In ELb-2120 the policy recruited nothing in 108 of 236 games (95 losses,
+13 cutoffs). These games end from day 5 on: the policy lost them without one recruitment. In self-play the share of
+seats that never recruit stays at 11–29% a round in every arm of econ1 and daily1, with no trend.
+
+**Correction to the entry of 2026-12-03 on daily budgets.** That entry read the approximate KL of the budgets' timing
+batch (0.0219, against 0.0003 under the standard guard) as a sign that with nine times fewer decisions a batch's
+outcomes are spread over fewer of them. Both figures are of the first update after a change of guard. Such a first
+update is larger whatever the decisions: in the same sweep the rules' first update had KL 0.0041–0.0044
+(`claude-perf/runs/bg/telemetry.py`), while the updates of econ1 and daily1 under the same rules have 0.00035–0.0028,
+mostly 0.0004–0.0007. So that comparison does not measure the step that training under budgets would take. The
+budgets' verdict, that they hurt the frozen policy's play, is unaffected.
+
+**What the evidence supports.** Paying for income and growth every day does not, within 12 updates and with this
+update, make the policy take mines or build; the economy of the trained seats on the generated starts is flat from
+the first round. Four reward stages in a row (growth1, daily1, econ1, and the whole-army line) moved the early
+survival counts and none moved recruitment or the economy. What is left unexplained is why the update follows none of
+these payments: the per-day discount (`disc1`, training) and the step size (next entry) address that question.
+
+### 2026-12-05 — A larger step for the update: does a learning rate of 1e-2 make the paid quantities rise faster? `step1` (planned before launch)
+
+**What prompted it** (read-only, from the update records of econ1 and daily1, updates 2109–2120). Every update takes its
+20 optimizer steps (two epochs of ten minibatches of 20 trajectories), and none stops early: the target KL (0.02) is
+checked only between epochs, and the approximate KL of an update is 0.00035–0.0028, mostly 0.0004–0.0007, thirty to fifty
+times below it. Within an update the minibatch policy losses change sign from step to step (Ea at 2120: −0.10, +0.18,
+−0.07, −0.33, +0.09, …), and the KL grows slowly over the 20 steps (to about 0.0005). The gradient norm is clipped at 0.5
+in about half of the steps of the arms paid for the economy and in few of the others. Under A1's base arms the paid
+quantity did rise, by 0.10–0.15 over 12 rounds (G0, 2026-12-04): the update has a direction, and it moves little along
+it. The tree's A2 (the step size, with larger batches) was not run, because G0 opened without it.
+
+**Hypothesis.** A step 3.3 times larger (learning rate 1e-2 instead of 3e-3, Adam unchanged, the same two epochs and
+minibatches) moves the policy that much farther each update along the same direction and the same noise. Over 12
+updates the paid quantity then rises faster, and the benchmark counts that follow it move sooner. It does not change the
+ratio of signal to noise within an update; if the noise is what limits the policy, a larger step harms, and the
+benchmark shows it.
+
+- Earlier evidence: on 2026-11-27 (one map, the outcome reward) the update now in use, then called the strong update,
+  moved the policy about five times as far as the default (KL 0.4–2.3e-3 against 0.7–5e-4); it is now back at the
+  default's range on generated maps with 26,000 decisions a seat-game.
+- A larger step is not a larger effect of learning: KL is reported as the mechanism, never as a result.
+
+**`step1`** (`experiments/step1.json`).
+
+- *Arms.* Four, each a control's arm with `--learning-rate 1e-2` and nothing else changed: the same parent state, bonus,
+  update settings, seeds and common settings.
+
+  | Arm | Its control (same parent and job draws) | Bonus |
+  | --- | --- | --- |
+  | SBa | long2-1's Ba (growth1b's Ba; parent A1's Ba at 2108) | whole army at days 7, 14, 28 |
+  | SGa | long2-1's Ga (growth1b's Ga; parent growth1's Ga at 2108) | growth1's rule G: field army at every week, `--clip-apart` |
+  | SBb | long2-1's Bb (parent A1's Bb at 2108) | as SBa |
+  | SGb | long2-1's Gb (parent growth1's Gb at 2108) | as SGa |
+
+  Seed base 2026130512, replicate b 200 above, 12 rounds of 100 games (updates 2109–2120). Runtime
+  `claude-nk-econ-v1`: it plays as `claude-nk-days-v1`, on which long2-1 trains (econ1's reading 1: 100 of 100 games in
+  each of four arms), and records the economy, which no arm here is paid from.
+- *Machine.* growth1b's pipeline defaults (24 slots, two updates at once), beside long2-1, daily1c and disc1. Estimate:
+  48 arm-updates and four evaluations, about 6 to 10 hours with the stages beside it.
+- *Readings, fixed now* (`pair_read.py step1`: the arms beside their controls under one root of links,
+  `training_readout.py --parent-updates 2108 --yardstick 0.5:4400,5100,15500`).
+  1. Validity. Round 1 of each arm against its control's round 1, game by game (`same_games.py`); the same games are
+     expected, since the step changes nothing before the first update. Read as same-seed pairs only if each arm has at
+     least 95 of 100 games the same. The start records carry the learning rate 0.01; every update is valid by the
+     readout's checks.
+  2. The mechanism, described: KL, clip fraction and optimizer steps per update beside the control's, and the ratio of
+     the mean KL over the 12 updates. An update that the KL target stops after its first epoch is counted.
+  3. `Q` by the whole-army yardstick, each arm minus its control over rounds 7–12, the four pairs (SBa:Ba, SGa:Ga,
+     SBb:Bb, SGb:Gb): raised if every pair is positive with a mean of at least 0.02. Described beside it, with the rise
+     of each from rounds 1–2 to 7–12: the field army at days 14 and 28 (what G pays for), heroes lost, neutral battles
+     won and lost, never recruited, buildings, dwellings, the growth bonus's measure; for the arms only, the income and
+     growth value at day 28 and the gold at day 112.
+  4. The benchmark at 2120, as disc1's reading 4: the three primary measures (no hero at day 7, at or above Nullkiller's
+     army at day 14, Nullkiller won before day 14), each arm against its control, the four pairs pooled. It helps on a
+     measure if p < 0.017 in its favour and at least three of four pairs point that way; it harms if p < 0.05 against
+     it and at least three point that way. Reported, not judged: parity at days 7 and 28, recruited anything, a
+     Nullkiller town taken, wins, the economy by day (`economy.py`) for the four arms.
+  5. *Decision.* Adopted if it helps on at least one primary measure and harms on none. Then step1's arms are trained
+     on as a long run of their own (`stage.py extend`, 12 rounds a stage), read by long2's step rule and stop rule,
+     and every stage of the tree designed after it uses the larger step. If disc1 is adopted too, the next stage
+     crosses the two before either long run passes update 2132. Not adopted, but `Q` raised with no harm: 12 more
+     rounds, and the benchmark at 2132 decides by the same rule. Otherwise it is closed, and readings 2 and 3 are read
+     first.
+- *Not claimed in any case.* A larger army in self-play is not strength; strength is read from the benchmark only.
+- *Limits.* One step size. The controls train in long2-1 on the other runtime; reading 1 checks the pairing game by game
+  for round 1. A pooled sign test counts a map-side once for each pair it is in. The B and G cells share the whole-army
+  yardstick in reading 3, which is G's paid quantity only in part; the field army is described beside it.

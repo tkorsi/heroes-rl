@@ -841,9 +841,11 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert plans[("growth1t", "GLa")] == later
     assert {trunks[(name, arm)] for name, arm in trunks if name == "growth1t"} == {1.0}
     assert {trunks[(name, arm)] for name, arm in trunks if name == "growth1"} == {0.0}
-    # The value head is clipped apart from the policy in growth1's arms; A1's arms and growth1t's keep one norm.
+    # The value head is clipped apart from the policy in growth1's arms (and in the arms that train growth1's rule
+    # on); A1's arms and growth1t's keep one norm.
     assert {name for (name, arm), apart in aparts.items() if apart and not name.startswith("plancheck")} == {
-        "growth1", "growth1b"}
+        "growth1", "growth1b", "step1"}
+    assert {arm for (name, arm), apart in aparts.items() if apart and name == "step1"} == {"SGa", "SGb"}
     assert all(aparts[("growth1", arm)] for name, arm in aparts if name == "growth1")
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "plancheck3"} == {"PFs", "PNs", "PFu", "PNu"}
     assert (trunks[("plancheck3", "PNt")], trunks[("plancheck3", "PNu")], trunks[("plancheck3", "PNs")]) == (1.0, 1.0, 0.0)
@@ -934,3 +936,22 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert discounted["common"] == econ["common"] and discounted["vcmi"] == econ["vcmi"]
     assert {key for key, ppo in updates.items() if ppo.day_discount != 1} == {
         ("disc1", "Ka"), ("disc1", "KEa"), ("disc1", "Kb"), ("disc1", "KEb")}
+    # step1 is each control's arm with a learning rate of 1e-2 instead of 3e-3 and nothing else changed: growth1b's
+    # Ba, Ga, Bb and Gb as long2-1 trains them, with the same parents, bonus plans and seeds, so that each plays its
+    # control's job draws, on the runtime that records the economy. Only its arms take the larger step.
+    stepped = stage.read_spec(REPOSITORY / "experiments/step1.json", artifacts, artifacts / "claude-curriculum")
+    steps = {"SBa": "Ba", "SGa": "Ga", "SBb": "Bb", "SGb": "Gb"}
+    assert [arm["name"] for arm in stepped["arms"]] == list(steps)
+    for arm in stepped["arms"]:
+        control = by_name[steps[arm["name"]]]
+        assert updates[("growth1b", control["name"])].learning_rate == 3e-3
+        assert updates[("step1", arm["name"])] == dataclasses.replace(updates[("growth1b", control["name"])],
+                                                                      learning_rate=1e-2)
+        assert plans[("step1", arm["name"])] == plans[("growth1b", control["name"])]
+        assert (arm["parent"], arm.get("seed_offset", 0)) == (control["parent"], control.get("seed_offset", 0))
+        assert arm["settings"] == control["settings"] + " --learning-rate 1e-2"
+    assert (stepped["seed_base"], stepped["rounds"], stepped["evaluate"]) == (
+        further["seed_base"], further["rounds"], further["evaluate"])
+    assert stepped["common"] == further["common"].replace(old, new) and stepped["vcmi"] == further["vcmi"].replace(old, new)
+    assert stepped["contrasts"] == {}  # the controls train in long2-1; pair_read.py reads the pairs
+    assert {key for key, ppo in updates.items() if ppo.learning_rate == 1e-2} == {("step1", arm) for arm in steps}
