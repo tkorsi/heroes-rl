@@ -20842,8 +20842,8 @@ Their earlier updates, and the controls' in long2-1, use 512.
 by blue, 94 at the day limit), 2,182,245 samples, both epochs (20 optimizer steps), approximate KL 0.0198, clip fraction
 0.165, value head's explained share 0.033. It took 1,592 s, 1,200 s of them in the window passes. SGa's update 2109,
 at 512 windows a segment, took 148 s for 5,826,858 samples and one epoch. The pipeline started SGa's round 3 at
-14:22:47. Until SGa catches up, no games were played in the stage while its update ran: every other arm's next run
-comes after SGa's in the pipeline's order.
+14:22:47. While this update ran (13:56–14:22), no games were played in the stage: every other arm's next run comes after
+SGa's round 3 in the pipeline's order. From round 3 on, SGa's update runs while the other three arms play.
 
 ### 2026-12-05 — More passes over each batch: do six epochs at the same learning rate move the policy farther per update without step1's overshoots? `reuse1` (planned before launch)
 
