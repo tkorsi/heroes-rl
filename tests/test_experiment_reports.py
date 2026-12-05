@@ -845,9 +845,10 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     # The value head is clipped apart from the policy in growth1's arms (and in the arms that train growth1's rule
     # on); A1's arms and growth1t's keep one norm.
     assert {name for (name, arm), apart in aparts.items() if apart and not name.startswith("plancheck")} == {
-        "growth1", "growth1b", "step1", "gather1"}
+        "growth1", "growth1b", "step1", "gather1", "reuse1"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "step1"} == {"SGa", "SGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "gather1"} == {"PGa", "PGb"}
+    assert {arm for (name, arm), apart in aparts.items() if apart and name == "reuse1"} == {"RGa", "RGb"}
     assert all(aparts[("growth1", arm)] for name, arm in aparts if name == "growth1")
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "plancheck3"} == {"PFs", "PNs", "PFu", "PNu"}
     assert (trunks[("plancheck3", "PNt")], trunks[("plancheck3", "PNu")], trunks[("plancheck3", "PNs")]) == (1.0, 1.0, 0.0)
@@ -974,3 +975,21 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert gathered["contrasts"] == {}  # the controls train in long2-1; pair_read.py reads the pairs
     assert {key: value for key, value in gatherings.items() if value[0]} == {
         ("gather1", arm): (0.05, 30) for arm in pickers}
+    # reuse1 is the same four controls' arms with six passes over each batch instead of two and nothing else
+    # changed: the same parents, learning rate, KL target, bonus plans and seeds, on the runtime that records the
+    # economy. Only its arms make six passes.
+    reused = stage.read_spec(REPOSITORY / "experiments/reuse1.json", artifacts, artifacts / "claude-curriculum")
+    passes = {"RBa": "Ba", "RGa": "Ga", "RBb": "Bb", "RGb": "Gb"}
+    assert [arm["name"] for arm in reused["arms"]] == list(passes)
+    for arm in reused["arms"]:
+        control = by_name[passes[arm["name"]]]
+        assert (updates[("growth1b", control["name"])].epochs, updates[("growth1b", control["name"])].target_kl) == (2, 0.02)
+        assert updates[("reuse1", arm["name"])] == dataclasses.replace(updates[("growth1b", control["name"])], epochs=6)
+        assert plans[("reuse1", arm["name"])] == plans[("growth1b", control["name"])]
+        assert (arm["parent"], arm.get("seed_offset", 0)) == (control["parent"], control.get("seed_offset", 0))
+        assert arm["settings"] == control["settings"] + " --epochs 6"
+    assert (reused["seed_base"], reused["rounds"], reused["evaluate"], reused["readout"]) == (
+        stepped["seed_base"], stepped["rounds"], stepped["evaluate"], stepped["readout"])
+    assert reused["common"] == stepped["common"] and reused["vcmi"] == stepped["vcmi"]
+    assert reused["contrasts"] == {}  # the controls train in long2-1; pair_read.py reads the pairs
+    assert {key for key, ppo in updates.items() if ppo.epochs == 6} == {("reuse1", arm) for arm in passes}

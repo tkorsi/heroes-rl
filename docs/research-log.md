@@ -20837,3 +20837,90 @@ Their earlier updates, and the controls' in long2-1, use 512.
   and with one window a pass agree to a relative 1e-4 (2026-11-28).
 - So, of step1's updates: SBa's 2111 used 256 windows a segment, every update from SGa's 2110 on uses 16, and all
   earlier updates used 512. Smaller segments make an update slower; they change no game.
+
+**SGa's update 2110 with 16 windows a segment** (observed, 14:22:41). It passed: 100 games admitted (5 won by red, 1
+by blue, 94 at the day limit), 2,182,245 samples, both epochs (20 optimizer steps), approximate KL 0.0198, clip fraction
+0.165, value head's explained share 0.033. It took 1,592 s, 1,200 s of them in the window passes. SGa's update 2109,
+at 512 windows a segment, took 148 s for 5,826,858 samples and one epoch. The pipeline started SGa's round 3 at
+14:22:47. Until SGa catches up, no games were played in the stage while its update ran: every other arm's next run
+comes after SGa's in the pipeline's order.
+
+### 2026-12-05 — More passes over each batch: do six epochs at the same learning rate move the policy farther per update without step1's overshoots? `reuse1` (planned before launch)
+
+**What prompted it** (read-only, from the update records).
+
+- *The controls barely move.* long2-1's Ba, Ga, Bb and Gb, updates 2109–2117 (36 updates): every update takes its 20
+  optimizer steps (two epochs of ten minibatches), and none is stopped by the KL target (0.02, checked between
+  epochs). The approximate KL of an update has a median of 0.0007; 31 of the 36 are at most 0.0016, and the largest is
+  0.014. The clip fraction is mostly 0.001–0.004.
+- *step1's larger rate overshoots* (updates 2109–2111 of its arms, the same parents and draws). With a learning rate of
+  1e-2 the KL target stopped five of nine updates after their first epoch. Their KL was 0.058, 0.208, 0.350, 0.153 and
+  0.057, from 2.9 to 17.5 times the target. The value head's explained share fell below zero in SBa (−0.20 and −0.09,
+  against its control's 0.32 and 0.35). In SGb's round 2 the heroes nearly stopped: 2.4 neutral battles a seat against
+  16.4 for the control, and 1.7 piles and chests against 5.3. These are training figures, not readings; step1 is read at
+  2120 by its own rule.
+- *disc1's discount leaves the step's size alone.* From their third update on, the discounted arms' KL is in the
+  controls' range (ratios 0.1 to 3.0 an update).
+
+**Hypothesis.** At a learning rate of 3e-3, six passes over each batch instead of two move the policy about three to
+nine times as far per update. The steps follow the same direction as now. The KL is still checked between passes, so
+an update can pass the target only by one pass at the small rate (two passes now move the policy by about 0.0007). The
+value head, trained alone (`value_trunk` 0), gets three times the training on each batch. The paid quantity then rises
+faster over 12 updates, and the benchmark's early counts follow. The risk is that more passes fit the noise of the 100
+games of a batch, which the benchmark would show as harm.
+
+- More passes are the usual way in PPO to take more from a batch. The clip on the probability ratio (0.2) and the KL
+  target bound how far one batch can move the policy; at the controls' clip fractions neither binds now.
+- A larger KL is a larger step, not a better one: it is reported as the mechanism, never as a result.
+
+**`reuse1`** (`experiments/reuse1.json`).
+
+- *Arms.* Four, each a control's arm with `--epochs 6` and nothing else changed: the same parent state, bonus, learning
+  rate (3e-3), KL target, seeds and common settings.
+
+  | Arm | Its control (same parent and job draws) | Bonus |
+  | --- | --- | --- |
+  | RBa | long2-1's Ba (growth1b's Ba; parent A1's Ba at 2108) | whole army at days 7, 14, 28 |
+  | RGa | long2-1's Ga (growth1b's Ga; parent growth1's Ga at 2108) | growth1's rule G: field army at every week, `--clip-apart` |
+  | RBb | long2-1's Bb (parent A1's Bb at 2108) | as RBa |
+  | RGb | long2-1's Gb (parent growth1's Gb at 2108) | as RGa |
+
+  Seed base 2026130512, replicate b 200 above, 12 rounds of 100 games (updates 2109–2120), runtime `claude-nk-econ-v1`,
+  as step1 and gather1. `HEROES_SEGMENT_WINDOWS` is 256, after step1's failures at 512: the gradient is the same sum.
+- *Machine.* growth1b's pipeline defaults (24 slots, two updates at once). It starts when disc1's training ends, so that
+  four training stages share the machine, as now: long2-1 (or what follows it), step1, gather1 and reuse1. An update
+  takes about three times as long, some 10 to 17 minutes; the pipeline plays the other arms' games meanwhile. Estimate:
+  48 arm-updates and four evaluations, about 12 to 16 hours.
+- *Readings, fixed now* (`pair_read.py reuse1`, as step1's).
+  1. Validity. Round 1 of each arm against its control's round 1, game by game (`same_games.py`). The same games are
+     expected, since the number of passes changes nothing before the first update. Read as same-seed pairs only if each
+     arm has at least 95 of 100 games the same. The start records carry 6 epochs; every update is valid by the
+     readout's checks.
+  2. The mechanism, described: KL, clip fraction, optimizer steps, the value head's explained share and the update's
+     time per update beside the control's, and the ratio of the mean KL over the 12 updates. An update that the KL
+     target stops before its sixth pass is counted.
+  3. `Q` by the whole-army yardstick, each arm minus its control over rounds 7–12, the four pairs (RBa:Ba, RGa:Ga,
+     RBb:Bb, RGb:Gb): raised if every pair is positive with a mean of at least 0.02. Described beside it, with the rise
+     of each from rounds 1–2 to 7–12: the field army at days 14 and 28, heroes lost, neutral battles won and lost, never
+     recruited, buildings, dwellings, piles and chests; for the arms only, the income and growth value at day 28.
+  4. The benchmark at 2120, as step1's reading 4: the three primary measures (no hero at day 7, at or above Nullkiller's
+     army at day 14, Nullkiller won before day 14), each arm against its control, the four pairs pooled. It helps on a
+     measure if p < 0.017 in its favour and at least three of four pairs point that way; it harms if p < 0.05 against it
+     and at least three point that way. Reported, not judged: parity at days 7 and 28, recruited anything, a Nullkiller
+     town taken, wins, the economy by day (`economy.py`).
+  5. *Decision.* Adopted if it helps on at least one primary measure and harms on none. Then reuse1's arms are trained
+     on as a long run of their own (`stage.py extend`, 12 rounds a stage), read by long2's step rule and stop rule, and
+     every stage designed after it makes six passes. If step1 is adopted too, the two are not crossed: both move the
+     policy farther per update. The one that helps on more primary measures is kept; on a tie, the one whose mean KL
+     ratio is smaller. If disc1 or gather1 is adopted as well, the next stage crosses the one kept with it, as already
+     registered for those two. Not adopted, but `Q` raised with no harm: 12 more rounds, and the benchmark at 2132
+     decides by the same rule. Otherwise it is closed, and readings 2 and 3 are read first.
+- *Not claimed in any case.* A larger army in self-play is not strength; strength is read from the benchmark only.
+- *Limits.* One number of passes. The controls train in long2-1 on the other runtime and with 512 windows a segment;
+  reading 1 checks the pairing game by game for round 1. A pooled sign test counts a map-side once for each pair it is
+  in. More passes also give the value head more training, and the two effects are not told apart here.
+
+**Prepared, not launched.** `experiments/reuse1.json` and its specification test (`tests/test_experiment_reports.py`:
+each arm is its control's arm with six epochs and nothing else; the 19 tests of the experiment tools pass). The private
+`analysis/pairs/pair_read.py` names the stage's pairs and reading 2's columns (copy before the change:
+`pair_read.py.before-reuse1`, SHA-256 `af45b8ff156ead6c…`).
