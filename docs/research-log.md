@@ -20561,3 +20561,21 @@ benchmark shows it.
 - *Limits.* One step size. The controls train in long2-1 on the other runtime; reading 1 checks the pairing game by game
   for round 1. A pooled sign test counts a map-side once for each pair it is in. The B and G cells share the whole-army
   yardstick in reading 3, which is G's paid quantity only in part; the field army is described beside it.
+
+**`step1` launched** (observed). `stage.py prepare experiments/step1.json --commit 98560f8` (frozen source `src-step1`,
+87 files). The arms' `update-002108.pt` are their controls' in long2-1, file for file: SBa and Ba `0a073b36…`, SGa
+and Ga `ca62077c…`, SBb and Bb `3b421fe3…`, SGb and Gb `d07df792…`. `job.sh`: seed base 2026130512, `--seed-offset
+SBb=200 SGb=200`, `--learning-rate 1e-2` after the common `3e-3` in each of the four arms, 24 slots, two updates at
+once. `local.heroes.step1` and `local.heroes.step1ev` started at 09:27:27 through `launchd_run.sh`; `chain/active.txt`
+names the stage. Four training stages share the machine: long2-1, daily1c, disc1 and step1.
+
+**Reading 1 of daily1 and of disc1** (observed, `pair_read.py STAGE --round1`). Every arm's round 1 is its control's
+round 1 in 100 of 100 games: daily1's Da, DLa, Db, DLb against long2-1's Ba, daily1c's La, long2-1's Bb, daily1c's
+Lb; disc1's Ka, KEa, Kb, KEb against long2-1's Ba, econ1's Ea, long2-1's Bb, econ1's Eb. Both are read as same-seed
+pairs.
+
+**disc1's updates so far, described** (not a reading; updates 2109–2112/2113). The discounted arms' first one or two
+updates have a larger KL than their controls' where the value loss is largest (Ka 0.0035 and 0.0049 against 0.0010 and
+0.0007; value loss 0.17–0.25 at the first update, against 0.03–0.13), and from the third on the same range as the
+controls' (0.00036–0.00068 against 0.00045–0.0028). So far the discount does not enlarge the step once the value head
+has followed the discounted returns; whether it changes the step's direction is what readings 3 and 4 decide.
