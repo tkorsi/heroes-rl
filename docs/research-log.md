@@ -20924,3 +20924,83 @@ games of a batch, which the benchmark would show as harm.
 each arm is its control's arm with six epochs and nothing else; the 19 tests of the experiment tools pass). The private
 `analysis/pairs/pair_read.py` names the stage's pairs and reading 2's columns (copy before the change:
 `pair_read.py.before-reuse1`, SHA-256 `af45b8ff156ead6c…`).
+
+### 2026-12-05 — The machine restarted at 15:44 and the four stages were resumed; the campaign is finalized: the chain stopped before long2-2, reuse1 not launched, the stages in flight run to their registered ends (observed; the user's instruction)
+
+**The restart** (observed). The machine shut down at 15:44 and started at 15:45 (`last reboot shutdown`). The launch
+agent ran `resume_campaign.sh` at 15:46:34–36 (`chain/resume_agent.log`).
+
+- growth1, daily1, econ1 and daily1c had ended by themselves; nothing was started for them.
+- For long2-1, disc1, step1 and gather1 the interrupted training logs are kept (`job.log.1`; step1's `job.log.3`), and
+  both jobs of each were started again through `launchd_run.sh` from their frozen sources. The runs in flight at the
+  shutdown had no update yet and were played again from their seeds, which the pipeline does by itself:
+
+  | Stage | Runs in flight at 15:44 (started) |
+  | --- | --- |
+  | long2-1 | Gb round 10 (15:11), Ba round 11 (15:33) |
+  | disc1 | Ka round 10 (15:04), KEa round 10 (15:33) |
+  | step1 | SGa round 3 (14:22), SBb round 3 (14:47), SGb round 3 (15:05), SBa round 4 (15:18) |
+  | gather1 | PGb round 4 (15:00), PBa round 5 (15:28) |
+
+  The readout leaves out the game records of a run that ended without its update (2026-12-04). step1 lost the most:
+  about 80 minutes of four runs, among them SGa's round 3.
+- chain2 was started again at 15:46:36. It read growth1's readings again, with the same rule 7 decision (G adopted),
+  found long2-1 prepared and running, and waited for its follow-up.
+
+**Instruction** (user, received at about 16:49): "Finalize current experiments. Journal everything. We'll move the
+project to separate platform." It ends on this machine the campaign of 2026-12-03 ("Implement! Launch everything
+don't ask untill we have a bot that purely by selfplay is better then nullkillelr"). G4 was not reached. It is carried
+out as follows.
+
+- *No new stage.*
+  - chain2 was stopped at 16:52:34 by its exact label (`launchctl bootout gui/501/local.heroes.chain2`; its process
+    1315 ended) and removed from `chain/active_jobs.txt` (copy `active_jobs.txt.before-finalize`). Its status file
+    says so.
+  - The chain would have read long2-1's step at update 2120 and then prepared and started long2-2. The step is read by
+    hand with the chain's own `steps()`: the same gates command, the same verdicts and the same output files. Nothing
+    follows it.
+  - reuse1 stays prepared and is not launched.
+- *The four stages in flight run to their registered ends:* training to update 2120, then the follow-up (readout, each
+  arm's benchmark, gates). Each is read by its registered rule:
+  - disc1, step1 and gather1 with `pair_read.py`;
+  - daily1's decision with `pair_read.py daily1`, once long2-1's Ba and Bb are evaluated at 2120;
+  - long2-1's step as above.
+
+  A decision of "adopted" or "12 more rounds" is recorded as the rule's outcome; no stage is started for it.
+- *Estimates at 16:50.*
+  - long2-1 (arms at 2118–2119) and disc1 (2117–2118) end their training in one to two hours, and their benchmarks
+    about an hour later.
+  - gather1 (2112–2113) and step1 (2110–2111) need about 8 and 10 more rounds: 8 to 12 hours on the shared machine,
+    less once the other two are done.
+- *The launch agent stays installed while the stages run.* After another restart it starts only the jobs that have
+  neither ended nor run, and once every stage has ended it starts nothing.
+
+**Observations of the day not yet recorded** (read-only).
+
+1. *Hopeless neutral fights, across every benchmark report since long1* (the reports' calibration table: the seat's
+   neutral battles by the neutral stack's strength over its own; 236 map-sides each).
+
+   | Policy (stage) | Neutral battles | Won below 1× | Lost at 1–2× | Won / fought at 2–4× | Won / fought at ≥4× | Fights at ≥2× a map-side |
+   | --- | --- | --- | --- | --- | --- | --- |
+   | B5-2096 (long1) | 1,307 | 197 / 200 | 111 of 251 | 1 / 142 | 0 / 714 | 3.63 |
+   | D5-2096 (long1, defeat penalty) | 603 | 147 / 152 | 75 of 189 | 0 / 78 | 0 / 184 | 1.11 |
+   | Ba-2108, Bb-2108 (A1) | 698, 956 | 179 / 180, 200 / 201 | 59 of 130, 83 of 183 | 3 / 123, 3 / 132 | 0 / 265, 0 / 440 | 1.64, 2.42 |
+   | La-2108, Lb-2108 (A1) | 1,252, 950 | 219 / 224, 198 / 204 | 84 of 174, 101 of 190 | 3 / 175, 5 / 146 | 0 / 679, 0 / 410 | 3.62, 2.36 |
+   | Ga-2108, Gb-2108 (growth1) | 654, 876 | 151 / 151, 163 / 164 | 57 of 138, 69 of 141 | 1 / 113, 4 / 113 | 0 / 252, 0 / 458 | 1.55, 2.42 |
+   | Da, Db, DLa, DLb at 2120 (daily1) | 634, 641, 567, 536 | | | 3 / 108, 0 / 107, 2 / 79, 1 / 91 | 0 / 294, 0 / 277, 0 / 223, 0 / 234 | 1.70, 1.63, 1.28, 1.38 |
+   | Ea, Eb, ELa, ELb at 2120 (econ1) | 736, 739, 750, 706 | | | 5 / 119, 1 / 115, 2 / 121, 0 / 116 | 0 / 342, 0 / 340, 0 / 310, 0 / 311 | 1.95, 1.93, 1.83, 1.81 |
+   | La, Lb at 2120 (daily1c) | 850, 987 | 160 / 160, 207 / 209 | 73 of 172, 95 of 184 | 5 / 135, 4 / 148 | 0 / 383, 0 / 446 | 2.19, 2.52 |
+
+   - Every policy wins nearly every neutral battle below even strength, about half at 1–2×, and almost none at 2× or
+     more.
+   - Every policy still starts one to four battles a game at two or more times its strength, and loses them all. The
+     defeat penalty cut them the most (D5-2096: 1.11 against B5-2096's 3.63). In long1 that left the army at day 14
+     where it was (2026-11-30, the verdict at 2096).
+   - The army bonuses of A1, growth1, daily1 and econ1 roughly halved them against B5-2096, with no arm below D5's
+     rate.
+2. *The network is small.* `update-002117.pt` of long2-1's Ga has 74,345 parameters: a GRU of 64 units, a map
+   convolution of 16 channels, objects encoded in 16 features, a policy query of 32 and a linear value head on the 64
+   units. Neither X1 (a larger network) nor anything else was tried on it.
+3. *The machine was shared by four training stages of 24 slots each* on 16 cores (12 performance). The load average was
+   about 95, and at 14:28 the swap held 6.7 of its 8 GB. An arm's round took about 1.3 hours in long2-1, against the
+   three hours a stage of 12 rounds was estimated to take on its own (2026-12-04).
