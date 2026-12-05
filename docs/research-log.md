@@ -21080,3 +21080,70 @@ completed by every arm; each cell gives the arm, then its control.
 fifth to a third of the registered twelve. The step1 figures describe what a learning rate of 1e-2 did to these
 policies in their first updates. The gather1 figures say only that three updates of this bonus did not visibly move the
 gathering.
+
+### 2026-12-05 — long2-1 observed: both cells moved forward on "no hero at day 7" from 2108 to 2120, and no arm wins; long2-2 is not started. daily1 is closed by its rule (observed)
+
+**long2-1: what ran** (launched by chain2 through `stage.py`, source `src-long2-1` of commit `58cfb0e`). Training of
+Ba, Ga, Bb and Gb ended at 17:34:55 (`LAUNCHD-RUN-EXIT 0`; rounds 1–12, updates 2109–2120, seeds 2026130513–2026130524,
+replicate b 200 above). It was interrupted once, by the restart at 15:44, and resumed (entry above).
+
+- *Validity.* By the readout's checks every update is valid. Its two notes are the runs of the restart (Ba's update
+  2119 and Gb's 2118): each was played again, with the same games in 9 of 9 and 87 of 87 draws both attempts finished.
+- *Benchmark.* The follow-up evaluated each arm's update 2120 on the fixed plan (236 map-sides, the rules' guard, a line
+  every day, PPO off) from 17:35 to 18:00. No game failed. Evidence: `stages/long2-1/evals/nk-2026130201-*-2120`,
+  `analysis/gates_2120.txt`.
+
+| Policy | Wins / losses / cutoffs | Took a Nullkiller town | Recruited anything | At or above parity, day 7 / 14 / 28 | Nullkiller won before day 14 | No hero at day 7 |
+| --- | --- | --- | --- | --- | --- | --- |
+| B5-2096-x (reference) | 1 / 213 / 22 | 16 | 146 | 41 / 40 / 26 | 50 | 61 |
+| Ba-2120 | 0 / 214 / 22 | 7 | 118 | 50 / 59 / 35 | 45 | 23 |
+| Ga-2120 | 0 / 210 / 26 | 6 | 140 | 74 / 73 / 40 | 30 | 18 |
+| Bb-2120 | 0 / 211 / 25 | 3 | 126 | 55 / 67 / 38 | 35 | 16 |
+| Gb-2120 | 0 / 210 / 26 | 3 | 88 | 64 / 54 / 31 | 35 | 16 |
+| G1 asks for | | | at least 212 | | at most 24 | at most 12 |
+
+No arm meets a gate. G against B at 2120 (two same-seed pairs, reported and not judged): parity at day 14 62 / 61
+(p 1.0), Nullkiller won before day 14 34 / 49 (p 0.12), no hero at day 7 22 / 30 (p 0.33).
+
+**long2-1's step** (the long run's rule of 2026-12-04, read by hand with chain2's own `steps()`,
+`analysis/finalize/long2_1_step.py`; output `stages/long2-1/analysis/step_2120.{txt,json}` and
+`chain/after_growth1.status`). Each cell's two arms at 2120 against themselves at 2108, pooled (472 pairs of
+map-sides). Each cell: map-sides better / worse, p, arms in favour / against.
+
+| Cell | No hero at day 7 | At or above parity, day 14 | Nullkiller won before day 14 | Moved forward |
+| --- | --- | --- | --- | --- |
+| G (Ga, Gb) | 59 / 23, p 0.0001, 2 / 0: better | 68 / 45, p 0.038, 2 / 0 | 48 / 41, p 0.53, 2 / 0 | yes |
+| B (Ba, Bb) | 57 / 29, p 0.0034, 2 / 0: better | 63 / 60, p 0.86, 1 / 1 | 37 / 53, p 0.11, 0 / 2 | yes |
+
+- Both cells are better on no hero at day 7 and worse on nothing, so both moved forward.
+- By the rule the long run would go on to long2-2. It is not started, because the campaign is finalized (entry above).
+- Neither cell's arms meet G4.
+- No other gate is met either: no hero at day 7 is at 16 to 23 against G1's 12, and recruited anything at 88 to 140
+  against 212.
+
+**daily1's decision** (its rule of 2026-12-04, `pair_read.py daily1` now that its controls are evaluated at 2120: Da
+against long2-1's Ba, DLa against daily1c's La, Db against long2-1's Bb, DLb against daily1c's Lb). Output in
+`stages/daily1/analysis/pairs.json` and the files beside it.
+
+1. Validity. Round 1 of each arm is its control's round 1 in 100 of 100 games, so the four pairs are read as same-seed
+   pairs. The stage's own readout found no problem.
+2. Described, rounds 1–2 to 7–12, arm then control:
+   - heroes lost a seat: Da 14.2 → 10.7, Ba 14.3 → 13.8; DLa 17.6 → 10.5, La 19.0 → 11.9; Db 15.7 → 12.0, Bb
+     15.0 → 9.3; DLb 15.9 → 9.4, Lb 17.7 → 18.5;
+   - built a dwelling: DLa 0.79 → 0.84 against La 0.78 → 0.74; the other pairs about level;
+   - the growth bonus paid: 0.56 → 0.64, 0.57 → 0.67, 0.66 → 0.64 and 0.64 → 0.68.
+3. `Q` by the whole-army yardstick, each arm minus its control over rounds 7–12: −0.010, +0.123, −0.007 and +0.016 (mean
+   +0.030, two of four positive): no effect shown.
+4. The benchmark at 2120, the four pairs pooled (map-sides in favour / against, p, pairs in favour / against):
+   - no hero at day 7: 101 / 49, p 0.00003, pairs 2 / 2;
+   - at or above parity at day 14: 121 / 98, p 0.14, pairs 3 / 1;
+   - Nullkiller won before day 14: 95 / 78, p 0.22, pairs 3 / 1.
+
+   The arms' counts of no hero at day 7, beside their controls': Da 24 against 23, DLa 16 against 45, Db 21 against 16,
+   DLb 5 against 33. The pooled difference comes from the two pairs with the credit by game day; the two without it
+   point the other way. So the measure does not help by the rule, which asks for three of four pairs.
+5. *Decision:* closed. It helps on no primary measure, harms on none, and does not raise `Q`.
+
+- Described, not judged: DLb at 2120 meets two of G1's three counts, no hero at day 7 (5, at most 12) and Nullkiller
+  won before day 14 (23, at most 24). It recruits in 134 games, against G1's 212.
+- DLb is one arm of one stage. No policy of the campaign meets G1 as a whole.
