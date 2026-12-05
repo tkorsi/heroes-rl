@@ -20769,3 +20769,14 @@ control's:
   draws. No game on a generated start is decided in either.
 
 What these first updates do to the paid quantities and to the benchmark is for readings 3 and 4.
+
+**Reading 1 of gather1** (observed, `pair_read.py gather1 --round1`, at 11:52, once the four arms' update 2109 was
+written). Every arm's round 1 is its control's round 1 in 100 of 100 games (PBa with long2-1's Ba, PGa with Ga, PBb
+with Bb, PGb with Gb). The four pairs are read as same-seed pairs. Every arm's start record carries the bonus 0.05 and
+the limit 30.
+
+- *What round 1 paid* (described; the games are the controls' own). Pickups a seat: 5.6 (PBa), 6.3 (PGa), 7.2 (PBb),
+  4.1 (PGb). Bonus paid a seat: 0.29, 0.32, 0.39, 0.21, and 0.27 to 0.50 on the generated starts.
+- *The first updates* (update 2109, described). Approximate KL 0.0037, 0.00038, 0.00053 and 0.00046, against the
+  controls' 0.00099, 0.00041, 0.00072 and 0.00064. All took 20 optimizer steps. The value loss is 0.035, 0.232, 0.049
+  and 0.220, against 0.030, 0.209, 0.043 and 0.204.
