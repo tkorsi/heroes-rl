@@ -20341,3 +20341,80 @@ runs slower until daily1 and econ1 end.
 **Next.** daily1's and econ1's readings after their follow-ups (update 2120; for daily1, readings 2 and 3 can be read
 then; reading 4 waits for its controls' update 2120 in long2-1 and daily1c). The long run's first step, read by the
 chain after long2-1.
+
+### 2026-12-05 — A discount per game day: does credit over about three weeks let the update follow the daily payments? `disc1` (planned before launch)
+
+**What prompted it** (read-only, from logs, before econ1's last two rounds exist). econ1's training logs through update
+2117–2118 (9 or 10 rounds an arm). On the generated starts, each arm's median daily income of a trained seat at day 28 is
+1,000 in every round, the first included. The mean economy bonus paid stays at 0.41 to 0.58 a seat with no trend, and
+gold-mine captures stay below one a game (0.04 to 0.67). Nullkiller's median income at day 28 in the benchmark is
+4,631. A training game of Ea's (update 2118, a generated start) shows the pattern behind it. Red made 35,943
+decisions in 365 days. It lost 41 of its 43 battles with neutral stacks and with them 42 heroes, each hired again. Blue
+made 2,211. The update record of the same round: 5,776,152 decisions, approximate KL 0.00039 (the target is 0.02),
+clip fraction 0.0012. The value head explains 33% of the returns' variance overall and 4% up to day 14.
+
+**Hypothesis.** With `gae_lambda` 1 and no discount, a decision's advantage is every later reward of its game minus the
+value. On a generated map that is the rest of 365 days of payments and the outcome. A mine taken on day 5 pays about
+0.08 the next morning. It sits in the same return as some 30,000 later decisions' consequences, so the update's
+gradient is mostly noise, and Adam's steps stay small (KL 0.0004 a round). A discount per game day of 0.95 counts a
+reward 14 days later at 0.49, 28 days at 0.24 and 60 days at 0.05. The return then holds the next few weeks, and the
+early decisions keep most of the parity marks (from day 1: day 7 at 0.74, day 14 at 0.51, day 28 at 0.26). The
+hypothesis: with it, the update follows the daily payments, and the quantities they pay for rise faster per update.
+
+- Earlier evidence: in the round-1 table of the update experiments of 2026-11-26 (one map, outcome only), arm B,
+  `--day-discount 0.98`, moved the policy four times as far as its control (KL 1.3e-4 against 3.5e-5). The
+  recommendation then was not to use the discount. The target there was the day of a win on one map, which a discount
+  on losses and draws blurs. Here seven self-play games in eight end at day 365 with −1 for both seats, whatever they
+  did, and the signal is in the daily payments.
+- What it gives up: a loss or a win far ahead no longer reaches the early decisions (a loss 60 days ahead counts
+  0.05). The −1 of a draw at day 365 reaches only the last weeks, as a constant. The win discount 0.97 stays, so a
+  win counts `0.97^(T−1) × 0.95^(T−d)` at day `d`.
+
+**`disc1`** (`experiments/disc1.json`).
+
+- *Arms.* Four, each a control's arm with `--day-discount 0.95` and nothing else changed: the same parent, update
+  settings (one gradient norm), bonuses, seeds and common settings.
+
+  | Arm | Its control (same parent and job draws) | Bonuses |
+  | --- | --- | --- |
+  | Ka | long2-1's Ba (growth1b's Ba) | whole army (`--parity-bonus 0.5 --parity-scales 4400,5100,15500`) |
+  | KEa | econ1's Ea | whole army, growth (0.2, 1,000), economy (0.2, 0.2; 1,000, 1,000) |
+  | Kb | long2-1's Bb | as Ka |
+  | KEb | econ1's Eb | as KEa |
+
+  Parents: A1's Ba (Ka, KEa) and Bb (Kb, KEb) at update 2108. Seed base 2026130512, replicate b 200 above, 12 rounds of
+  100 games (updates 2109–2120). Runtime `claude-nk-econ-v1` for all four: it plays as `claude-nk-days-v1` (econcheck,
+  and econ1's reading 1, 100 of 100 games in each arm) and records the economy, which KEa and KEb are paid from and
+  Ka and Kb only log.
+- *Machine.* growth1b's pipeline defaults (24 slots, two updates at once), beside long2-1, daily1c and the last rounds
+  of daily1 and econ1. Estimate: 48 arm-updates and four evaluations, about 10 to 14 hours with the stages beside it.
+- *Readings, fixed now.* The arms beside their controls in one readout folder of links (as growth1's
+  `with_controls`): `training_readout.py` with `--parent-updates 2108 --yardstick 0.5:4400,5100,15500`.
+  1. Validity, as econ1's reading 1. Round 1 of each arm against its control's round 1, game by game, with
+     `same_games.py`: the same games are expected (the same weights and seeds; the discount changes no game before the
+     first update). The four pairs are read as same-seed pairs only if each arm has at least 95 of 100 games the same.
+     The start records carry `day_discount` 0.95; every update is valid by the readout's checks.
+  2. The mechanism, described: each arm's KL and clip fraction per update beside its control's, and their ratio over
+     the 12 updates. The value loss and the explained share are not comparable, since the targets are discounted.
+  3. `Q` by the whole-army yardstick, each arm minus its control over rounds 7–12, the four pairs (Ka:Ba, Kb:Bb,
+     KEa:Ea, KEb:Eb), by the readout's rule: raised if every pair is positive with a mean of at least 0.02.
+     Described beside it: heroes lost, neutral battles won and lost, never recruited, buildings and dwellings; for
+     KEa and KEb against Ea and Eb the economy bonus paid, the income and growth value at day 28 and the gold at day
+     112, and the rise of each from rounds 1–2 to 7–12.
+  4. The benchmark at 2120, as econ1's reading 4: the three primary measures (no hero at day 7, at or above
+     Nullkiller's army at day 14, Nullkiller won before day 14), each arm against its control, the four pairs pooled.
+     It helps on a measure if p < 0.017 in its favour and at least three of four pairs point that way. It harms if
+     p < 0.05 against it and at least three point that way. Reported, not judged: parity at days 7 and 28, recruited
+     anything, a Nullkiller town taken, wins, both sides' economy by day (`economy.py`) for the four arms and for
+     econ1's Ea and Eb.
+  5. *Decision.* Adopted if it helps on at least one primary measure and harms on none. Then disc1's arms are
+     trained on as a long run of their own (`stage.py extend`, 12 rounds a stage), read by long2's step rule and stop
+     rule, and every stage of the tree designed after it carries the discount. Not adopted, but `Q` raised with no
+     harm: 12 more rounds, and the benchmark at 2132 decides by the same rule. Otherwise it is closed, and readings 2
+     and 3 are read first.
+- *Not claimed in any case.* A larger KL is a larger step, not a better one. A larger army or economy in self-play is
+  not strength; strength is read from the benchmark only.
+- *Limits.* The controls are trained in two other stages, one of them on the other runtime; reading 1 checks the
+  pairing game by game for round 1, and the job draws stay the same. A pooled sign test counts a map-side once for
+  each pair it is in. One discount, one step size: if the discount changes the step's size and its direction, the
+  two are not told apart here.

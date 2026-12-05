@@ -881,7 +881,8 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
         further["seed_base"], further["rounds"], further["evaluate"], further["common"])
     assert {key for key, (bonus, _, _) in growths.items() if bonus} == {
         ("daily1", "Da"), ("daily1", "DLa"), ("daily1", "Db"), ("daily1", "DLb"), ("growthcheck", "GB"),
-        ("econ1", "Ea"), ("econ1", "ELa"), ("econ1", "Eb"), ("econ1", "ELb"), ("econcheck", "EC")}
+        ("econ1", "Ea"), ("econ1", "ELa"), ("econ1", "Eb"), ("econ1", "ELb"), ("econcheck", "EC"),
+        ("disc1", "KEa"), ("disc1", "KEb")}
     assert {growths[key] for key in growths if growths[key][0]} == {(0.2, 1000.0, True)}
     check = stage.read_spec(REPOSITORY / "experiments/growthcheck.json", artifacts, artifacts / "claude-curriculum")
     assert check["arms"][0]["parent"] == by_name["Ba"]["parent"] and check["arms"][0]["settings"] == daily["arms"][0]["settings"]
@@ -909,5 +910,27 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert probe["common"] == check["common"].replace(old, new) and probe["vcmi"] == check["vcmi"].replace(old, new)
     assert probe["arms"][0]["settings"] == check["arms"][0]["settings"] + " --economy-bonus 0.2,0.2 --economy-scales 1000,1000"
     assert {key for key, (bonus, _, _) in economies.items() if bonus} == {
-        ("econ1", "Ea"), ("econ1", "ELa"), ("econ1", "Eb"), ("econ1", "ELb"), ("econcheck", "EC")}
+        ("econ1", "Ea"), ("econ1", "ELa"), ("econ1", "Eb"), ("econ1", "ELb"), ("econcheck", "EC"),
+        ("disc1", "KEa"), ("disc1", "KEb")}
     assert {economies[key] for key in economies if economies[key][0]} == {((0.2, 0.2), (1000.0, 1000.0), True)}
+    # disc1 is each control's arm with a discount per game day and nothing else changed: Ka and Kb growth1b's Ba
+    # and Bb (as long2-1 trains them), KEa and KEb econ1's Ea and Eb, with the same parents and seeds, so that each
+    # plays its control's job draws; all on the runtime that records the economy. Only its arms are discounted.
+    import dataclasses
+    discounted = stage.read_spec(REPOSITORY / "experiments/disc1.json", artifacts, artifacts / "claude-curriculum")
+    sources = {"Ka": ("growth1b", by_name["Ba"]), "KEa": ("econ1", econ["arms"][0]),
+                "Kb": ("growth1b", by_name["Bb"]), "KEb": ("econ1", econ["arms"][2])}
+    assert [arm["name"] for arm in discounted["arms"]] == list(sources)
+    for arm in discounted["arms"]:
+        origin, control = sources[arm["name"]]
+        assert (control["name"], updates[("disc1", arm["name"])].day_discount) == (
+            {"Ka": "Ba", "KEa": "Ea", "Kb": "Bb", "KEb": "Eb"}[arm["name"]], 0.95)
+        assert updates[("disc1", arm["name"])] == dataclasses.replace(updates[(origin, control["name"])], day_discount=0.95)
+        assert plans[("disc1", arm["name"])] == type(base)(**{**plans[(origin, control["name"])].__dict__, "decay": 0.95})
+        assert (arm["parent"], arm.get("seed_offset", 0)) == (control["parent"], control.get("seed_offset", 0))
+        assert arm["settings"] == control["settings"] + " --day-discount 0.95"
+    assert (discounted["seed_base"], discounted["rounds"], discounted["evaluate"], discounted["readout"]) == (
+        econ["seed_base"], econ["rounds"], econ["evaluate"], econ["readout"])
+    assert discounted["common"] == econ["common"] and discounted["vcmi"] == econ["vcmi"]
+    assert {key for key, ppo in updates.items() if ppo.day_discount != 1} == {
+        ("disc1", "Ka"), ("disc1", "KEa"), ("disc1", "Kb"), ("disc1", "KEb")}
