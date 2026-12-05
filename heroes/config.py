@@ -121,6 +121,12 @@ class Config:
     # Self-play only; 0, the default, leaves the rewards as they are.
     defeat_penalty: float = 0.0
     defeat_limit: int | None = 4  # the battles of a game that cost it; None: every one (journal, 2026-12-03)
+    # With ``gathering_bonus`` above 0, each neutral resource pile and treasure chest a trained seat's heroes visit, and
+    # each mine they take from no one or from the opponent, pays that much, a mine twice as much, for the first
+    # ``gathering_limit`` of a game (None: every one), from the seat's own event tally (heroes.gathering; journal,
+    # 2026-12-05). Self-play only; 0, the default, leaves the rewards as they are.
+    gathering_bonus: float = 0.0
+    gathering_limit: int | None = 30
     # With ``growth_bonus`` above 0, each trained seat is paid the change of ``growth_bonus × ln(1 + its whole army /
     # growth_scale)`` from each day to the next (heroes.growth; journal, 2026-12-04). It needs ``day_lines``.
     # 0, the default, leaves the rewards as they are.

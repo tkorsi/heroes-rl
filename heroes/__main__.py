@@ -75,6 +75,18 @@ def _config(arguments):
             changes["defeat_limit"] = arguments.defeat_limit or None
     elif getattr(arguments, "defeat_limit", None) is not None:
         raise ValueError("--defeat-limit goes with --defeat-penalty")
+    if getattr(arguments, "gathering_bonus", None) is not None:
+        if not (math.isfinite(arguments.gathering_bonus) and arguments.gathering_bonus > 0):
+            raise ValueError("--gathering-bonus takes a positive weight")
+        if getattr(arguments, "opponent", None) is not None:
+            raise ValueError("--gathering-bonus is for self-play")
+        changes["gathering_bonus"] = arguments.gathering_bonus
+        if getattr(arguments, "gathering_limit", None) is not None:
+            if arguments.gathering_limit < 0:
+                raise ValueError("--gathering-limit takes a number of pickups, or 0 for every one")
+            changes["gathering_limit"] = arguments.gathering_limit or None
+    elif getattr(arguments, "gathering_limit", None) is not None:
+        raise ValueError("--gathering-limit goes with --gathering-bonus")
     if getattr(arguments, "growth_bonus", None) is not None:
         scale = getattr(arguments, "growth_scale", None)
         scale = config.growth_scale if scale is None else scale
@@ -303,6 +315,14 @@ def main(argv=None):
             command.add_argument("--defeat-limit", type=int,
                                  help="with --defeat-penalty: how many of a game's lost battles cost it (default 4); "
                                       "0: every one")
+            command.add_argument("--gathering-bonus", type=float,
+                                 help="self-play: each neutral resource pile and treasure chest a trained seat's "
+                                      "heroes visit, and each mine they take from no one or the opponent, pays this "
+                                      "much, a mine twice as much, at the seat's first decision of a later day "
+                                      "(heroes.gathering)")
+            command.add_argument("--gathering-limit", type=int,
+                                 help="with --gathering-bonus: how many of a game's pickups pay (default 30); "
+                                      "0: every one")
             command.add_argument("--growth-bonus", type=float,
                                  help="self-play: each trained seat is paid the change of this times ln(1 + its own "
                                       "whole army / --growth-scale) from each day to the next, at its first decision "
@@ -343,7 +363,8 @@ def main(argv=None):
                      "positive weight with one positive army in --parity-scales for each bonus day (three, or those "
                      "of --parity-days, which are ascending), --parity-weights in its place one weight of zero or "
                      "more for each bonus day, and --defeat-penalty a positive weight, in self-play, "
-                     "with --defeat-limit from 0")
+                     "with --defeat-limit from 0, and --gathering-bonus a positive weight, in self-play, with "
+                     "--gathering-limit from 0")
     if arguments.command == "train" and arguments.games < 1:
         parser.error("games must be positive")
     if config.workers < 1 or (config.games_per_update is not None and config.games_per_update < 1):

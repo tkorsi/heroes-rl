@@ -19,7 +19,10 @@ about the economy: the mean daily bonus for army growth a seat was paid (``heroe
 share of seats that built a creature dwelling, the mean number of buildings a seat built, and, from logs of an engine
 that records the economy (``economy_marks``, ``heroes.economy``), the mean economy bonus paid (only arms paid it),
 the mean daily income in gold and weekly growth value at the start of day 28, and the mean gold held at the start of
-day 112.
+day 112. A fourth is about what the heroes gathered, from the tallies' visit counts: the mean number of neutral
+resource piles and treasure chests a seat's heroes visited, of visits to mines no one or the opponent owned, and the
+share of seats that picked up a pile by day 7; and the mean gathering bonus paid (``heroes.gathering``; only arms paid
+it).
 
 Arms that are paid on different days or by different scales cannot be compared by what they were paid. With
 ``--yardstick WEIGHT:SCALE7,SCALE14,SCALE28`` ``Q`` is instead computed for every arm from the logged armies: the
@@ -55,7 +58,8 @@ SEATS = ("red", "blue")
 DAYS = ("7", "14", "28")
 COLUMNS = ("Q", "army7", "army14", "army28", "field7", "field14", "field28", "heroes_lost", "fights", "fights_lost",
            "never_recruited", "decided", "day_limit", "days", "saw_town", "kl", "explained", "policy_step", "growth",
-           "dwelling", "buildings", "economy", "income28", "growth28", "gold112")
+           "dwelling", "buildings", "economy", "income28", "growth28", "gold112", "piles", "mines", "pile7",
+           "gathering")
 
 
 def load(path):
@@ -131,7 +135,7 @@ def round_metrics(games, update, prefix, yardstick=None, limit=None):
     admitted = [game for game in games if game.get("status") != "failed"]
     chosen = [game for game in admitted if (game.get("start") or "").startswith(prefix)]
     bonuses, armies, fields, seats, grown = [], {day: [] for day in DAYS}, {day: [] for day in DAYS}, [], []
-    developed, incomes, growths, golds = [], [], [], []
+    developed, incomes, growths, golds, gathered = [], [], [], [], []
     for game in chosen:
         for seat in SEATS:
             paid = (game.get("parity_bonuses") or {}).get(seat)
@@ -157,6 +161,9 @@ def round_metrics(games, update, prefix, yardstick=None, limit=None):
             paid_economy = ((game.get("economy") or {}).get(seat) or {}).get("paid")
             if paid_economy is not None:
                 developed.append(float(paid_economy))
+            paid_gathering = ((game.get("gathering") or {}).get(seat) or {}).get("bonus")
+            if paid_gathering is not None:
+                gathered.append(float(paid_gathering))
             marks = ((game.get("economy_marks") or {}).get(seat) or {})
             if marks.get("28") is not None:  # [income, growth value, gold, buildings]
                 incomes.append(marks["28"][0])
@@ -183,6 +190,12 @@ def round_metrics(games, update, prefix, yardstick=None, limit=None):
         "dwelling": mean(any(".dwelling" in name for name in seat.get("built") or {}) for seat in seats),
         "buildings": mean(sum((seat.get("built") or {}).values()) for seat in seats),
         "economy": mean(developed), "income28": mean(incomes), "growth28": mean(growths), "gold112": mean(golds),
+        "piles": mean(sum((seat.get("visits") or {}).get(kind, 0)
+                          for kind in ("resource:neutral", "treasure_chest:neutral")) for seat in seats),
+        "mines": mean(sum((seat.get("visits") or {}).get(kind, 0) for kind in ("mine:neutral", "mine:opponent"))
+                      for seat in seats),
+        "pile7": mean((seat.get("first_visit_day") or {}).get("resource:neutral", 366) <= 7 for seat in seats),
+        "gathering": mean(gathered),
     }
     if update:
         row.update(kl=update.get("approximate_kl"), steps=update.get("optimizer_steps"),
@@ -397,6 +410,10 @@ def main(arguments=None):
             print(f"  {r:5d} {show(row['growth'], '12.3f')} {show(row['dwelling'], '17.1%')} {show(row['buildings'], '10.2f')} "
                   f"{show(row['economy'], '13.3f')} {show(row['income28'], '10.0f')} {show(row['growth28'], '10.0f')} "
                   f"{show(row['gold112'], '9.0f')}")
+        print("  round  piles and chests  mine visits  a pile by day 7  gathering paid")
+        for r, row in rows.items():
+            print(f"  {r:5d} {show(row['piles'], '17.2f')} {show(row['mines'], '12.2f')} {show(row['pile7'], '16.1%')} "
+                  f"{show(row['gathering'], '15.3f')}")
         a, b = over(rows, early, "Q"), over(rows, late, "Q")
         print(f"  Q over rounds {options.early}: {show(a, '.3f')}; over rounds {options.late}: {show(b, '.3f')}; rise "
               f"{show(None if a is None or b is None else b - a, '+.3f')}")

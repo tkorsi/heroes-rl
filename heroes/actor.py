@@ -53,6 +53,7 @@ class Game:
     parity: dict | None = None  # with the engine's battle record: each seat's start-of-day armies (heroes.parity)
     field: dict | None = None  # the same for the field armies alone: the heroes', without the garrisons
     defeats: dict | None = None  # with the defeat penalty: each trained seat's neutral battles lost and penalty sum
+    gathering: dict | None = None  # with the gathering bonus: each trained seat's pickups and what they paid
     growth: dict | None = None  # with the growth bonus: what each trained seat was paid (heroes.growth.bonuses)
     economy: dict | None = None  # with the economy bonus: what each trained seat was paid (heroes.economy.bonuses)
     # With an engine that records the economy: each seat's income, growth value, gold and buildings on the marked days
@@ -283,7 +284,7 @@ def compact_recipe(trajectory):
 
 
 def play(env, model, job, directory, *, guard, on_progress=None, both_seats=False, record=False, parity=None,
-         defeat_penalty=0.0, defeat_limit=4, growth=None, economy=None):
+         defeat_penalty=0.0, defeat_limit=4, growth=None, economy=None, gathering=0.0, gathering_limit=30):
     """Play one game to its end and return it with the learner's trajectory (see ``_play`` for the rest).
 
     A job with a day limit of its own is played under that limit and the
@@ -296,6 +297,9 @@ def play(env, model, job, directory, *, guard, on_progress=None, both_seats=Fals
 
     With ``defeat_penalty`` above 0 each trained seat's trajectory gets its penalties for the neutral battles it lost
     (``heroes.defeats``), from the game's own tallies: for the first ``defeat_limit`` of them, or all with None.
+
+    With ``gathering`` above 0 each trained seat's trajectory gets its payments for the piles, chests and mines its
+    heroes gathered (``heroes.gathering``), from the same tallies: for the first ``gathering_limit``, or all with None.
 
     ``growth`` is ``(weight, scale)`` for the daily bonus on army growth (``heroes.growth``), when the engine records
     a line every day: each trained seat's trajectory gets its payments, and ``game.growth`` their summaries.
@@ -322,6 +326,8 @@ def play(env, model, job, directory, *, guard, on_progress=None, both_seats=Fals
         _add_parity(game, directory, parity if isinstance(parity, Plan) else Plan(*parity))
     if defeat_penalty:
         _add_defeats(game, defeat_penalty, defeat_limit)
+    if gathering:
+        _add_gathering(game, gathering, gathering_limit)
     if growth is not None and growth[0]:
         _add_growth(game, directory, *growth)
     if parity is not None or economy is not None:
@@ -377,6 +383,23 @@ def _add_defeats(game, weight, limit=4):
         game.defeats[COLORS[player]] = {"lost": sum(1 for battle in battles if battle[2] == "lost"),
                                         "penalized": len(trajectory.penalties),
                                         "penalty": round(sum(value for _, value in trajectory.penalties), 6)}
+
+
+def _add_gathering(game, weight, limit=30):
+    """Each trained seat's payments for what its heroes gathered into its trajectory, and into ``game.gathering`` per
+    seat its pickups, how many of them were paid and the payments' sum. Without tallies, ``game.gathering`` stays None
+    and nothing is paid."""
+    from . import gathering
+    if game.mechanics is None or game.job.learner is None:
+        return
+    game.gathering = {}
+    for player, trajectory in ((game.job.learner, game.trajectory), (1 - game.job.learner, game.other)):
+        if trajectory is None:
+            continue
+        pickups = game.mechanics[player].get("pickups") or ()
+        trajectory.gathering = gathering.bonuses(trajectory.days, pickups, weight, limit)
+        game.gathering[COLORS[player]] = {"pickups": len(pickups), "paid": len(trajectory.gathering),
+                                          "bonus": round(sum(value for _, value in trajectory.gathering), 6)}
 
 
 def _add_parity(game, directory, plan):

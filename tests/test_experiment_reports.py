@@ -810,7 +810,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     seen = []
     monkeypatch.setattr(heroes.train, "train", lambda config, games, **options: seen.append((config, games, options)))
     artifacts = tmp_path / "artifacts"
-    plans, trunks, aparts, updates, growths, economies = {}, {}, {}, {}, {}, {}
+    plans, trunks, aparts, updates, growths, economies, gatherings = {}, {}, {}, {}, {}, {}, {}
     for path in sorted((REPOSITORY / "experiments").glob("*.json")):
         spec = stage.read_spec(path, artifacts, artifacts / "claude-curriculum")
         for arm in spec["arms"]:
@@ -823,6 +823,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
             updates[(spec["name"], arm["name"])] = config.ppo
             growths[(spec["name"], arm["name"])] = (config.growth_bonus, config.growth_scale, config.day_lines)
             economies[(spec["name"], arm["name"])] = (config.economy_bonus, config.economy_scales, config.engine().economy)
+            gatherings[(spec["name"], arm["name"])] = (config.gathering_bonus, config.gathering_limit)
             assert config.battle_record and config.parity_plan().day_weights()
     later, field, base = plans[("growth1", "GLa")], plans[("growth1", "Fb")], plans[("signal1", "Ba")]
     assert (base.measure, base.days, base.day_weights(), base.complete, base.every_day) == (
@@ -844,8 +845,9 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     # The value head is clipped apart from the policy in growth1's arms (and in the arms that train growth1's rule
     # on); A1's arms and growth1t's keep one norm.
     assert {name for (name, arm), apart in aparts.items() if apart and not name.startswith("plancheck")} == {
-        "growth1", "growth1b", "step1"}
+        "growth1", "growth1b", "step1", "gather1"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "step1"} == {"SGa", "SGb"}
+    assert {arm for (name, arm), apart in aparts.items() if apart and name == "gather1"} == {"PGa", "PGb"}
     assert all(aparts[("growth1", arm)] for name, arm in aparts if name == "growth1")
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "plancheck3"} == {"PFs", "PNs", "PFu", "PNu"}
     assert (trunks[("plancheck3", "PNt")], trunks[("plancheck3", "PNu")], trunks[("plancheck3", "PNs")]) == (1.0, 1.0, 0.0)
@@ -955,3 +957,20 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert stepped["common"] == further["common"].replace(old, new) and stepped["vcmi"] == further["vcmi"].replace(old, new)
     assert stepped["contrasts"] == {}  # the controls train in long2-1; pair_read.py reads the pairs
     assert {key for key, ppo in updates.items() if ppo.learning_rate == 1e-2} == {("step1", arm) for arm in steps}
+    # gather1 is the same four controls' arms with the bonus for what the heroes gather and nothing else changed: the
+    # same parents, update, bonus plans and seeds, on the runtime that records the economy. Only its arms are paid.
+    gathered = stage.read_spec(REPOSITORY / "experiments/gather1.json", artifacts, artifacts / "claude-curriculum")
+    pickers = {"PBa": "Ba", "PGa": "Ga", "PBb": "Bb", "PGb": "Gb"}
+    assert [arm["name"] for arm in gathered["arms"]] == list(pickers)
+    for arm in gathered["arms"]:
+        control = by_name[pickers[arm["name"]]]
+        assert updates[("gather1", arm["name"])] == updates[("growth1b", control["name"])]
+        assert plans[("gather1", arm["name"])] == plans[("growth1b", control["name"])]
+        assert (arm["parent"], arm.get("seed_offset", 0)) == (control["parent"], control.get("seed_offset", 0))
+        assert arm["settings"] == control["settings"] + " --gathering-bonus 0.05"
+    assert (gathered["seed_base"], gathered["rounds"], gathered["evaluate"], gathered["readout"]) == (
+        stepped["seed_base"], stepped["rounds"], stepped["evaluate"], stepped["readout"])
+    assert gathered["common"] == stepped["common"] and gathered["vcmi"] == stepped["vcmi"]
+    assert gathered["contrasts"] == {}  # the controls train in long2-1; pair_read.py reads the pairs
+    assert {key: value for key, value in gatherings.items() if value[0]} == {
+        ("gather1", arm): (0.05, 30) for arm in pickers}

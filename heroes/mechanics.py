@@ -18,7 +18,7 @@ NAMES = {
     91: "sign", 95: "tavern", 98: "town", 100: "learning_stone", 101: "treasure_chest", 109: "water_wheel",
     112: "windmill", 113: "witch_hut",
 }
-HERO, MINE, MONSTER, RESOURCE, TOWN = 34, 53, 54, 79, 98
+HERO, MINE, MONSTER, RESOURCE, TOWN, TREASURE_CHEST = 34, 53, 54, 79, 98, 101
 LOGGED_ACTIONS = frozenset({"construct", "recruit", "hire_hero"})
 # Army actions whose engine results are kept (``protocol.Producer.army_log``), so that ``army_tally`` counts what was
 # actually recruited and moved, not what was asked for.
@@ -61,9 +61,15 @@ def tally(log, enemy_town_seen=None, captures_seen=(), won_day=None):
     (``captures_seen``). Beating the hero who stands in a town's gate takes the town without a visit to it, and a
     game can end on that; a seat that won the game (``won_day``) took its enemy's town by then, so
     ``enemy_town_taken_day`` is the first capture seen, else the day of the win.
+
+    ``pickups`` lists ``[day, object kind, owner]`` for each neutral resource pile and treasure chest the seat's heroes
+    visited and each mine they visited while no one or the opponent owned it, unless the seat then attacked in a
+    battle credited to that visit and lost it (``heroes.gathering``).
     """
     visits, battles, built, recruited, events = Counter(), Counter(), Counter(), Counter(), Counter()
     captures, neutral_wins, neutral = [], [], []  # neutral: [day, creature id, result] of each battle with a stack
+    pickups = []  # [day, object kind, owner] of each pile or chest picked up and each mine taken
+    contested = None  # the index in ``pickups`` of the latest visit's pickup, while a battle for it can still be lost
     first = {}  # the first day of each kind of visit
     target = None  # (day, kind) of the latest visit no battle has used
     siege = None  # day of an unresolved visit to an opponent's town
@@ -98,15 +104,25 @@ def tally(log, enemy_town_seen=None, captures_seen=(), won_day=None):
             target = (day, item.object_kind, item.owner, item.object_subtype)
             if item.object_kind == TOWN and item.owner == "opponent":
                 siege = day
+            contested = None
+            if ((item.object_kind in (RESOURCE, TREASURE_CHEST) and item.owner == "neutral")
+                    or (item.object_kind == MINE and item.owner in ("neutral", "opponent"))):
+                pickups.append([day, item.object_kind, item.owner])
+                contested = len(pickups) - 1
         elif kind == "battle_start":
             if target is not None and target[0] == day:
                 fighting = f"{name(target[1])}:{target[2]}"
                 creature = target[3] if target[1] == MONSTER else None
+                if item.side != "attacker":  # attacked after a pickup: what was gathered stays gathered
+                    contested = None
             else:
-                fighting, creature = "defended", None
+                fighting, creature, contested = "defended", None, None
             target = None
         elif kind == "battle_complete":
             result = "won" if item.won is True else "lost" if item.won is False else "unknown"
+            if contested is not None and item.won is False:  # the guards of what was visited kept it
+                del pickups[contested]
+            contested = None
             battles[f"{fighting or 'unknown'}:{result}"] += 1
             if fighting == "monster:neutral":
                 neutral.append([day, creature, result])
@@ -127,7 +143,7 @@ def tally(log, enemy_town_seen=None, captures_seen=(), won_day=None):
             "battles": dict(sorted(battles.items())), "enemy_town_captures": captures, "won_day": won_day,
             "enemy_town_taken_day": captures[0] if captures else won_day,
             "enemy_town_seen_day": enemy_town_seen, "neutral_battles_won_days": neutral_wins, "neutral_battles": neutral,
-            "built": dict(sorted(built.items())), "recruited": dict(sorted(recruited.items())),
+            "pickups": pickups, "built": dict(sorted(built.items())), "recruited": dict(sorted(recruited.items())),
             "events": dict(sorted(events.items()))}
 
 

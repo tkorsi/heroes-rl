@@ -33,6 +33,10 @@ The script is the JSON in ``FAKE_VCMI``:
            seat is shown it (default false)
   defeats  true with events: blue's hero also attacks a neutral stack on day 1
            and loses, and red's on day 3 (default false)
+  pickups  true with events: red's hero picks up a resource pile and opens a
+           treasure chest on day 1 and takes a neutral mine on day 2; blue's
+           hero visits a guarded neutral mine on day 1 and loses its battle,
+           and on day 2 visits its own mine and picks up a pile (default false)
   economy  true for day lines that carry both players' economy, as the
            plugin of claude-nk-econ-v1 writes it: red's daily income 500 + 50
            gold a day, blue's 750 + 50, both with 2 wood a day from day 5; a
@@ -105,6 +109,7 @@ TILES = SIDE and tuple(c.Tile((x, y, 0), 1 + (x * 7 + y * 3) % 5, int((x + 2 * y
 EVENTS = SCRIPT.get("events", False)
 CAPTURED = SCRIPT.get("captured", False)
 DEFEATS = SCRIPT.get("defeats", False)
+PICKUPS = SCRIPT.get("pickups", False)
 BATTLES = os.environ.get("EXPLORER_RL_BATTLE_RECORD") == "1"
 DAY_LINES = os.environ.get("EXPLORER_RL_DAY_LINES") == "1"  # the record's day line every day, not on three days
 ECONOMY = SCRIPT.get("economy", False)  # day lines with both players' economy, as claude-nk-econ-v1 writes them
@@ -270,6 +275,18 @@ def scripted_events(day, player):
     if DEFEATS and (player, day) in ((1, 1), (0, 3)):  # a neutral stack the seat's hero attacks and loses to
         found += [c.VisibleEvent("visit", subject="stack", object_kind=54, object_subtype=7, owner="neutral"),
                   c.VisibleEvent("battle_start", side="attacker"), c.VisibleEvent("battle_complete", won=False)]
+    if PICKUPS:
+        def visit(subject, kind, owner, subtype=0):
+            return c.VisibleEvent("visit", subject=subject, object_kind=kind, object_subtype=subtype, owner=owner)
+        if (player, day) == (0, 1):
+            found += [visit("pile-ore", 79, "neutral", 2), visit("chest", 101, "neutral")]
+        elif (player, day) == (0, 2):
+            found = [visit("sawmill", 53, "neutral")] + found
+        elif (player, day) == (1, 1):
+            found += [visit("ore-pit", 53, "neutral", 2), c.VisibleEvent("battle_start", side="attacker"),
+                      c.VisibleEvent("battle_complete", won=False)]
+        elif (player, day) == (1, 2):
+            found += [visit("own-mine", 53, "self"), visit("pile-wood", 79, "neutral")]
     return found
 
 

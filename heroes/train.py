@@ -124,6 +124,7 @@ def _play_job(env, model, job, config, report):
                             both_seats=config.both_seats, record=record,
                             parity=config.parity_plan(),
                             defeat_penalty=config.defeat_penalty, defeat_limit=config.defeat_limit,
+                            gathering=config.gathering_bonus, gathering_limit=config.gathering_limit,
                             growth=(config.growth_bonus, config.growth_scale) if config.growth_bonus else None,
                             economy=((tuple(config.economy_bonus), tuple(config.economy_scales))
                                      if config.economy_bonus else None))
@@ -595,6 +596,7 @@ class Batch:
                                            if game.gold_mine_captures is not None else None),
                        **({} if game.mechanics is None else {"mechanics": dict(zip(COLORS, game.mechanics))}),
                        **({} if not self.config.defeat_penalty else {"defeats": game.defeats}),
+                       **({} if not self.config.gathering_bonus else {"gathering": game.gathering}),
                        **({} if not self.config.growth_bonus else {"growth": game.growth}),
                        **({} if not self.config.economy_bonus else {"economy": game.economy}),
                        **({} if game.economy_marks is None else {"economy_marks": game.economy_marks}),
@@ -766,6 +768,7 @@ def _train(config, games, update_policy, fresh, out, seed=None):
               parity_complete_decay=config.ppo.day_discount * config.ppo.day_lambda,
               parity_measure=config.parity_measure, parity_weights=list(config.parity_weights),
               defeat_penalty=config.defeat_penalty, defeat_limit=config.defeat_limit,
+              gathering_bonus=config.gathering_bonus, gathering_limit=config.gathering_limit,
               growth_bonus=config.growth_bonus, growth_scale=config.growth_scale,
               economy_bonus=list(config.economy_bonus), economy_scales=list(config.economy_scales),
               **({} if starts is None else {"starts": starts.shares(), "starts_file": str(config.starts)}))

@@ -20579,3 +20579,120 @@ updates have a larger KL than their controls' where the value loss is largest (K
 0.0007; value loss 0.17–0.25 at the first update, against 0.03–0.13), and from the third on the same range as the
 controls' (0.00036–0.00068 against 0.00045–0.0028). So far the discount does not enlarge the step once the value head
 has followed the discounted returns; whether it changes the step's direction is what readings 3 and 4 decide.
+
+### 2026-12-05 — The policy's heroes barely move: in the first week they take no step on most days and gather little, and most first dwellings are never built; a bonus for what the heroes gather, `gather1` (observed, read-only; implemented and tested; planned before launch)
+
+**Question.** econ1 is closed, and in the benchmark the policy recruits in about half of the games (G1 asks for 212 of
+236). What stops the first dwelling, which recruiting needs: too little wood and ore, or the policy's choice?
+
+**Read** (read-only; the scripts and their outputs are in `claude-curriculum/analysis/diag-2026-12-05/`).
+
+- *The benchmark* (econ1's Ea and ELb at 2120, 236 map-sides each; `dwelling.py`, `start_res.py`, `moves.py`):
+  - Stocks on day 1: 163 of 236 map-sides start the policy with 5 wood and 5 ore, the other 73 with 10 to 15 of each
+    (a random starting bonus). Nullkiller's starts are the same (5 and 5 in 163).
+  - A first dwelling (a growth value above 0 at the start of a day) by day 14: 86 of 236 in both arms, on day 5 at the
+    median. Of the 150 without one, wood or ore reached 10 at the start of some day by day 14 in 36 (Ea) and 31 (ELb);
+    in the other 114 and 119 both stayed below 10 at the start of every day. The day before a first dwelling the
+    seat mostly held 10 ore or more.
+  - Movement: on each of days 1 to 7 the policy's heroes take no step in 155 to 191 of the 236 games (Ea; ELb 167 to
+    191). The tiles stepped in the whole first week: median 8 (quartiles 3 and 15; ELb 7, 2 and 13). The heroes first
+    step after day 7, or never, in 36 games (ELb 45).
+  - Visits in days 1 to 7 (Ea): its own town 1,384 times, resource piles 236 (89 games none, 82 one, 65 two or more;
+    165 of the 236 piles wood or ore), neutral stacks 89, treasure chests 19, mines 2 (ELb: 1,430, 236, 80, 13, 3).
+  - Nullkiller holds a sawmill and an ore pit by day 7 in 223 of 233 games (entry of 2026-12-04).
+- *A generated training map* (seed 2026129001, `startzone.py`): three ore piles and a wood pile lie 3 tiles from
+  blue's town and an ore pit next to it, a sawmill 6 tiles away; red's ore pit is 5 tiles away, ore piles 5 to 6,
+  wood piles 6 to 7, a sawmill 8. The nearest neutral stacks stand 5 to 6 tiles from the towns, none at these piles.
+  The map has 34 resource piles (5 of them random) and 13 mines.
+- *Training* (long2-1's Ba and Ga, updates 2109 to 2113, 1,000 seats each, all starts; `train_visits.py`): in a
+  365-day game a seat's heroes visit 4.5 and 4.7 resource piles, 0.44 treasure chests and 0.32 and 0.14 mines. Half
+  the seats pick up a pile by day 7 (51%, 53%), and 1.4% and 0.2% visit a mine by then. A first-level dwelling is
+  built at some point of the year by 74% and 76%, and 85% and 87% recruit something. On the generated starts alone
+  (Ba, rounds 1 to 6, the new table of `training_readout.py`): 6.5 to 7.1 piles and chests a seat, a pile by day 7 in
+  61% to 72%.
+- *The move action.* A hero may be moved to any revealed tile of its level; the guard does not consult whether a
+  tile can be reached (`guard.py`). A pile is one of several hundred choices.
+- *Where the decisions go* (an estimate from the action kinds of the saved batch of D5L at 2096 under the rules, 100
+  games, `sessions.py` and `decision_kinds.py`): 60% of the decisions fall in visits to a hero or a town that take no
+  productive action (hero screens 360,564 visits, median 4 decisions; towns 57,718, median 10; town visits that build,
+  recruit or move troops 9,354, median 28). Moves are 1.4% of the decisions, recruits 0.7%, constructions 0.04%.
+
+**Reading.**
+
+- In most benchmark games without a first dwelling, the seat never starts a day of the first two weeks with 10 wood or
+  10 ore, and the day before a first dwelling it mostly holds 10 ore or more.
+- The wood and ore lie a few tiles from the town, and Nullkiller takes them in nearly every game. The policy's heroes
+  stand still on most days of the first week and pick up one pile in a typical game.
+- The economy bonus paid for mines, which the heroes reached in 2 or 3 of 236 benchmark games in the first week; it
+  was almost never paid early. Nothing pays a seat for a pile: a pile is worth something to the policy only through a
+  dwelling built days later and the army bonuses after that.
+- *Not claimed.* That the stillness is the only cause. The build order (a citadel, a tavern and a marketplace come
+  first, entry of 2026-12-04) and the neutral battles lost two for one also spend what the seat has, and in many games
+  the policy picks up wood or ore and still builds no dwelling.
+
+**Set aside: a cost for visits that change nothing.** The 60% above would make games and updates cheaper if the policy
+stopped making them, and a cost on each decision of such a visit, credited within the visit, was designed. It does not
+touch what stops the first dwelling, and a cost on opening a town risks fewer recruits. It is not implemented.
+
+**The bonus** (implemented in the commit that adds this entry). `--gathering-bonus W` (`heroes/gathering.py`): each
+neutral resource pile and treasure chest a trained seat's heroes visit, and each mine they visit while no one or the
+opponent owns it, pays W, a mine 2W, for the first 30 of a game (`--gathering-limit`). As with the defeat penalty, a
+payment goes to the seat's first decision on a later day. A visit after which the seat attacked in a battle credited to
+it and lost is not paid. Each seat's tally (`heroes.mechanics`) now lists its pickups by day, and the log keeps each
+game's pickups and payments per seat. `training_readout.py` gains a table of what the heroes gathered (piles and chests,
+mine visits, a pile by day 7, the bonus paid), read from the visit counts that older logs have too. Tests:
+`tests/test_gathering.py` (5: the tally, the payments, the rewards, both environments, the log and refused settings),
+a script for the test engine (`pickups`), and the specification test for gather1; the suite passes (230 tests).
+
+- *Why 0.05.* A control seat now gathers 5 to 7 pickups a game, about 0.3 at this weight. Twenty would pay 1.0, the
+  size of the outcome; the limit holds a game's pay at 1.5 for piles and chests. A mine pays twice: its first week
+  yields about what two piles hold.
+- It pays for resources gathered, an economic result, and not for a move (README: we design the reward and let the
+  policy work out how to earn it).
+
+**Hypothesis.** With a payment for each pile, chest and mine, the heroes move in the first week and gather. With more
+wood and ore more first dwellings are built and more seats recruit, and the army bonuses follow. The risk: heroes that
+move meet neutral stacks, and more battles are lost and more heroes with them (G1's count of no hero at day 7).
+
+**`gather1`** (`experiments/gather1.json`).
+
+- *Arms.* Four, each a control's arm with `--gathering-bonus 0.05` and nothing else changed: the same parent state,
+  bonus, update settings, seeds and common settings.
+
+  | Arm | Its control (same parent and job draws) | Bonus |
+  | --- | --- | --- |
+  | PBa | long2-1's Ba (growth1b's Ba; parent A1's Ba at 2108) | whole army at days 7, 14, 28 |
+  | PGa | long2-1's Ga (growth1b's Ga; parent growth1's Ga at 2108) | growth1's rule G: field army at every week, `--clip-apart` |
+  | PBb | long2-1's Bb (parent A1's Bb at 2108) | as PBa |
+  | PGb | long2-1's Gb (parent growth1's Gb at 2108) | as PGa |
+
+  Seed base 2026130512, replicate b 200 above, 12 rounds of 100 games (updates 2109 to 2120), runtime
+  `claude-nk-econ-v1`, as step1.
+- *Machine.* growth1b's pipeline defaults (24 slots, two updates at once), beside long2-1, disc1 and step1, once
+  daily1c has finished. Estimate: 48 arm-updates and four evaluations, about 6 to 10 hours.
+- *Readings, fixed now* (`pair_read.py gather1`, as step1's, with the readout's new table).
+  1. Validity. Round 1 of each arm against its control's round 1, game by game (`same_games.py`): the bonus changes
+     nothing before the first update, so the same games are expected. Read as same-seed pairs only if each arm has at
+     least 95 of 100 games the same. The start records carry the bonus 0.05 and the limit 30; every update is valid by
+     the readout's checks.
+  2. The mechanism, described: piles and chests per seat, mine visits, a pile by day 7 and the bonus paid, from rounds
+     1 to 2 to rounds 7 to 12, beside the control's; with them dwellings, never recruited, buildings, heroes lost,
+     neutral battles and the share lost, the field army at days 14 and 28, the income and growth value at day 28.
+  3. `Q` by the whole-army yardstick, each arm minus its control over rounds 7 to 12, the four pairs (PBa:Ba, PGa:Ga,
+     PBb:Bb, PGb:Gb): raised if every pair is positive with a mean of at least 0.02.
+  4. The benchmark at 2120. Four primary measures: the usual three (no hero at day 7, at or above Nullkiller's army at
+     day 14, Nullkiller won before day 14) and, because the hypothesis is about it, G1's third count, recruited
+     anything. Each arm against its control, the four pairs pooled. It helps on a measure if p < 0.0125 (0.05 over
+     four) in its favour and at least three of four pairs point that way; it harms if p < 0.05 against it and at least
+     three point that way. Reported, not judged: parity at days 7 and 28, a Nullkiller town taken, wins, the economy
+     by day (`economy.py`), and the first dwelling by day 14 and the first week's movement and pickups (`dwelling.py`,
+     `moves.py`).
+  5. *Decision.* Adopted if it helps on at least one primary measure and harms on none. Then gather1's arms are trained
+     on as a long run of their own (`stage.py extend`, 12 rounds a stage), read by long2's step rule and stop rule, and
+     every stage designed after it pays the bonus. If disc1 or step1 is adopted as well, the next stage crosses them
+     before either long run passes update 2132. Not adopted, but `Q` raised with no harm: 12 more rounds, and the
+     benchmark at 2132 decides by the same rule. Otherwise it is closed, and readings 2 and 3 are read first.
+- *Not claimed in any case.* More pickups are not strength, and neither is a larger army in self-play; strength is
+  read from the benchmark only.
+- *Limits.* One weight. The controls train in long2-1 on the other runtime; reading 1 checks the pairing. The readout's
+  mine visits count a visit whose battle was lost; the payment does not.
