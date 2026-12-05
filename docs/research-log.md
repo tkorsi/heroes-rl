@@ -20743,3 +20743,29 @@ The gates table was written at 10:43:51 (`stages/daily1c/analysis/gates_2120.txt
 
 **Next.** daily1's reading 4 pairs DLa with La and DLb with Lb, and Da with Ba and Db with Bb at long2-1's update 2120.
 long2-1's follow-up plays that update after the stage's 12th round.
+
+### 2026-12-05 — step1's reading 1, and its first updates: one epoch at the larger step overshoots the KL target (observed)
+
+**Reading 1** (`pair_read.py step1 --round1`, at 11:04, once SGb's update 2109 was written). Every arm's round 1 is its
+control's round 1 in 100 of 100 games (SBa with long2-1's Ba, SGa with Ga, SBb with Bb, SGb with Gb). The four pairs are
+read as same-seed pairs. Every arm's start record carries the learning rate 0.01.
+
+**The first updates, described** (the mechanism of reading 2; not a result). Update 2109 of each arm beside its
+control's:
+
+| Arm | Approximate KL | Clip fraction | Optimizer steps | Control's KL | Control's clip fraction | Control's steps |
+| --- | --- | --- | --- | --- | --- | --- |
+| SBa | 0.058 | 0.21 | 10 | 0.00099 | 0.0044 | 20 |
+| SGa | 0.350 | 0.29 | 10 | 0.00041 | 0.0004 | 20 |
+| SBb | 0.0033 | 0.028 | 20 | 0.00072 | 0.0017 | 20 |
+| SGb | 0.153 | 0.29 | 10 | 0.00064 | 0.0015 | 20 |
+
+- Three of the four updates stopped after their first epoch at the KL target (0.02), with a KL 3 to 17 times the target.
+  The target is checked only between epochs, so one epoch at this step can overshoot it.
+- For a small step along a fixed direction the KL grows with the square of the step: about 11 times for a step 3.3
+  times larger. The observed ratios are 5, 59, 239 and 854.
+- The G arms, whose policy gradient is clipped apart from the value head's (`--clip-apart`), moved farthest.
+- In the first 55 games of SBa's round 2 a game takes a median 34,178 decisions, against 45,477 for Ba on the same
+  draws. No game on a generated start is decided in either.
+
+What these first updates do to the paid quantities and to the benchmark is for readings 3 and 4.
