@@ -20418,3 +20418,11 @@ hypothesis: with it, the update follows the daily payments, and the quantities t
   pairing game by game for round 1, and the job draws stay the same. A pooled sign test counts a map-side once for
   each pair it is in. One discount, one step size: if the discount changes the step's size and its direction, the
   two are not told apart here.
+
+**`disc1` launched** (observed). `stage.py prepare experiments/disc1.json --commit 9c45709` (frozen source `src-disc1`,
+87 files; `heroes/`, `tools/`, `maps/` as econ1's source `dd52eac`). The arms' `update-002108.pt` are A1's: Ka and KEa
+SHA-256 `0a073b36…` (Ba), Kb and KEb `3b421fe3…` (Bb). `job.sh`: seed base 2026130512, `--seed-offset Kb=200 KEb=200`,
+`--day-discount 0.95` in each of the four arms, 24 slots, two updates at once. `local.heroes.disc1` and
+`local.heroes.disc1ev` started at 02:56:51 by `stage.py resume`; `chain/active.txt` names the stage. Five training
+stages now share the machine: long2-1, daily1c, disc1 (24 slots each), daily1 and econ1 (12 each, in their last
+rounds).
