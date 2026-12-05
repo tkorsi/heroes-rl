@@ -21005,3 +21005,78 @@ out as follows.
    about 95, and at 14:28 the swap held 6.7 of its 8 GB. long2-1 took about 1.3 hours a round (its four arms' games and
    updates; nine rounds from 02:44 to about 14:20), where a whole stage of 12 rounds had been estimated at about three
    hours (2026-12-04).
+
+### 2026-12-05 — step1 and gather1 stopped before their registered readings, on the user's instruction; what their completed rounds show (observed; described, not read)
+
+**Instruction** (user, at about 16:55, answering whether step1 and gather1 should run to update 2120 overnight): "Stop
+them now". disc1 and long2-1 run on to their ends, as the entry above sets out.
+
+**What was done.**
+
+- At 16:56:45 the four jobs were stopped by their exact labels, the follow-ups first: `local.heroes.step1ev`,
+  `local.heroes.gather1ev`, `local.heroes.step1`, `local.heroes.gather1`.
+- The trees of the two training jobs had been recorded by exact pid just before. After the stop, 67 of their
+  processes were still running: the trainers' workers and the engines. They were ended by exact pid, with TERM and, for
+  the 50 still running eight seconds later, KILL. Each pid was checked against its recorded command line first. No
+  process naming either stage's folder remains.
+- Neither training log has an end mark, so both stages were taken out of `chain/active.txt` (copy
+  `active.txt.before-finalize`), and the launch agent does not start them again. Their `after.status` and
+  `resume.status` say so.
+- *Where they stopped.*
+  - step1: SBa at update 2111 (three rounds), SGa, SBb and SGb at 2110 (two rounds).
+  - gather1: PBa at 2113 (five rounds), PGa, PBb and PGb at 2112 (four rounds).
+  - The rounds in flight have no update: step1's SBa round 4 and SGa, SBb and SGb round 3; gather1's PGa and PBb
+    round 5.
+  - Checkpoints and logs stay in `stages/step1` and `stages/gather1`.
+
+**Not read.** Neither stage has its registered reading 3 (rounds 7–12) or reading 4 (the benchmark at 2120), so neither
+has a decision. Reading 1 was made for both: 100 of 100 games in every pair (entries above).
+
+**What the completed rounds show** (described). The script is `analysis/finalize/stopped_readout.py`: each stage's own
+training readout, with the arms beside their controls as `pair_read.py` links them. Its output is in
+`stages/STAGE/analysis/stopped_readout.{txt,json}`.
+
+- *Validity.* The readout finds no problem.
+- *Replays.* Every round played again after the restart or after step1's memory stops repeated the first attempt's
+  games: SGa's round 2, 200 of 200 draws; SBb's, SGa's and SGb's round 3, 100 of 100 each. Two exceptions differ by one
+  game each: PBa's update 2113 (3 of 4) and PGb's 2112 (82 of 83).
+
+*step1* (learning rate 1e-2). The first update of an arm is made on round 1, which is its control's round 1, game for
+game. Round 2 is the first played with the larger step. Each cell gives the arm, then its control.
+
+| Arm | KL of update 2109 (steps) | KL of 2110 (steps) | Decisions in round 2 | Q in round 2 | Field army at day 28, round 2 | Heroes lost a seat, round 2 |
+| --- | --- | --- | --- | --- | --- | --- |
+| SBa | 0.058 (10) / 0.0010 | 0.208 (10) / 0.0007 | 5.31 M / 5.19 M | 0.833 / 0.833 | 3,975 / 4,958 | 19.9 / 13.8 |
+| SGa | 0.350 (10) / 0.0004 | 0.0198 (20) / 0.0008 | 2.18 M / 5.68 M | 0.403 / 0.908 | 1,277 / 6,018 | 10.9 / 11.1 |
+| SBb | 0.0033 (20) / 0.0007 | 0.0012 (20) / 0.0006 | 5.65 M / 5.45 M | 0.907 / 0.848 | 5,973 / 5,241 | 13.5 / 13.9 |
+| SGb | 0.153 (10) / 0.0006 | 0.057 (10) / 0.0004 | 2.43 M / 5.10 M | 0.606 / 0.785 | 3,167 / 4,633 | 2.0 / 16.5 |
+
+- Q, arm minus control over round 2: −0.0005, −0.505, +0.059 and −0.179 (mean −0.156).
+- SBa's round 3 (its update 2111: KL 0.0027, 20 steps) has Q 0.748 against 0.824. Its value head explains −0.09 of
+  the returns' variance, against 0.35.
+- In three arms of four, at least one update was stopped by the KL target after its first epoch, at 2.9 to 17.5 times
+  the target. In the two G arms the policy then made 2.1 to 2.6 times fewer decisions a round. Their field army at day
+  28 fell, SGa's to about a fifth of its control's.
+- SGb's heroes nearly stopped fighting (2.4 neutral battles a seat against 16.4) and losing (2.0 heroes against 16.5).
+- One arm, SBb, stayed near the controls' KL range and is ahead on Q in round 2.
+
+*gather1* (a bonus of 0.05 for each pile, chest or mine). Means over rounds 2–4, the rounds played after an update and
+completed by every arm; each cell gives the arm, then its control.
+
+| Arm | Piles and chests a seat | Mine visits | A pile by day 7 | Gathering bonus paid | Q | Heroes lost | Built a dwelling |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| PBa | 6.87 / 6.63 | 0.40 / 0.48 | 0.69 / 0.69 | 0.383 | 0.874 / 0.849 | 13.6 / 12.7 | 0.78 / 0.80 |
+| PGa | 6.56 / 6.74 | 0.18 / 0.16 | 0.62 / 0.68 | 0.346 | 0.887 / 0.893 | 11.5 / 11.2 | 0.81 / 0.82 |
+| PBb | 7.95 / 7.90 | 0.43 / 0.50 | 0.76 / 0.74 | 0.440 | 0.905 / 0.886 | 14.7 / 13.9 | 0.87 / 0.85 |
+| PGb | 4.02 / 5.15 | 0.01 / 0.01 | 0.64 / 0.71 | 0.202 | 0.751 / 0.770 | 15.8 / 16.8 | 0.68 / 0.71 |
+
+- Q, arm minus control over rounds 2–4: +0.025, −0.006, +0.019 and −0.019 (mean +0.005).
+- Over three updates the bonus did not raise what the heroes gather. Piles and chests stay within 0.25 of the controls
+  in three arms. PGb gathers 1.1 fewer: its pickups fell from 5.2 in round 1 to 3.6 by rounds 3–4, while its control's
+  stayed near 5.
+- The KL is the controls' (ratios 0.5 to 1.4 after the first update).
+
+**What this supports.** Nothing about strength: no arm of either stage was evaluated, and two to four updates are a
+fifth to a third of the registered twelve. The step1 figures describe what a learning rate of 1e-2 did to these
+policies in their first updates. The gather1 figures say only that three updates of this bonus did not visibly move the
+gathering.
