@@ -21002,5 +21002,6 @@ out as follows.
    convolution of 16 channels, objects encoded in 16 features, a policy query of 32 and a linear value head on the 64
    units. Neither X1 (a larger network) nor anything else was tried on it.
 3. *The machine was shared by four training stages of 24 slots each* on 16 cores (12 performance). The load average was
-   about 95, and at 14:28 the swap held 6.7 of its 8 GB. An arm's round took about 1.3 hours in long2-1, against the
-   three hours a stage of 12 rounds was estimated to take on its own (2026-12-04).
+   about 95, and at 14:28 the swap held 6.7 of its 8 GB. long2-1 took about 1.3 hours a round (its four arms' games and
+   updates; nine rounds from 02:44 to about 14:20), where a whole stage of 12 rounds had been estimated at about three
+   hours (2026-12-04).
