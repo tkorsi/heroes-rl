@@ -20820,3 +20820,20 @@ the limit 30.
 **Deviation.** The segment size changes only how many windows are differentiated in one pass: the gradient is the same
 sum, added in another order. SGa's updates from 2110 on, and the other arms' from 2111 on, use segments of 256 windows.
 Their earlier updates, and the controls' in long2-1, use 512.
+
+**Correction (13:19): 256 windows were not enough; step1 now runs with 16.**
+
+- SGa's second attempt at round 2 replayed the same 100 draws: each game's day, outcomes and decisions per seat are
+  identical in both attempts. Its update failed again at 13:10:49 with the same `MemoryError`. The pipeline stopped
+  again once SBa's round 3 (update 2111) was written, at 13:16:19, and the follow-up stopped at 13:16:30.
+- The earlier diagnosis was incomplete. Each segment is padded to its longest window (journal, 2026-11-28, "G's first
+  update failed on GPU memory"). When a seat answers rarely, one window can span many game days, and so a segment of
+  256 windows still passed the reserve.
+- In that earlier case a seat answering nine times less often needed 16 windows a segment. step1's specification now
+  sets `HEROES_SEGMENT_WINDOWS` to 16; the 256 version is kept as `spec.json.2`.
+- Both jobs were started again in the same way at 13:19:20. The ended logs are kept as `job.log.2` and `after.log.2`.
+  SGa's round 2 is being replayed a third time.
+- An MLX test checks that the gradient does not depend on the segment size: the weights and losses with 256 windows
+  and with one window a pass agree to a relative 1e-4 (2026-11-28).
+- So, of step1's updates: SBa's 2111 used 256 windows a segment, every update from SGa's 2110 on uses 16, and all
+  earlier updates used 512. Smaller segments make an update slower; they change no game.
