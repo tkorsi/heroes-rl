@@ -20255,3 +20255,89 @@ daily1 (200 of 200). Mean paid per trained seat in round 1, the parent's behavio
 
 **Not yet read.** daily1's reading 1 against its own controls, which the chain trains from 2108 after growth1.
 Nothing of round 2 or later.
+
+### 2026-12-05 — growth1 observed: its rule adopts the bonus on the field army through the whole game (G) for keeping a hero to day 7; the chain starts the long run; `daily1c` trains daily1's missing controls (observed)
+
+**What ran.** growth1's training job ended at 01:36:28 (exit 0). Its follow-up then wrote the training readout
+(01:36:47, validity: every update passed, 4 notes) and played the eight arms' update 2108 against Nullkiller on the
+fixed plan, one after another from 01:36:47 to 02:44:12 (442 to 544 s each). Every battle report is valid. It wrote
+the gates table at 02:44:13 (`stages/growth1/analysis/gates_2108.txt`). The chain (`local.heroes.chain2`) saw the
+follow-up end at 02:44:22 and ran growth1's registered readings at 02:44:27 (`analysis/readings.txt`, exit 0).
+
+**Validity.**
+
+- Reading 1: every arm's round 1 is its A1 control's round 1, game for game: 100 of 100 games the same in all eight
+  arms (limit 95), so both replicates are read as same-seed pairs. 0 problems.
+- 4 notes, one event: a game of FLa's update 2104 (round 8) failed during training and another draw was played in its
+  place, so FLa's round 8 differs by one draw from its same-seed partners Fa, Ga and GLa (one failed game allowed).
+- One benchmark game failed: Gb-2108 on map 52 (`rmg-2SM2c-36-normal-s2026129757`), red seat. The engine exited with
+  status −6 (an abort) on day 49. The gates tool counts it as neither win, loss nor cutoff. Its measures at days 7,
+  14 and 28 come from its own lines, which exist, so the pairs of reading 6 keep the map-side. It is the only failed
+  game among the 38 evaluation folders on this plan in the artifacts folder (9,676 games). It is noted and not
+  repeated: the registered readings allow it.
+
+**Readings** (registered in the entries of 2026-12-03 on growth1, with the changes of 2026-12-04 "After growth1 …").
+
+| Reading | Result |
+| --- | --- |
+| 2: Y, the field-army yardstick, rounds 1–2 to 7–12 (a cell rises if both arms rise by 0.05) | every cell rises: F +0.134, +0.114; FL +0.111, +0.120; G +0.143, +0.136; GL +0.197, +0.137. G0 opens |
+| 3: contrasts on Y over rounds 7–12 | the later weeks raise it (mean +0.055, 4 of 4 positive); the day credit lowers it (mean −0.021, 0 of 4) |
+| 4: T, the later weeks' pay | rises in both G cells (G +0.265, +0.210; GL +0.327, +0.207) |
+| 6: the benchmark at 2108 against A1's whole-army arms at 2108, pairs pooled | below |
+| 7: the decision | "a reward is adopted": G, without the day credit |
+
+Reading 6 (map-sides in favour / against; helps: p < 0.017 and at least 3 of 4 pairs; harms: p < 0.05 and at least
+3 of 4 pairs):
+
+| Contrast | No hero at day 7 | At or above Nullkiller's army, day 14 | Nullkiller won before day 14 |
+| --- | --- | --- | --- |
+| F (first month) against the whole army | 105 / 119, p 0.39 | 87 / 134, p 0.0019, pairs 0 / 4: **harms** | 67 / 100, p 0.013, pairs 0 / 4: **harms** |
+| G (whole game) against the whole army | 120 / 84, p 0.014, pairs 3 / 1: **helps** | 113 / 117, p 0.84 | 92 / 90, p 0.94 |
+| later weeks (G against F) | 124 / 75, p 0.0006: helps | 130 / 87, p 0.0042: helps | 101 / 66, p 0.0083: helps |
+| day credit | 105 / 99, p 0.73 | 99 / 99, p 1.0 | 76 / 75, p 1.0 |
+
+The day credit goes with neither reward: it lowers Y and helps on no primary measure.
+
+**The gates.** No arm meets any. Wins: Fb one of 236, every other arm none (the parent B5-2096-x had one).
+At or above Nullkiller's army at day 14: 34 to 64 map-sides (GLa 64, GLb 62, Ga 59; G2 asks for 118). Nullkiller won
+before day 14: 35 to 51 (G1 asks for at most 24). Without a hero at day 7: 24 to 54 (G1 asks for at most 12). Against
+the parent, both G arms keep a hero to day 7 on far more map-sides (Ga 15 / 48, Gb 18 / 37, GLa 17 / 49, GLb 14 /
+51). In the first replicate they are also at or above Nullkiller's army at day 14 more often (Ga 38 / 19, GLa
+41 / 17).
+
+**What the evidence supports.** On these measures, paying for the field army at weekly marks through the whole
+game makes the policy keep its heroes in the first week more often than the whole-army bonus does over the same 12
+updates. It does not change how often the policy keeps pace at day 14 or survives to it. Paying for the first month
+alone does worse than the whole-army bonus on both of those. None of this is strength: no arm wins a game, and every
+arm loses at least 205 of 236.
+
+**What the chain started** (the table's row "rule 7: a reward is adopted"). At 02:44:27 it ran `stage.py prepare
+…/growth1b.json --commit 58cfb0e --name long2-1 --arms Ba Ga Bb Gb` from its snapshot of `58cfb0e`: source of 85
+files, every arm from its own update 2108 with its own settings. Ga and Gb are growth1's, with `--clip-apart` and G's
+plan; Ba and Bb are A1's, with the whole-army bonus. At 02:44:27–28 it started `local.heroes.long2-1` and
+`local.heroes.long2-1ev` and added the stage to `chain/active.txt`. The job: seed base 2026130512, replicate b 200 above,
+24 slots, two updates at once. Ba's round 1 (update 2109) plays seed 2026130513, the seed of Da's and Ea's round 1. The
+chain now waits for long2-1's follow-up and reads a cell's step after it by the registered rule.
+
+**`daily1c`, daily1's missing controls** (the rule of daily1's entry: "If the chain's stage then trains only one
+whole-army cell … the missing controls are trained in a stage of their own"). long2-1 trains Ba and Bb, so daily1's Da
+and Db have their controls there; DLa and DLb need La and Lb.
+
+- `stage.py prepare experiments/growth1b.json --commit 58cfb0e8ab6d --name daily1c --arms La Lb` at 02:47. Source
+  `src-daily1c`, 85 files, the commit long2-1's source has. Each arm's `update-002108.pt` is byte-identical to
+  its daily1 counterpart's parent (SHA-256 `34364172…` La and DLa, `8b1aa5f6…` Lb and DLb). Seed base 2026130512,
+  Lb 200 above, 12 rounds of 100 games. growth1b's pipeline defaults (24 slots, two updates at once) and evaluation
+  (update 2120, 24 workers, a line every day).
+- Started at 02:47:36 by `stage.py resume` (`local.heroes.daily1c`, `local.heroes.daily1cev`) and added to
+  `chain/active.txt`.
+- daily1's readings 1 and 4 therefore pair Da:Ba and Db:Bb with long2-1's arms, and DLa:La and DLb:Lb with daily1c's.
+  The three stages run on two sources (`424d324` for daily1, `58cfb0e` for the controls) whose training code differs
+  only by the growth bonus, which is off in the controls. Reading 1 checks that, game by game, for round 1.
+
+**The machine from 02:47.** Four training stages: long2-1 (24 slots, round 1), daily1c (24, round 1), daily1 (12,
+round 11 of 12) and econ1 (12, round 10 of 12). Load average 88 over a minute, 147 over five, at 02:45. Each stage
+runs slower until daily1 and econ1 end.
+
+**Next.** daily1's and econ1's readings after their follow-ups (update 2120; for daily1, readings 2 and 3 can be read
+then; reading 4 waits for its controls' update 2120 in long2-1 and daily1c). The long run's first step, read by the
+chain after long2-1.
