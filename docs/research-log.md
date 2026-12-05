@@ -21208,3 +21208,134 @@ and the files beside it.
 
 **Not claimed.** That a discount per game day cannot help: one value (0.95) at one step size was tried, for 12
 updates. That KEb is stronger than its control: one win in 236 games against none is not a difference.
+
+### 2026-12-05 — The campaign of 2026-12-03 to 2026-12-05, closed before the project moves: what ran, what each stage decided, where the gates stand, what is open, and where everything is (summary)
+
+**Scope.** This entry closes the campaign that began with the user's instruction of 2026-12-03 at 20:54 ("Implement!
+Launch everything don't ask untill we have a bot that purely by selfplay is better then nullkillelr"). It was
+finalized on the instruction of 2026-12-05 at about 16:49 ("Finalize current experiments. Journal everything. We'll
+move the project to separate platform."). The last job, disc1's follow-up, ended at 18:21:01. The goal, gate G4,
+was not reached. The entries above hold each stage's question, rules and evidence. This entry summarizes them and
+records where everything is; it makes no new reading.
+
+**What ran.**
+
+- *Training.* From signal1's first update (2026-12-03 21:19) to disc1's last (2026-12-05 18:06): 434 arm-updates in
+  nine stages, 43,400 admitted self-play games, 2,343 million decisions (the update records in each arm's
+  `log.jsonl`). Every arm started from B5L at update 2096 or from a campaign arm. Unless its row says otherwise, it
+  kept A1's common settings (two epochs, 20 games a minibatch, learning rate 3e-3, target KL 0.02, win discount
+  0.97, the whole-army bonus, the guard rules) and 100 games an update.
+- *Benchmark.* 34 trained policies, each played against Nullkiller on the fixed plan: 118 maps from VCMI's
+  generator, never used in training, each from both sides (236 games), PPO off.
+- *Checks in the real engine*, each before the stage it served: `plancheck`, `plancheck2`, `plancheck3` (growth1's
+  plans and the clip setting), `dayscheck` (the every-day line), `growthcheck` (daily1's bonus), `econcheck` (econ1's
+  runtime and bonus). *Diagnostics:* `temp1` (sampling temperature), Nullkiller's armies by week, the economy against
+  Nullkiller, and read-only measurements of the policy's losses, hoarded resources, hero movement and hopeless fights.
+
+| Stage | Question | Arms (parent at the first update) | Updates | Outcome by its rule |
+| --- | --- | --- | --- | --- |
+| signal1 (A1) | Does a value head that trains the trunk (T), or credit by game day (L), make the paid quantity rise? | Ba, Bb, Ta, Tb, La, Lb, TLa, TLb (B5L at 2096) | 2097–2108 | Neither setting raises it, so neither is adopted. G0 opened on the base arms, whose paid quantity rose on its own |
+| growth1 | A bonus on the field army, in the first month (F) or through the whole game (G), with and without the day credit | Fa, Fb, FLa, FLb, Ga, Gb, GLa, GLb (B5L at 2096; A1's arms are the controls) | 2097–2108 | G adopted: it helps on no hero at day 7 (120 / 84, p 0.014, 3 of 4 pairs). F harms on both day-14 measures. The day credit goes with neither |
+| long2-1 | The long run, read on the benchmark every 12 updates | cell B: Ba, Bb (A1's); cell G: Ga, Gb (growth1's), at 2108 | 2109–2120 | Both cells moved forward on no hero at day 7. No gate met. long2-2 not started (the campaign was finalized) |
+| daily1 | A bonus for army growth paid every day, without (D) and with (DL) the day credit | Da, Db (A1's Ba, Bb); DLa, DLb (A1's La, Lb), at 2108 | 2109–2120 | Closed: helps on no primary measure, harms on none, `Q` not raised |
+| daily1c | daily1's missing controls | La, Lb (A1's), at 2108 | 2109–2120 | Controls; no gate met |
+| econ1 | A bonus for the economy's growth, on top of daily1's arms (daily1's arms are the controls) | Ea, Eb (A1's Ba, Bb); ELa, ELb (A1's La, Lb), at 2108 | 2109–2120 | Closed: helps on none, harms on none, `Q` not raised |
+| disc1 | A discount of 0.95 per game day | Ka, Kb (as long2-1's Ba, Bb); KEa, KEb (as econ1's Ea, Eb), at 2108 | 2109–2120 | Closed: helps on no primary measure, harms on none, `Q` not raised |
+| step1 | A learning rate of 1e-2 instead of 3e-3 | SBa, SBb, SGa, SGb (A1's Ba, Bb; growth1's Ga, Gb), at 2108 | 2109–2110/2111 of 2120 | Stopped on the user's instruction; not read |
+| gather1 | A bonus of 0.05 for each pile, chest or mine | PBa, PBb, PGa, PGb (as step1), at 2108 | 2109–2112/2113 of 2120 | Stopped on the user's instruction; not read |
+| reuse1 | Six epochs instead of two | RBa, RBb, RGa, RGb (as step1) | none | Specified and tested (`experiments/reuse1.json`); never prepared or launched |
+
+**Where the gates stand** (fixed on 2026-12-03; counts of 236 games; the parent is B5-2096-x, B5L at 2096 under the
+guard rules). "Best" is the best count of any trained policy of the campaign.
+
+| Gate | Asks | Parent | Best (policy) | Met |
+| --- | --- | --- | --- | --- |
+| G0 learning shows | a paid quantity rises within 12 updates in every replicate | flat over long1's 18 updates | rose in A1's base arms and in every growth1 cell | yes (2026-12-04) |
+| G1 alive at day 14 | Nullkiller won before day 14 on at most 24 | 50 | 23 (DLb-2120) | on this count, by DLb-2120 |
+| | no hero at day 7 on at most 12 | 61 | 5 (DLb-2120); ELb-2120 8, Kb-2120 10 | on this count, by those three |
+| | recruited anything on at least 212 | 146 | 150 (Lb-2108) | no |
+| G2 keeps pace | at or above Nullkiller's army at day 14 on at least 118 | 40 | 78 (DLb-2120) | no |
+| | the same at day 28 on at least 118 | 26 | 47 (Kb-2120, KEa-2120) | no |
+| G3 wins appear | at least 24 wins | 1 | 1 (Fb-2108, KEb-2120) | no |
+| | a Nullkiller town taken on at least 60 | 16 | 21 (FLa-2108) | no |
+| G4 the goal | more wins than losses, repeated on fresh maps | 1 win, 213 losses | every policy won 0 or 1 game and lost 205 to 216 | no |
+
+No policy meets G1 as a whole: DLb-2120 meets two of its three counts (Nullkiller won before day 14 on 23, no hero at
+day 7 on 5) and recruits in 134 games. No trained policy recruits in more than 150.
+
+**What the evidence supports.**
+
+- The rewards on the army changed the first two weeks against Nullkiller. All 34 trained policies had no hero at day 7
+  on fewer map-sides than the parent (5 to 55, against 61), and 33 were at or above Nullkiller's army at day 14 on more
+  (up to 78, against 40). Each policy is one run, and two runs of one configuration can differ a lot: the adoptions rest
+  on each stage's same-seed pairs, not on these counts.
+- None of it reached the late game. Wins stayed at 0 or 1 of 236, as for the parent, and 33 of the 34 took Nullkiller's
+  town on fewer map-sides than the parent's 16 (FLa-2108 on 21). Recruiting did not rise either: 29 of the 34 recruited
+  in fewer games than the parent's 146.
+- The self-play figures (larger paid quantities, more decided games) were never read as strength. Strength was read
+  from the benchmark only.
+
+**Open problems, each with its evidence.**
+
+1. *The update barely moves the policy.* Over the 425 updates of every stage but step1, the median approximate KL
+   from the policy that played was 0.0007, against a target of 0.02. 87% were below 0.002, and one passed the target
+   (0.023). step1's larger learning rate overshot instead: KL up to 0.35 after one epoch, and in the round after its
+   first update its two G arms made 2.1 to 2.6 times fewer decisions than their controls. More passes at the same
+   rate (reuse1) were specified and not run.
+2. *Credit reaches the early decisions weakly.* At update 2096 (D5L) the value head explained under a tenth of the
+   returns' variance, and none within days 1–14, so an advantage was mostly the whole game's return. In econ1's Ea at
+   2118 it explained 33% overall and 4% up to day 14 (2026-12-03; 2026-12-05, disc1's motivation).
+3. *Self-play on generated maps seldom meets.* Seven games in eight end at day 365 with −1 for both seats, and two
+   seats in three never see the other's town (long1, updates 2079–2096).
+4. *Hopeless neutral fights.* In every benchmark report since long1, the policy starts one to four battles a game
+   against neutral stacks of at least twice its strength and loses nearly all of them (the table of 2026-12-05).
+5. *The economy.* By day 7 Nullkiller has a sawmill and an ore pit in 223 of 233 benchmark games, the policy (A1's
+   Ba at 2108) in 8. By day 28 Nullkiller's income is 4.6 times the policy's. In self-play the policy's towns use up
+   their wood and ore in the first two weeks, and then the gold piles up (14 seats; 2026-12-04, with its
+   correction).
+6. *The heroes barely move.* In the benchmark, on each of days 1–7 the heroes take no step in 155 to 191 of the 236
+   games, and a first dwelling stands by day 14 in 86 (econ1's Ea at 2120; 2026-12-05).
+7. *The network is small:* 74,345 parameters (a GRU of 64 units).
+8. *Compute.* Up to five training stages shared 16 cores; with four, the load average was about 95. A round of
+   long2-1 took about 1.3 hours, where about 15 minutes had been estimated (2026-12-05).
+
+**Next steps, suggested for the new platform** (proposals; none is decided).
+
+1. Make one update move the policy measurably before testing more rewards: reuse1 as specified (six epochs, its rule
+   in the entry of 2026-12-05), or a step size that follows the measured KL. Read them by the KL ratio, `Q` and the
+   benchmark, as before.
+2. A larger network (X1), which the tree of 2026-12-03 left to the user.
+3. The two gaps the benchmark shows most plainly: the economy of the first week (mines, sawmill, ore pit) and fights
+   the policy cannot win. Each needs its own design.
+4. One stage at a time per machine, or more cores: the stages that shared this machine took about five times as long
+   as estimated.
+
+**Where everything is** (for the move).
+
+- *Git.* Branch `claude/perf-updates-per-hour` in `/Users/orsi/Projects/Heroes-claude`. With the commit that adds this
+  entry it is 63 commits ahead of its GitHub copy (last pushed `d13a955`, 2026-12-03 18:44) and 79 ahead of
+  `origin/main`. Nothing was pushed or merged during the campaign. The stages' specifications are in `experiments/`
+  (its README lists them), the stage tools in `tools/experiments/`, and the bonuses and update settings are options of
+  `python -m heroes train`.
+- *Private storage:* `~/Projects/Heroes-artifacts`, 222 GB in all, none of it in Git.
+  - `claude-curriculum/` (15 GB) is the campaign. `stages/STAGE/` holds a stage's `spec.json`, `job.sh`, training logs
+    (`job.log*`, `pipeline.jsonl`), follow-up (`after.log`, `after.status`), each arm's checkpoints and update records
+    (`arms/ARM/checkpoints/`, `log.jsonl`, `latest.json`), the benchmark games (`evals/`) and the readings
+    (`analysis/`). `src-STAGE/` is the frozen source each stage ran. `chain/` holds the chain scripts, the resume
+    lists and the status notes. `analysis/` holds `pairs/pair_read.py` (the readings' rules as a script), `finalize/`
+    (this day's scripts), and the read-only measurements (`tree-2026-12-03/`, `diag-2026-12-04/`,
+    `diag-2026-12-05/`, `econbench/`). `maps/parity1/train-mix.json` lists the training starts.
+  - `runtime/`: the patched VCMI builds the stages trained with: `claude-nk-bands-v1` (signal1),
+    `claude-nk-days-v1` (growth1, long2-1, daily1, daily1c) and `claude-nk-econ-v1` (econ1, disc1, step1, gather1).
+  - `python/mlx-v1/venv` is the interpreter; the tools run with `perf-opt-mq0j5t/pydeps` on `PYTHONPATH`.
+- *Checkpoints.* `claude-curriculum/analysis/finalize/checkpoints.tsv` (SHA-256 `9d66c12e…`) lists the last
+  checkpoint of each of the 42 arms with its full file and weights hashes, and the parent, B5L at 2096
+  (`stages/long1/arms/B5L/checkpoints/update-002096.pt`, `69eb077e…`). Among them, by file SHA-256: the long run's
+  arms at 2120, Ba `9f6f9bb7…`, Bb `80281bbe…`, Ga `a749af29…` and Gb `da6d00ae…`; DLb-2120, which has the best
+  early counts, `faf6c001…`.
+- *Launch agents.* `~/Library/LaunchAgents/local.heroes.resume-campaign.plist`, installed on 2026-12-04 at the user's
+  decision, runs the resume script at each login. Every stage in `chain/active.txt` (growth1, daily1, econ1,
+  long2-1, daily1c, disc1) has ended and `chain/active_jobs.txt` names no job, so it starts nothing. Removing it
+  (`sh chain/resume_campaign.sh --remove`) is the user's decision. The ended jobs `local.heroes.long2-1`,
+  `long2-1ev`, `disc1` and `disc1ev` are still loaded in launchd. They have no file in `LaunchAgents` and are gone
+  after a restart. `local.orsi.heroes-remote-control` is the user's own and was not touched.

@@ -23,8 +23,18 @@ under the stage's name.
 | `daily1.json` | The daily bonus for army growth on A1's whole-army arms, trained from update 2108 on growth1b's seeds, so that the chain's stage holds the controls; prepared whole or in part by the rule fixed before its first game | 2026-12-04, "A bonus for army growth paid every day ..." |
 | `econcheck.json` | A check, not an experiment of the tree: the runtime that records each player's economy and the daily bonus for the economy's growth in the real engine, on growthcheck's seeds, twelve games with their engine folders kept | 2026-12-04, "A bonus for the economy's growth ..." |
 | `econ1.json` | The daily bonus for the economy's growth (income and the growth of the built dwellings) on top of daily1's arms, on daily1's seeds, so that daily1 holds the controls | 2026-12-04, "A bonus for the economy's growth ..." |
+| `disc1.json` | A discount of 0.95 per game day on the arms of long2-1's B cell and of econ1, from update 2108 on their seeds, so that those stages hold the controls | 2026-12-05, "A discount per game day ..." |
+| `step1.json` | A learning rate of 1e-2 instead of 3e-3 on long2-1's four arms, from update 2108 on their seeds; stopped after two or three updates when the campaign was finalized | 2026-12-05, "A larger step for the update ..." |
+| `gather1.json` | A bonus of 0.05 for each pile, chest or mine on long2-1's four arms, from update 2108 on their seeds; stopped after four or five updates when the campaign was finalized | 2026-12-05, "The policy's heroes barely move ..." |
+| `reuse1.json` | Six epochs instead of two on long2-1's four arms, from update 2108 on their seeds; specified and tested, never prepared or launched | 2026-12-05, "More passes over each batch ..." |
 
 `signal1` was prepared by hand before `stage.py` existed; its file records the same configuration.
 
 A stage that trains a prepared stage's arms on has no file here: `stage.py extend STAGE NAME` derives it from that
-stage's `spec.json`, and the new stage's `spec.json` says in `extends` what it goes on from.
+stage's `spec.json`, and the new stage's `spec.json` says in `extends` what it goes on from. The long run's first
+stage, `long2-1`, was prepared from `growth1b.json` with four of its arms (Ba, Bb, Ga, Gb), and `daily1c`, daily1's
+missing controls, with two others (La, Lb). The long run's later stages would have been made by `extend`; none was.
+
+The campaign that ran these stages was finalized on 2026-12-05, before the project moves to another platform. No
+stage is running, and none is set to start. The journal's entry of that day, "The campaign of 2026-12-03 to
+2026-12-05, closed ...", summarizes every stage's outcome.
