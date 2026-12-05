@@ -20711,3 +20711,35 @@ benchmark games, 3,173 game-days). The heroes step on 768 game-days (24%), 5.5 t
 something; what is missing is the move itself, on three days of four. This is why the bonus pays for what is gathered
 and leaves the move action as it is; a rule that would let the move action choose only tiles with objects is not
 needed for this.
+
+### 2026-12-05 — `daily1c` observed: daily1's missing controls meet no gate at update 2120; daily1's decision waits for long2-1 (observed)
+
+**What ran** (launched by the assistant through `stage.py`, source `src-daily1c`). Training of La and Lb ended at
+10:15:46 (`LAUNCHD-RUN-EXIT 0`; rounds 1–12, updates 2109–2120, seeds 2026130513–2026130524, Lb 200 above). By the
+readout's checks every update is valid. The follow-up played each arm's update 2120 against Nullkiller on the fixed plan
+(plan seed 2026130201, 236 map-sides, Pawn, the rules' guard, 24 workers): La in 766 s, Lb in 918 s. No game failed.
+The gates table was written at 10:43:51 (`stages/daily1c/analysis/gates_2120.txt`).
+
+**Training, described** (`analysis/training_readout.txt`).
+
+- Q, the whole-army yardstick: La 0.540 over rounds 1–2 and 0.569 over rounds 7–12 (+0.030); Lb 0.697 and 0.676
+  (−0.020).
+- Approximate KL per update: 0.0004–0.0038.
+- The value head explains 14–38% of the returns' variance.
+- In the training games a seat loses 10 to 20 heroes a game and 78–88% of its battles with neutral stacks.
+
+**The benchmark at 2120.**
+
+| Policy | Wins / losses / cutoffs | Took a Nullkiller town | Recruited anything | Parity d7 / d14 / d28 | Nullkiller won before d14 | No hero d7 |
+| --- | --- | --- | --- | --- | --- | --- |
+| reference B5-2096-x | 1 / 213 / 22 | 16 | 146 | 41 / 40 / 26 | 50 | 61 |
+| La-2120 | 0 / 214 / 22 | 12 | 137 | 56 / 56 / 42 | 42 | 45 |
+| Lb-2120 | 0 / 216 / 20 | 14 | 149 | 65 / 60 / 40 | 33 | 33 |
+
+- No gate is met.
+- Against the reference, both arms are at or above parity at day 28 more often (La 24 / 8 map-sides, p 0.007; Lb 22 / 8,
+  p 0.016).
+- Lb also keeps a hero to day 7 more often (23 / 51, p 0.002).
+
+**Next.** daily1's reading 4 pairs DLa with La and DLb with Lb, and Da with Ba and Db with Bb at long2-1's update 2120.
+long2-1's follow-up plays that update after the stage's 12th round.
