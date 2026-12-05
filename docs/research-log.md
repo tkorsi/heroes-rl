@@ -21339,3 +21339,18 @@ day 7 on 5) and recruits in 134 games. No trained policy recruits in more than 1
   (`sh chain/resume_campaign.sh --remove`) is the user's decision. The ended jobs `local.heroes.long2-1`,
   `long2-1ev`, `disc1` and `disc1ev` are still loaded in launchd. They have no file in `LaunchAgents` and are gone
   after a restart. `local.orsi.heroes-remote-control` is the user's own and was not touched.
+
+### 2026-12-05 — The branch is pushed to GitHub for the move (the user's instruction)
+
+**The instruction.** After the closing entry above, the user wrote: "Push the branch".
+
+**What was done.** At 20:06 EET, `claude/perf-updates-per-hour` was pushed to `origin`, the project's GitHub
+repository, as a fast-forward: GitHub's copy moved from `d13a955` to `5161ffc`, the 63 commits that the closing entry
+counted (59 files changed, all of them text). Before the push the outgoing changes were checked: no binary file, no
+file that `.gitignore` excludes, no match in a search of the added lines for keys, tokens and passwords, and the same
+author and committer as `d13a955`, which was already on GitHub. After the push, GitHub's branch named the same commit
+and tree as the local one.
+
+**Unchanged.** Nothing was merged into `main`, and no pull request was opened; `main` on GitHub is still `7e51f66`.
+The private storage (`~/Projects/Heroes-artifacts`) is not in Git and was not touched. The resume launch agent is
+still installed, and removing it is the user's decision. This entry is the one commit after `5161ffc`.
