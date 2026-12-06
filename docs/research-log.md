@@ -21384,3 +21384,30 @@ the updates and plays the registered benchmark at 2120: 236 games for each arm, 
 to 3.1 minutes of two passes in the final performance run), and a round about 25 to 30 minutes, with the GPU as the
 limit. That gives 12 rounds in about 5 to 6 hours, and about 15 minutes for the benchmark of the four arms. If the
 training has not ended by about 10:30, the benchmark will not finish before the stop.
+
+### 2026-12-06 — reuse1 launched; round 1 is valid and plays its controls' games (observed)
+
+**Launched** at 02:13:34, as `local.heroes.reuse1` (training) and `local.heroes.reuse1ev` (follow-up). It was prepared
+by `stage.py prepare experiments/reuse1.json` from commit `f23fb75` (frozen source `src-reuse1`, 88 files). The arms
+start from their controls' parents at 2108, weights SHA-256 RBa `5caea8e3…`, RGa `75575d5a…`, RBb `28f7df83…` and
+RGb `f996d00e…`. Nothing else runs on the machine.
+
+**The stop.** `tools/experiments/stop_stage.py` (commit `926c1b1`) runs as `local.heroes.reuse1stop`. It was armed
+at 02:16:34 to stop both jobs at 11:00, unless both end first.
+
+- It removes a job by its exact label. It then sends TERM to each process recorded below the job's pid that still
+  has its recorded command line, and KILL to those still running eight seconds later.
+- Tested with six unit tests and on two dummy launchd jobs. One dummy job had a child in its own session, as the
+  engines are: removing the job left that child running, and the tool's TERM ended it.
+
+**Round 1** (02:13:34–02:41:33).
+
+- *Validity.* Every update admitted 100 games, none failed, with 200 trajectories. Each took 60 optimizer steps
+  (six passes, none stopped by the KL target) and passed the first-minibatch check.
+- *Reading 1.* Each arm's round 1 is its control's: 100 of 100 games, with no difference in status, day, outcome or
+  armies. The pairs are read as same-seed pairs.
+- *The first update only.* The approximate KL was 0.00142, 0.00076, 0.00123 and 0.00092 (RBa, RGa, RBb, RGb). That
+  is 1.43 to 1.86 times the controls' first updates, not the three to nine times the hypothesis expects; reading 2
+  covers all 12 updates.
+- *Time.* An update took 387–628 s beside the games; the controls' took 220–330 s beside four other stages. At this
+  pace the 12 rounds should end between about 06:00 and 07:00.
