@@ -21525,3 +21525,32 @@ an update was not examined. It could be, offline on a saved batch with no games:
 moments carried over or reset, at several rates. Nothing is planned; that is the user's decision. The closing entry's
 table row for reuse1 ("never prepared or launched") and its open problem's "specified and not run" were true when
 written; this entry supersedes both.
+
+### 2026-12-06 — The branch and pull request #41 updated with reuse1's result (the user's instruction)
+
+**The instruction.** After the entry above, asked whether pull request #41 should be updated with the four commits made
+since it was opened, the user answered "Push and update PR".
+
+**Not recorded before.**
+- On 2026-12-05 at 20:21 EET, after the entry "The branch is pushed to GitHub for the move", pull request
+  tkorsi/heroes-rl#41 was opened at the user's instruction, from `claude/perf-updates-per-hour` at `145f6d6` to
+  `main`. It was not merged. That entry's "no pull request was opened" was true when written.
+- reuse1's final checkpoints. `claude-curriculum/stages/reuse1/analysis/checkpoints.tsv` (SHA-256 `aae7b612…`), in the
+  format of the closing entry's list, gives the four arms' checkpoints at 2120 with their file and weights hashes. By
+  file SHA-256: RBa `7d5d4b1d…`, RGa `7c9040fe…`, RBb `a0f33553…` and RGb `88e5280e…`. The closing entry's list
+  (`analysis/finalize/checkpoints.tsv`) was not changed.
+- Two more of the campaign's best counts were exceeded by reuse1, by little. RBb-2120 recruited in 154 games (its
+  control Bb-2120 in 126), where the closing entry found that no trained policy recruited in more than 150. It also
+  reached parity at day 28 in 48 (Bb-2120 in 38), where the best was 47. Both statements were true when written;
+  described, not judged.
+
+**Checks before the push.** The four commits after `145f6d6` change four text files, +427 / −1: the journal, the
+README, `tools/experiments/stop_stage.py` and its tests. They add no binary file and no file that `.gitignore`
+excludes. A search of the added lines found no key, token, password or mail address. They have the same author and
+committer as `145f6d6`. `python -m pytest` at `3b88f35`: 236 passed in 204 s (230 before, plus the six tests of
+`stop_stage.py`). `main` on GitHub is still `7e51f66`, so the branch is 0 commits behind it.
+
+**Published with this entry.** The four commits and this entry go to `origin` as a fast-forward from `145f6d6`. Pull
+request #41's description is brought up to date: the counts, `stop_stage.py`, reuse1's result in place of "reuse1 was
+never launched", and the test count. Nothing is merged into `main`. In this step the private storage gained only the
+checkpoint list above. The resume launch agent is still installed, and removing it is the user's decision.
