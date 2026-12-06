@@ -21411,3 +21411,117 @@ at 02:16:34 to stop both jobs at 11:00, unless both end first.
   covers all 12 updates.
 - *Time.* An update took 387–628 s beside the games; the controls' took 220–330 s beside four other stages. At this
   pace the 12 rounds should end between about 06:00 and 07:00.
+
+### 2026-12-06 — reuse1 observed: six passes over each batch moved the policy little farther than two; closed by its rule (observed)
+
+**What ran** (`local.heroes.reuse1` and `reuse1ev`, started through `stage.py` from commit `f23fb75`; source
+`src-reuse1`). Training of RBa, RGa, RBb and RGb ran alone on the machine from 02:13:34 to 06:23:53
+(`LAUNCHD-RUN-EXIT 0`; rounds 1–12, updates 2109–2120, seeds 2026130513–2026130524, replicate b 200 above): 48
+updates of 100 admitted games, none failed, 11.5 arm-updates an hour. An update took 369–628 s beside the games
+(each arm's median 495–580 s). The follow-up wrote the training readout at 06:23:58, evaluated each arm's update 2120
+on the fixed plan (236 map-sides, the rules' guard, a line every day, PPO off) from 06:23:58 to 06:37:30, 188 to 215 s
+an arm with no game failed, and ended at 06:37:31 (`LAUNCHD-RUN-EXIT 0`). At 06:37:36 the stop job found both logs
+ended and stopped nothing (`stop.log`; no `stop.json`). The readings are `pair_read.py reuse1`, run once at 06:38.
+Evidence: `stages/reuse1/evals/nk-2026130201-*-2120`, `analysis/gates_2120.txt`, `analysis/pairs.json` and the
+files beside it.
+
+**Readings** (registered in the entry "More passes over each batch ...", 2026-12-05).
+
+1. *Validity.* Round 1 of each arm is its control's round 1 in 100 of 100 games (RBa against long2-1's Ba, RGa
+   against Ga, RBb against Bb, RGb against Gb), with no difference in status, day, outcome or armies, so the four
+   pairs are read as same-seed pairs. Every start record carries six epochs, learning rate 3e-3 and target KL 0.02.
+   Every update took its 60 optimizer steps, none stopped by the KL target, and passed the first-step check. The
+   stage's own readout finds no problem; the joint readout's two notes are the controls' runs of the restart (Ba's
+   update 2119, Gb's 2118), as in long2-1's entry.
+2. *The mechanism, described.* The mean KL per update, arm over control: RBa 0.54, RGa 1.55, RBb 1.31, RGb 0.52,
+   where the hypothesis expected three to nine. The arms' 48 updates had a median KL of 0.00092 and a largest of
+   0.0024, the controls' 48 a median of 0.0007 and a largest of 0.0144. RBa's and RGb's ratios are below one because
+   their controls had large updates late (Ba's 2115 at 0.0144, Gb's 2114–2117 at 0.0021–0.0062); no six-pass update
+   was that large. Rounds 1–2 to rounds 7–12, arm then control:
+   - the clip fraction: RBa 0.0048 → 0.0033, Ba 0.0043 → 0.0222; RGa 0.0015 → 0.0038, Ga 0.0006 → 0.0017; RBb
+     0.0023 → 0.0029, Bb 0.0019 → 0.0023; RGb 0.0106 → 0.0029, Gb 0.0013 → 0.0122;
+   - the value head's explained share: RBa 0.36 → 0.33, Ba 0.33 → 0.26; RGa 0.26 → 0.37, Ga 0.26 → 0.26; RBb
+     0.20 → 0.36, Bb 0.23 → 0.37; RGb 0.29 → 0.32, Gb 0.30 → 0.25 (over rounds 7–12, arm minus control: +0.07,
+     +0.11, −0.01, +0.06);
+   - the update's time, means: the arms 468–604 s in rounds 1–2 and 498–563 s in rounds 7–12, alone on the machine;
+     the controls 134–329 s with two passes beside up to four other stages, so not comparable (entry before the
+     launch);
+   - heroes lost a seat: RBa 13.5 → 11.9, Ba 14.3 → 13.8; RGa 11.6 → 11.1, Ga 11.7 → 11.7; RBb 15.1 → 14.0, Bb
+     15.0 → 9.3; RGb 17.8 → 15.7, Gb 16.9 → 4.0;
+   - the field army at day 28: RBa 4,774 → 5,258, Ba 4,676 → 5,399; RGa 5,680 → 6,665, Ga 5,740 → 5,591; RBb
+     5,023 → 6,515, Bb 5,370 → 5,926; RGb 4,572 → 5,539, Gb 4,595 → 5,175;
+   - never recruited: RBa 0.25 → 0.24, Ba 0.25 → 0.20; RGa 0.18 → 0.15, Ga 0.20 → 0.20; RBb 0.18 → 0.17, Bb
+     0.17 → 0.17; RGb 0.25 → 0.18, Gb 0.26 → 0.39.
+
+   The other described columns (neutral fights, buildings, dwellings, piles and chests, the arms' income and growth
+   at day 28) are in `analysis/pairs.json`. One control changed on its own: in rounds 7–12 long2-1's Gb fought 4.2
+   neutral battles a seat, against 16.3 in rounds 1–2, picked up 2.6 piles and chests (5.3) and built 8.7 buildings
+   (12.7), and 39% of its seats never recruited (26%). Its four largest updates, 2114–2117, gave the policies of
+   rounds 7–10. RGb's differences from Gb in these columns are mostly Gb's change.
+
+   *Added, not registered* (read-only: `analysis/pairs/epoch_kl.py`, SHA-256 `1b3752918f4f343f…`, output
+   `stages/reuse1/analysis/epoch_kl.txt`). An update's reported KL is the mean, over its optimizer steps, of the KL
+   between the policy before the step and the policy that played, on the step's games
+   (`heroes/learner/mlx/games.py`). It has no floor: step 1's is zero (−1.5e-9 in RBa's update 2109, whose first-step
+   check differed by at most 1.7e-5 in a log-probability). By pass, the medians over the 48 updates were 0.00032,
+   0.00070, 0.00090, 0.00096, 0.00111 and 0.00121; the controls' two passes, 0.00044 and 0.00087. The clip fraction
+   rose from 0.0008 to 0.0028. Pass 6's KL is 1.7 times pass 2's, where a steady direction would give nine times and
+   an undirected walk three. Within an update the policy's distance from the one that played levels off after about
+   two passes. The arms' first two passes are not their controls' step for step, although round 1 played the same
+   games from the same weights: the largest difference in a step's KL in update 2109 was 0.0004 to 0.0019. The source
+   and the segment size differ; the cause was not traced.
+3. *`Q` by the whole-army yardstick,* each arm minus its control over rounds 7–12: −0.0069, +0.0662, +0.0435,
+   +0.0294 (mean +0.0330, three of four positive). Not raised: the rule asks for every pair. The readout calls this
+   "unclear in its favour: more rounds before a decision" by the long run's rule of 2026-12-03; reuse1's rule gives
+   12 more rounds only when `Q` is raised.
+4. *The benchmark at 2120,* the four pairs pooled (map-sides in favour / against, p, pairs in favour / against):
+   - no hero at day 7: 53 / 75, p 0.063, 2 / 2;
+   - at or above parity at day 14: 138 / 102, p 0.024, 4 / 0;
+   - Nullkiller won before day 14: 84 / 91, p 0.65, 1 / 3.
+
+   None helps or harms. Parity at day 14 points to the six passes in all four pairs, but p 0.024 is above the rule's
+   0.017. Reported, not judged, in favour / against: at or above parity at day 28 102 / 67 (p 0.009, pairs 4 / 0),
+   recruited anything 193 / 105 (p < 0.001, 3 / 1), a Nullkiller town taken 33 / 18 (p 0.049, 3 / 1), parity at
+   day 7 99 / 100 (p 1.0), won 0 / 0. In recruited anything the arms' counts beside their controls' are RBa 136
+   against 118, RGa 135 against 140, RBb 154 against 126 and RGb 135 against 88.
+
+   *The economy by day* (`economy.py`, `analysis/economy/`; the four arms, economy validity met with no problem). The
+   controls cannot be compared: long2-1 played on `claude-nk-days-v1`, whose day lines carry no economy. Medians,
+   policy / Nullkiller: income 500–690 / 2,000 at day 7, 1,000 / 3,000 at day 14, 1,000 / 3,625–4,566 at day 28 and
+   1,000–1,366 / 5,628–6,878 at day 112; buildings 7–8 / 12–15 at day 28 and 7–10 / 28 at day 112. Wood or ore
+   income at day 7 in 9–20 of 230–232 games, Nullkiller's in 220–222. As in econ1's arms.
+5. *Decision:* closed. It helps on no primary measure, harms on none, and does not raise `Q`. Readings 2 and 3, read
+   first as the rule asks, show that the mechanism did not appear: six passes did not move the policy three to nine
+   times as far, and within an update the movement levels off after about two passes. Nothing further is started:
+   the campaign is finalized, and what follows is the user's to launch.
+
+**The benchmark at 2120, gates** (`stages/reuse1/analysis/pairs_gates_2120.txt`; each control in brackets).
+
+| Policy (control) | Wins / losses / cutoffs | Took a Nullkiller town | Recruited anything | At or above parity, day 7 / 14 / 28 | Nullkiller won before day 14 | No hero at day 7 |
+| --- | --- | --- | --- | --- | --- | --- |
+| RBa-2120 (Ba-2120) | 0 / 214 / 22 (0 / 214 / 22) | 6 (7) | 136 (118) | 55 / 69 / 46 (50 / 59 / 35) | 35 (45) | 23 (23) |
+| RGa-2120 (Ga-2120) | 0 / 212 / 24 (0 / 210 / 26) | 9 (6) | 135 (140) | 72 / 86 / 45 (74 / 73 / 40) | 33 (30) | 13 (18) |
+| RBb-2120 (Bb-2120) | 0 / 214 / 22 (0 / 211 / 25) | 7 (3) | 154 (126) | 63 / 74 / 48 (55 / 67 / 38) | 44 (35) | 28 (16) |
+| RGb-2120 (Gb-2120) | 0 / 208 / 28 (0 / 210 / 26) | 12 (3) | 135 (88) | 52 / 60 / 40 (64 / 54 / 31) | 40 (35) | 32 (16) |
+| G1 asks for | | | at least 212 | | at most 24 | at most 12 |
+
+- No arm meets a gate, and no arm wins a game. RGa-2120 has no hero at day 7 in 13 games, one above G1's limit, and
+  reaches parity at day 14 in 86, more than any of the campaign's 34 policies (the best was 78, DLb-2120). Its own
+  control has 73; described, not judged.
+
+**Not claimed.** That more passes cannot help: one number of passes was tried, at one learning rate, for 12 updates.
+That the arms are stronger: parity at day 14 misses the registered threshold, and no arm wins.
+
+**Limits.** The controls trained in long2-1 on the other runtime, with 512 windows a segment and beside up to four
+other stages; reading 1 checks the pairing for round 1, and the first two passes still differ step by step (above). A
+pooled sign test counts a map-side once for each pair it is in. More passes also train the value head three times as
+much; the two effects are not told apart.
+
+**What it leaves open.** The closing entry's first open problem stands, narrower: the number of passes is not what
+keeps an update small. In the two tests so far the KL responded strongly to the learning rate (step1: up to 0.35 after
+one epoch at 1e-2) and little to the number of passes. The closing entry's first next step named two options; the
+other, a step size that follows the measured KL, is untried. What holds the policy near the one that played within
+an update was not examined. It could be, offline on a saved batch with no games: the KL after each step with Adam's
+moments carried over or reset, at several rates. Nothing is planned; that is the user's decision. The closing entry's
+table row for reuse1 ("never prepared or launched") and its open problem's "specified and not run" were true when
+written; this entry supersedes both.
