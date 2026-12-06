@@ -1,0 +1,83 @@
+{
+ "name": "disc1",
+ "note": "Credit by a discount per game day: Ka, KEa, Kb and KEb, each a control's arm with --day-discount 0.95 and nothing else changed. Ka and Kb are growth1b's Ba and Bb (the whole-army bonus; trained as long2-1's), KEa and KEb are econ1's Ea and Eb (the whole-army, growth and economy bonuses), all from A1's Ba and Bb at update 2108, on the runtime claude-nk-econ-v1 (which plays as claude-nk-days-v1 and records the economy). Each arm plays its control's job draws. Journal, 2026-12-05, 'A discount per game day ...'.",
+ "parent": {
+  "state": "stages/signal1/arms/Ba",
+  "updates": 2108
+ },
+ "rounds": 12,
+ "games": 100,
+ "seed_base": 2026130512,
+ "common": "--seat-relative --both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3 --target-kl 0.02 --win-discount 0.97 --starts {curriculum}/maps/parity1/train-mix.json --stack-sizes --vcmi {artifacts}/runtime/claude-nk-econ-v1/bin/vcmiclient --reorders 2 --useful-windows --day-lines",
+ "environment": {
+  "HEROES_SEGMENT_WINDOWS": "512",
+  "PYTHONPATH": "{artifacts}/perf-opt-mq0j5t/pydeps"
+ },
+ "vcmi": "{artifacts}/runtime/claude-nk-econ-v1/bin/vcmiclient",
+ "arms": [
+  {
+   "name": "Ka",
+   "settings": "--parity-bonus 0.5 --parity-scales 4400,5100,15500 --day-discount 0.95",
+   "parent": {
+    "state": "stages/signal1/arms/Ba",
+    "updates": 2108
+   }
+  },
+  {
+   "name": "KEa",
+   "settings": "--parity-bonus 0.5 --parity-scales 4400,5100,15500 --growth-bonus 0.2 --growth-scale 1000 --economy-bonus 0.2,0.2 --economy-scales 1000,1000 --day-discount 0.95",
+   "parent": {
+    "state": "stages/signal1/arms/Ba",
+    "updates": 2108
+   }
+  },
+  {
+   "name": "Kb",
+   "settings": "--parity-bonus 0.5 --parity-scales 4400,5100,15500 --day-discount 0.95",
+   "parent": {
+    "state": "stages/signal1/arms/Bb",
+    "updates": 2108
+   },
+   "seed_offset": 200
+  },
+  {
+   "name": "KEb",
+   "settings": "--parity-bonus 0.5 --parity-scales 4400,5100,15500 --growth-bonus 0.2 --growth-scale 1000 --economy-bonus 0.2,0.2 --economy-scales 1000,1000 --day-discount 0.95",
+   "parent": {
+    "state": "stages/signal1/arms/Bb",
+    "updates": 2108
+   },
+   "seed_offset": 200
+  }
+ ],
+ "evaluate": {
+  "updates": [
+   2120
+  ],
+  "guard": {
+   "reorders": 2,
+   "useful_windows": true
+  },
+  "day_lines": true,
+  "reference": "{artifacts}/claude-perf/runs/bg/evals/nk-2026130201-B5-2096-x",
+  "reference_policy": "B5-2096-x"
+ },
+ "readout": {
+  "early": "1-2",
+  "late": "7-12",
+  "yardstick": "0.5:4400,5100,15500",
+  "failed_allowed": 1
+ },
+ "contrasts": {
+  "growth and economy under the discount": [
+   [
+    "KEa",
+    "Ka"
+   ],
+   [
+    "KEb",
+    "Kb"
+   ]
+  ]
+ }
+}

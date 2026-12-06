@@ -5,7 +5,7 @@ import math
 import pytest
 import torch
 
-from heroes.learner.ppo import PPOConfig, Trajectory, gae, prepare, update
+from heroes.learner.ppo import PPOConfig, Trajectory, gae, prepare, update, value_readout
 from heroes.model.policy import ContextualActorCritic, encode_history
 
 
@@ -16,6 +16,108 @@ def test_an_advantage_is_the_final_return_minus_the_value():
     # A stopped game has no reward; the value after its last action stands in for the rest.
     stopped = gae((0.0, 0.0), (0.2, 0.5), (0.5, 0.7))
     assert stopped.returns == pytest.approx((0.7, 0.7))
+
+
+def test_a_day_discount_makes_an_earlier_win_worth_more():
+    # Decisions on days 1, 1 and 3 of a won game: the two on day 1 are two days before the end.
+    game = Trajectory(decisions=(0, 1, 2), log_probs=(0.0,) * 3, values=(0.0,) * 3, reward=1, bootstrap=0.0,
+                      days=(1, 1, 3))
+    plain = prepare([game], PPOConfig(normalize_advantages=False))
+    assert plain.targets[0].returns == pytest.approx((1.0, 1.0, 1.0))
+    discounted = prepare([game], PPOConfig(normalize_advantages=False, day_discount=0.9))
+    assert discounted.targets[0].returns == pytest.approx((0.81, 0.81, 1.0))
+    # A loss: further off costs less.
+    lost = replace(game, reward=-1)
+    assert prepare([lost], PPOConfig(normalize_advantages=False, day_discount=0.9)).targets[0].returns == \
+        pytest.approx((-0.81, -0.81, -1.0))
+    # A shorter game won from the same first day is worth more to its first decision.
+    sooner = replace(game, days=(1, 1, 2))
+    assert prepare([sooner], PPOConfig(normalize_advantages=False, day_discount=0.9)).targets[0].returns[0] == \
+        pytest.approx(0.9)
+    # Discounting needs the days.
+    with pytest.raises(ValueError):
+        prepare([replace(game, days=())], PPOConfig(day_discount=0.9))
+
+
+def test_a_win_discount_makes_a_sooner_win_worth_more_and_leaves_a_loss_alone():
+    # A game won with the last decision on day 3: every decision of the winner gets 0.9 ** 2.
+    game = Trajectory(decisions=(0, 1, 2), log_probs=(0.0,) * 3, values=(0.0,) * 3, reward=1, bootstrap=0.0,
+                      days=(1, 1, 3))
+    config = PPOConfig(normalize_advantages=False, win_discount=0.9)
+    assert prepare([game], config).targets[0].returns == pytest.approx((0.81, 0.81, 0.81))
+    assert prepare([replace(game, days=(1, 1, 2))], config).targets[0].returns == pytest.approx((0.9,) * 3)
+    # The loser's -1 does not depend on when the loss comes: holding out gains nothing.
+    for days in ((1, 1, 3), (1, 5, 60)):
+        lost = replace(game, reward=-1, days=days)
+        assert prepare([lost], config).targets[0].returns == pytest.approx((-1.0,) * 3)
+    # A window penalty is kept as it is beside the discounted win.
+    penalized = replace(game, window_repeat_indices=(2,))
+    assert prepare([penalized], config).targets[0].returns[-1] == pytest.approx(0.81 - 0.0001)
+    # A cutoff bootstraps as before, and the discount needs the days.
+    cutoff = replace(game, reward=0, bootstrap=0.4)
+    assert prepare([cutoff], config).targets[0].returns == pytest.approx((0.4,) * 3)
+    with pytest.raises(ValueError):
+        prepare([replace(game, days=())], config)
+    with pytest.raises(ValueError):
+        PPOConfig(win_discount=0)
+
+
+def test_a_window_penalty_is_discounted_by_the_days_to_it():
+    game = Trajectory(decisions=(0, 1, 2), log_probs=(0.0,) * 3, values=(0.0,) * 3, reward=1, bootstrap=0.0,
+                      days=(1, 2, 2), window_repeat_indices=(1,))
+    found = prepare([game], PPOConfig(normalize_advantages=False, day_discount=0.5)).targets[0].returns
+    penalty = -0.0001
+    assert found == pytest.approx((0.5 * (penalty + 1.0), penalty + 1.0, 1.0))
+
+
+def test_a_day_lambda_cuts_later_value_changes_by_the_day():
+    # Values 0.2, 0.5, 0.9 on days 1, 2 and 2 of a won game, no discount.
+    game = Trajectory(decisions=(0, 1, 2), log_probs=(0.0,) * 3, values=(0.2, 0.5, 0.9), reward=1, bootstrap=0.0,
+                      days=(1, 2, 2))
+    found = prepare([game], PPOConfig(normalize_advantages=False, day_lambda=0.5)).targets[0]
+    # The last two are on one day: no cut between them. The first is a day earlier: half of what follows.
+    delta = (0.5 - 0.2, 0.9 - 0.5, 1.0 - 0.9)
+    later = delta[1] + delta[2]
+    assert found.advantages == pytest.approx((delta[0] + 0.5 * later, later, delta[2]))
+    # Lambda 1 per day and per decision gives the plain return less the value.
+    assert prepare([game], PPOConfig(normalize_advantages=False, day_lambda=1.0)).targets[0].advantages == \
+        pytest.approx((0.8, 0.5, 0.1))
+
+
+def test_the_value_readout_says_what_the_values_explain_and_where_the_weight_falls():
+    def game(reward, days, values=(0.0, 0.0, 0.0)):
+        return Trajectory(decisions=(0, 1, 2), log_probs=(0.0,) * 3, values=values, reward=reward, bootstrap=0.0, days=days)
+
+    config = PPOConfig()
+    won, lost = game(1, (1, 14, 29)), game(-1, (1, 20, 40))
+    found = value_readout([won, lost], config, day_limit=40)
+    # A constant value explains nothing, and every decision carries the same weight.
+    assert found["decisions"] == 6 and found["explained"] == 0 and found["explained_to_day_14"] == 0
+    assert (found["first_value_sd"], found["first_value_correlation"]) == (0, None)
+    assert (found["weight_in_wins"], found["decisions_in_wins"]) == (0.5, 0.5)
+    assert (found["weight_to_day_28"], found["decisions_to_day_28"]) == (pytest.approx(4 / 6, abs=1e-4),) * 2
+    # The lost game ran to the limit: one of its decisions comes after day 28.
+    assert (found["weight_late_in_draws"], found["decisions_late_in_draws"]) == (pytest.approx(1 / 6, abs=1e-4),) * 2
+    assert value_readout([won, lost], config)["decisions_late_in_draws"] == 0  # no limit given: no draw is known
+    # Values equal to the returns explain everything; the advantages are then zero and carry no weight.
+    exact = value_readout([game(1, (1, 14, 29), (1.0,) * 3), game(-1, (1, 20, 40), (-1.0,) * 3)], config, day_limit=40)
+    assert exact["explained"] == 1 and exact["weight_in_wins"] is None and exact["first_value_correlation"] == 1
+    # The returns are the plain ones with the win discount, whatever lambda the update uses.
+    late = PPOConfig(win_discount=0.9, day_lambda=0.5)
+    half = value_readout([game(1, (1, 2, 3), (0.81,) * 3), game(-1, (1, 2, 3), (-1.0,) * 3)], late)
+    assert half["explained"] == 1
+    # Without days nothing is dated, and an empty batch gives an empty readout.
+    undated = value_readout([game(1, ()), game(-1, ())], config, day_limit=40)
+    assert undated["explained"] == 0 and undated["explained_to_day_28"] is None and undated["decisions_to_day_28"] == 0
+    assert value_readout([], config) == {"decisions": 0}
+
+
+def test_trajectories_carry_the_day_of_each_decision(play_fake):
+    game = play_fake(days=3)
+    trajectory = game.trajectory
+    assert len(trajectory.days) == len(trajectory.decisions)
+    assert trajectory.days[0] == 1 and trajectory.days[-1] == game.day
+    assert list(trajectory.days) == sorted(trajectory.days)
 
 
 def test_loss_windows_cover_every_decision_once():

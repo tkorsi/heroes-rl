@@ -157,25 +157,8 @@ ExplorerRL::~ExplorerRL()
 	finish();
 }
 
-void ExplorerRL::initGameInterface(std::shared_ptr<Environment> ENV, std::shared_ptr<CCallback> CB)
+void ExplorerRL::readInterfaceProfile()
 {
-	env = std::move(ENV);
-	callback = std::move(CB);
-	cbc = callback;
-	const auto callbackPlayer = callback->getPlayerID();
-	if(!callbackPlayer)
-		throw std::runtime_error("ExplorerRL requires a player-specific callback");
-	playerID = *callbackPlayer;
-	evidenceActor = "player" + std::to_string(playerID.getNum());
-	{
-		PackageApplied applied;
-		PackageReceived received;
-		PlayerBlocked blocked;
-		auto & types = CTypeList::getInstance();
-		neutralPackTypes = {types.getTypeID(&applied), types.getTypeID(&received), types.getTypeID(&blocked)};
-		const char * check = std::getenv("HEROES_CAPTURE_CHECK");
-		captureCheck = check && std::string(check) == "1";
-	}
 	if(const char * interface = std::getenv("EXPLORER_RL_INTERFACE"))
 	{
 		const std::string name(interface);
@@ -195,6 +178,28 @@ void ExplorerRL::initGameInterface(std::shared_ptr<Environment> ENV, std::shared
 			throw std::runtime_error("Unsupported passive army information contract");
 		ownArmyInformation = true;
 	}
+}
+
+void ExplorerRL::initGameInterface(std::shared_ptr<Environment> ENV, std::shared_ptr<CCallback> CB)
+{
+	env = std::move(ENV);
+	callback = std::move(CB);
+	cbc = callback;
+	const auto callbackPlayer = callback->getPlayerID();
+	if(!callbackPlayer)
+		throw std::runtime_error("ExplorerRL requires a player-specific callback");
+	playerID = *callbackPlayer;
+	evidenceActor = "player" + std::to_string(playerID.getNum());
+	{
+		PackageApplied applied;
+		PackageReceived received;
+		PlayerBlocked blocked;
+		auto & types = CTypeList::getInstance();
+		neutralPackTypes = {types.getTypeID(&applied), types.getTypeID(&received), types.getTypeID(&blocked)};
+		const char * check = std::getenv("HEROES_CAPTURE_CHECK");
+		captureCheck = check && std::string(check) == "1";
+	}
+	readInterfaceProfile();
 	if(contextual && playerID != PlayerColor(0) && playerID != PlayerColor(1))
 		throw std::runtime_error("Contextual interface requires the two baseline players");
 	callback->waitTillRealize = false;
@@ -207,8 +212,36 @@ void ExplorerRL::initGameInterface(std::shared_ptr<Environment> ENV, std::shared
 	decisionObservation = environmentInteger("EXPLORER_RL_DECISION_OBSERVATION", 1, 0, 1) == 1;
 	repeatedMap = environmentInteger("EXPLORER_RL_REPEATED_MAP", 1, 0, 1) == 1;
 	tileChanges = environmentInteger("EXPLORER_RL_TILE_CHANGES", 0, 0, 1) == 1;
+	stackSizes = environmentInteger("EXPLORER_RL_STACK_SIZE", 0, 0, 1) == 1;
 	timeoutSeconds = environmentInteger("EXPLORER_RL_TIMEOUT", 30, 0, 300);
 	snapshotEvery = environmentInteger("EXPLORER_RL_SNAPSHOT_EVERY", 1, 0, 1000000);
+	// EXPLORER_RL_MIRROR_<player>=1: this player is shown the map mirrored left to right (ContextualState::View),
+	// so on a mirror-symmetric map the two players see the same world from the same side.
+	// EXPLORER_RL_VIEW_<player>=<letters>: instead, any of the eight symmetries of the map's grid. "x" mirrors left to
+	// right, "y" top to bottom, then "s" swaps x and y (a square map only); the letters come in that order, each at
+	// most once, so "x" is the mirror above and "xys" shows (x, y) at (height - 1 - y, width - 1 - x). The game's rules
+	// and the engine's state are unchanged: only the coordinates the policy is shown and names are transformed.
+	const bool mirrored = environmentInteger(("EXPLORER_RL_MIRROR_" + std::to_string(playerID.getNum())).c_str(), 0, 0, 1) == 1;
+	const char * viewCode = std::getenv(("EXPLORER_RL_VIEW_" + std::to_string(playerID.getNum())).c_str());
+	if(mirrored || viewCode)
+	{
+		if(!contextual)
+			throw std::runtime_error("A mirrored or turned map needs the contextual interface");
+		if(mirrored && viewCode)
+			throw std::runtime_error("Choose EXPLORER_RL_MIRROR_ or EXPLORER_RL_VIEW_ for a player, not both");
+		const std::string code = viewCode ? viewCode : "x";
+		static const std::vector<std::string> codes = {"x", "y", "xy", "s", "xs", "ys", "xys"};
+		if(std::find(codes.begin(), codes.end(), code) == codes.end())
+			throw std::runtime_error("EXPLORER_RL_VIEW_ takes x, y, xy, s, xs, ys or xys");
+		const auto size = callback->getMapSize();
+		contextState.view.width = size.x;
+		contextState.view.height = size.y;
+		contextState.view.mirrorX = code.find('x') != std::string::npos;
+		contextState.view.mirrorY = code.find('y') != std::string::npos;
+		contextState.view.swap = code.find('s') != std::string::npos;
+		if(contextState.view.swap && size.x != size.y)
+			throw std::runtime_error("Swapping x and y needs a square map");
+	}
 	if(const char * replay = std::getenv("VCMI_EXPERIMENT_REPLAY"); replay && std::string(replay) == "1")
 	{
 		const char * directory = std::getenv("VCMI_EXPERIMENT_DIR");
@@ -219,6 +252,13 @@ void ExplorerRL::initGameInterface(std::shared_ptr<Environment> ENV, std::shared
 		else
 			failure = "Cannot create the replay observation ledger " + path; // reported by the worker
 	}
+	// EXPLORER_RL_BATTLE_RECORD=1: every battle of this seat, both sides, in a side file the policy never reads
+	// (BattleRecord.cpp).
+	battleRecord = environmentInteger("EXPLORER_RL_BATTLE_RECORD", 0, 0, 1) == 1;
+	// EXPLORER_RL_DAY_LINES=1: the record's "day" line at the start of every day, not of days 7, 14 and 28 alone.
+	dayLines = environmentInteger("EXPLORER_RL_DAY_LINES", 0, 0, 1) == 1;
+	if(battleRecord)
+		openBattleRecord();
 	worker = std::thread([this] { run(); });
 }
 
@@ -237,6 +277,12 @@ void ExplorerRL::finish()
 		if(observationLedger)
 			std::fclose(observationLedger);
 		observationLedger = nullptr;
+		if(teacherOutput)
+			std::fclose(teacherOutput);
+		teacherOutput = nullptr;
+		if(battleOutput)
+			std::fclose(battleOutput);
+		battleOutput = nullptr;
 	}
 	std::atomic_store(&policyTransport, std::shared_ptr<native_session::PolicyTransport>{});
 }
@@ -548,6 +594,7 @@ void ExplorerRL::battleStart(const BattleID & battleID, const CCreatureSet * arm
 		if(!contextual)
 			events.push_back(std::move(event));
 	}
+	recordBattleStart(battleID, army1, army2, tile, hero1, hero2, side); // nothing without EXPLORER_RL_BATTLE_RECORD=1
 	if(!explorer_rl::ContextualEvidence::replaying())
 		CAdventureAI::battleStart(battleID, army1, army2, tile, hero1, hero2, side, replayAllowed);
 }
@@ -559,6 +606,7 @@ void ExplorerRL::battleEnd(const BattleID & battleID, const BattleResult * resul
 		if(result && battleSide && (result->winner == BattleSide::ATTACKER || result->winner == BattleSide::DEFENDER))
 			battleWon = result->winner == *battleSide;
 	}
+	recordBattleEnd(battleID, result); // nothing without EXPLORER_RL_BATTLE_RECORD=1
 	if(!explorer_rl::ContextualEvidence::replaying())
 		CAdventureAI::battleEnd(battleID, result, queryID);
 }

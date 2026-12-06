@@ -1,0 +1,84 @@
+{
+ "name": "econ1",
+ "note": "The daily bonus for the economy's growth on top of the daily bonus for army growth: Ea, ELa, Eb and ELb, each daily1's Da, DLa, Db and DLb (from A1's Ba, La, Bb and Lb at update 2108) with --economy-bonus 0.2,0.2 --economy-scales 1000,1000, on the runtime claude-nk-econ-v1, whose day lines carry each player's economy. The seats are daily1's, so that each arm plays its daily1 control's job draws. Journal, 2026-12-04, 'A bonus for the economy's growth ...'.",
+ "parent": {
+  "state": "stages/signal1/arms/Ba",
+  "updates": 2108
+ },
+ "rounds": 12,
+ "games": 100,
+ "seed_base": 2026130512,
+ "common": "--seat-relative --both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3 --target-kl 0.02 --win-discount 0.97 --starts {curriculum}/maps/parity1/train-mix.json --stack-sizes --vcmi {artifacts}/runtime/claude-nk-econ-v1/bin/vcmiclient --reorders 2 --useful-windows --day-lines",
+ "pipeline": "--start-on handed --slots 12 --update-qos --updates-at-once 2",
+ "environment": {
+  "HEROES_SEGMENT_WINDOWS": "512",
+  "PYTHONPATH": "{artifacts}/perf-opt-mq0j5t/pydeps"
+ },
+ "vcmi": "{artifacts}/runtime/claude-nk-econ-v1/bin/vcmiclient",
+ "arms": [
+  {
+   "name": "Ea",
+   "settings": "--parity-bonus 0.5 --parity-scales 4400,5100,15500 --growth-bonus 0.2 --growth-scale 1000 --economy-bonus 0.2,0.2 --economy-scales 1000,1000",
+   "parent": {
+    "state": "stages/signal1/arms/Ba",
+    "updates": 2108
+   }
+  },
+  {
+   "name": "ELa",
+   "settings": "--parity-bonus 0.5 --parity-scales 4400,5100,15500 --day-lambda 0.95 --growth-bonus 0.2 --growth-scale 1000 --economy-bonus 0.2,0.2 --economy-scales 1000,1000",
+   "parent": {
+    "state": "stages/signal1/arms/La",
+    "updates": 2108
+   }
+  },
+  {
+   "name": "Eb",
+   "settings": "--parity-bonus 0.5 --parity-scales 4400,5100,15500 --growth-bonus 0.2 --growth-scale 1000 --economy-bonus 0.2,0.2 --economy-scales 1000,1000",
+   "parent": {
+    "state": "stages/signal1/arms/Bb",
+    "updates": 2108
+   },
+   "seed_offset": 200
+  },
+  {
+   "name": "ELb",
+   "settings": "--parity-bonus 0.5 --parity-scales 4400,5100,15500 --day-lambda 0.95 --growth-bonus 0.2 --growth-scale 1000 --economy-bonus 0.2,0.2 --economy-scales 1000,1000",
+   "parent": {
+    "state": "stages/signal1/arms/Lb",
+    "updates": 2108
+   },
+   "seed_offset": 200
+  }
+ ],
+ "evaluate": {
+  "updates": [
+   2120
+  ],
+  "guard": {
+   "reorders": 2,
+   "useful_windows": true
+  },
+  "day_lines": true,
+  "reference": "{artifacts}/claude-perf/runs/bg/evals/nk-2026130201-B5-2096-x",
+  "reference_policy": "B5-2096-x"
+ },
+ "readout": {
+  "early": "1-2",
+  "late": "7-12",
+  "yardstick": "0.5:4400,5100,15500",
+  "failed_allowed": 1
+ },
+ "contrasts": {
+  "day credit under both bonuses": [
+   [
+    "ELa",
+    "Ea"
+   ],
+   [
+    "ELb",
+    "Eb"
+   ]
+  ]
+ }
+}

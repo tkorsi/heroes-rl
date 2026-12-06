@@ -1,0 +1,72 @@
+{
+ "name": "step1",
+ "note": "A larger step for the update: SBa, SGa, SBb and SGb, each a control's arm with --learning-rate 1e-2 (3e-3 in the common settings) and nothing else changed. The controls are growth1b's Ba, Ga, Bb and Gb as long2-1 trains them (the whole-army bonus, and growth1's rule G), from their own states at update 2108, on the runtime claude-nk-econ-v1 (which plays as claude-nk-days-v1 and records the economy). Each arm plays its control's job draws. Journal, 2026-12-05, 'A larger step for the update ...'.",
+ "parent": {
+  "state": "stages/signal1/arms/Ba",
+  "updates": 2108
+ },
+ "rounds": 12,
+ "games": 100,
+ "seed_base": 2026130512,
+ "common": "--seat-relative --both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3 --target-kl 0.02 --win-discount 0.97 --starts {curriculum}/maps/parity1/train-mix.json --stack-sizes --vcmi {artifacts}/runtime/claude-nk-econ-v1/bin/vcmiclient --reorders 2 --useful-windows --day-lines",
+ "environment": {
+  "HEROES_SEGMENT_WINDOWS": "512",
+  "PYTHONPATH": "{artifacts}/perf-opt-mq0j5t/pydeps"
+ },
+ "vcmi": "{artifacts}/runtime/claude-nk-econ-v1/bin/vcmiclient",
+ "arms": [
+  {
+   "name": "SBa",
+   "settings": "--parity-bonus 0.5 --parity-scales 4400,5100,15500 --learning-rate 1e-2",
+   "parent": {
+    "state": "stages/signal1/arms/Ba",
+    "updates": 2108
+   }
+  },
+  {
+   "name": "SGa",
+   "settings": "--parity-days 7,14,21,28,35,42,49,56,63,70,77,84,91,98,105,112,119,126,133,140,147,154,161,168,175,182,189,196,203,210,217,224,231,238,245,252,259,266,273,280,287,294,301,308,315,322,329,336,343,350,357,364 --parity-weights 0.5,0.5,0.05,0.5,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05 --parity-scales 4400,5100,10300,15500,19375,23250,27125,31000,34875,38750,42625,46500,50375,54250,58125,62000,65875,69750,73625,77500,81375,85250,89125,93000,96875,100750,104625,108500,112375,116250,120125,124000,127875,131750,135625,139500,143375,147250,151125,155000,158875,162750,166625,170500,174375,178250,182125,186000,189875,193750,197625,201500 --parity-measure field --parity-complete --clip-apart --learning-rate 1e-2",
+   "parent": {
+    "state": "stages/growth1/arms/Ga",
+    "updates": 2108
+   }
+  },
+  {
+   "name": "SBb",
+   "settings": "--parity-bonus 0.5 --parity-scales 4400,5100,15500 --learning-rate 1e-2",
+   "parent": {
+    "state": "stages/signal1/arms/Bb",
+    "updates": 2108
+   },
+   "seed_offset": 200
+  },
+  {
+   "name": "SGb",
+   "settings": "--parity-days 7,14,21,28,35,42,49,56,63,70,77,84,91,98,105,112,119,126,133,140,147,154,161,168,175,182,189,196,203,210,217,224,231,238,245,252,259,266,273,280,287,294,301,308,315,322,329,336,343,350,357,364 --parity-weights 0.5,0.5,0.05,0.5,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05 --parity-scales 4400,5100,10300,15500,19375,23250,27125,31000,34875,38750,42625,46500,50375,54250,58125,62000,65875,69750,73625,77500,81375,85250,89125,93000,96875,100750,104625,108500,112375,116250,120125,124000,127875,131750,135625,139500,143375,147250,151125,155000,158875,162750,166625,170500,174375,178250,182125,186000,189875,193750,197625,201500 --parity-measure field --parity-complete --clip-apart --learning-rate 1e-2",
+   "parent": {
+    "state": "stages/growth1/arms/Gb",
+    "updates": 2108
+   },
+   "seed_offset": 200
+  }
+ ],
+ "evaluate": {
+  "updates": [
+   2120
+  ],
+  "guard": {
+   "reorders": 2,
+   "useful_windows": true
+  },
+  "day_lines": true,
+  "reference": "{artifacts}/claude-perf/runs/bg/evals/nk-2026130201-B5-2096-x",
+  "reference_policy": "B5-2096-x"
+ },
+ "readout": {
+  "early": "1-2",
+  "late": "7-12",
+  "yardstick": "0.5:4400,5100,15500",
+  "failed_allowed": 1
+ },
+ "contrasts": {}
+}

@@ -1,0 +1,78 @@
+--- a/AI/Nullkiller/AIGateway.h
++++ b/AI/Nullkiller/AIGateway.h
+@@ -42,6 +42,7 @@ class AIStatus
+ 	bool ongoingChannelProbing; // true if AI currently explore bidirectional teleport channel exits
+ 
+ 	bool havingTurn;
++	int turnsStarted; // lets the thread ending one turn tell it apart from the next
+ 
+ public:
+ 	AIStatus(AIGateway * gateway);
+@@ -58,6 +59,8 @@ public:
+ 	void madeTurn();
+ 	void waitTillFree();
+ 	bool haveTurn();
++	int currentTurn();
++	bool stillHaveTurn(int turn, bool & laterTurnBegun);
+ 	void attemptedAnsweringQuery(QueryID queryID, int answerRequestID);
+ 	void receivedAnswerConfirmation(int answerRequestID, int result);
+ 	void heroVisit(const CGObjectInstance * obj, bool started);
+--- a/AI/Nullkiller/AIGateway.cpp
++++ b/AI/Nullkiller/AIGateway.cpp
+@@ -1591,12 +1591,19 @@ void AIGateway::endTurn()
+ 		return;
+ 	}
+ 
++	// A refused end of turn is sent again, but only while this thread's own turn lasts. Once the end is accepted, the next
++	// turn can begin before this thread looks again; another end of turn would then end that new turn, whose requests the
++	// server refuses while its thread keeps running, and the client can deadlock.
++	const int turn = status.currentTurn();
++	bool nextTurnBegun = false;
+ 	do
+ 	{
+ 		cb->endTurn();
+ 	}
+-	while(status.haveTurn()); //for some reasons, our request may fail -> stop requesting end of turn only after we've received a confirmation that it's over
++	while(status.stillHaveTurn(turn, nextTurnBegun));
+ 
++	if(nextTurnBegun)
++		logAi->info("Player %d (%s) did not repeat its end of turn: its next turn has begun", playerID, playerID.toString());
+ 	logGlobal->info("Player %d (%s) ended turn", playerID, playerID.toString());
+ }
+ 
+@@ -1699,6 +1706,7 @@ AIStatus::AIStatus(AIGateway * gateway)
+ {
+ 	battle = NO_BATTLE;
+ 	havingTurn = false;
++	turnsStarted = 0;
+ 	ongoingHeroMovement = false;
+ 	ongoingChannelProbing = false;
+ }
+@@ -1761,6 +1769,7 @@ int AIStatus::getQueriesCount()
+ void AIStatus::startedTurn()
+ {
+ 	std::unique_lock<std::mutex> lock(mx);
++	++turnsStarted;
+ 	havingTurn = true;
+ 	cv.notify_all();
+ }
+@@ -1788,6 +1797,19 @@ bool AIStatus::haveTurn()
+ 	return havingTurn;
+ }
+ 
++int AIStatus::currentTurn()
++{
++	std::unique_lock<std::mutex> lock(mx);
++	return turnsStarted;
++}
++
++bool AIStatus::stillHaveTurn(int turn, bool & laterTurnBegun)
++{
++	std::unique_lock<std::mutex> lock(mx);
++	laterTurnBegun = turnsStarted != turn;
++	return havingTurn && !laterTurnBegun;
++}
++
+ void AIStatus::attemptedAnsweringQuery(QueryID queryID, int answerRequestID)
+ {
+ 	std::unique_lock<std::mutex> lock(mx);

@@ -75,7 +75,10 @@ def _built(source, folder):
     """The library of this source for this interpreter, compiled if it is not there yet."""
     headers = sysconfig.get_paths().get("include") or ""
     with_walks = (Path(headers) / "Python.h").is_file()
-    stamp = hashlib.sha256(source + (f"|{sys.version}|{headers}".encode() if with_walks else b"")).hexdigest()[:16]
+    # ``HEROES_FASTNET_FLAGS`` adds compiler flags, for measuring a build against the standard one (see native.py).
+    extra = os.environ.get("HEROES_FASTNET_FLAGS", "").split()
+    stamp = hashlib.sha256(source + (f"|{sys.version}|{headers}".encode() if with_walks else b"")
+                           + ("|" + " ".join(extra)).encode() * bool(extra)).hexdigest()[:16]
     target = folder / f"fastnet-{stamp}.dylib"
     if not target.exists():
         folder.mkdir(parents=True, exist_ok=True)
@@ -84,7 +87,7 @@ def _built(source, folder):
         os.close(handle)
         # No product is fused into a sum: torch rounds after every operation, and so does this.
         command = ["cc", "-O3", "-ffp-contract=off", "-DACCELERATE_NEW_LAPACK", "-shared", "-fPIC",
-                   "-framework", "Accelerate", str(_SOURCE), "-o", name]
+                   "-framework", "Accelerate", str(_SOURCE), "-o", name, *extra]
         if with_walks:  # the tree walks are written against the interpreter's objects, found when it loads them
             command[4:4] = ["-DFASTNET_PYTHON", f"-I{headers}", "-undefined", "dynamic_lookup"]
         subprocess.run(command, check=True, capture_output=True)
@@ -305,13 +308,13 @@ class FastPolicy:
             flags[hero.position[1] * width + hero.position[0], 3] += 1.0
         for town in observation.towns:
             flags[town.position[1] * width + town.position[0], 4] += 1.0
-        described = (observation.size, tuple((obj.position, obj.kind, obj.subtype, obj.owner) for obj in observation.objects))
+        described = (observation.size, _policy.object_entries(observation.objects))
         things = self.things
         if things is None or things[0] != described:
-            objects = sorted(described[1])  # by position, kind, subtype, owner
-            attributes = np.array([_policy.object_row(kind, subtype, owner) for _, kind, subtype, owner in objects],
+            objects = sorted(described[1])  # by position, kind, subtype, owner, band
+            attributes = np.array([_policy.object_row(kind, subtype, owner, band) for _, kind, subtype, owner, band in objects],
                                   dtype=np.float32).reshape(-1, 67)
-            indices = np.array([position[1] * width + position[0] for position, _, _, _ in objects], dtype=np.int32)
+            indices = np.array([entry[0][1] * width + entry[0][0] for entry in objects], dtype=np.int32)
             things = self.things = (described, attributes, indices)
         cells = np.empty((count, 16), dtype=np.float32)
         summary = self._slot(self.lib.fn_map(

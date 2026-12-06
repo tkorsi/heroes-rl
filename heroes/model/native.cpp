@@ -2565,6 +2565,8 @@ struct Support {
     std::vector<SwapKey> swaps;
     std::vector<std::string> windows;
     bool exhausted = false;
+    std::vector<std::string> reorders;  // armies past their daily swaps within themselves
+    bool useful_windows = false;        // a building is opened only while it can be built
 };
 
 struct GF {  // fields the guard reads
@@ -2978,8 +2980,35 @@ World world_of(int32_t observation) {  // guard._world, as interned components
     return known[observation] = world;
 }
 
+inline bool truthy_tuple(int32_t value);  // defined with the walk below
+
+bool opened_nothing(int32_t action, int32_t offers) {  // guard._opened_nothing
+    const int32_t kind = field(action, G.action_kind), context = field(offers, G.offers_context);
+    const int32_t context_kind = field(context, T.c_kind), context_panel = field(context, G.context_panel);
+    if (str_is(kind, "open_stack"))
+        return str_is(context_kind, "stack") && str_is(context_panel, "overview")
+               && !truthy_tuple(F(field(offers, G.offers_stack_panel), "offers"));
+    const int32_t panel = field(offers, G.offers_panel);
+    if (str_is(kind, "open_panel") && str_is(context_kind, "town") && !none(panel)) {
+        const int32_t opened = field(action, G.action_panel);
+        if (str_is(opened, "hall") && str_is(context_panel, "hall")) {
+            for (int32_t item : items_of(F(panel, "buildings"))) if (str_is(F(item, "status"), "allowed")) return false;
+            return true;
+        }
+        if (str_is(opened, "tavern") && str_is(context_panel, "tavern") && !none(F(panel, "tavern")))
+            return !str_is(F(F(panel, "tavern"), "recruit_status"), "allowed");
+    }
+    return false;
+}
+
 struct Tracker {
     int64_t management_limit = 32, window_limit = -1, decision_limit = -1;
+    int64_t reorder_limit = -1;   // guard.rules: swaps inside one army a day, -1 for no limit
+    bool useful_windows = false;  // guard.rules
+    std::map<std::string, int64_t> reorders;
+    std::set<Key> empty_windows;  // navigation that showed a window with nothing to do, since the last progress
+    bool has_navigated = false;
+    Key navigated;
     std::map<std::string, int64_t> windows, management;
     std::map<Key, int64_t> navigation;
     int64_t decisions = 0;
@@ -2996,7 +3025,7 @@ struct Tracker {
     int32_t decision_observation = -1, decision_offers = -1, action = -1;
     int64_t epoch = 0, action_epoch = -1;
 
-    void progress() { navigation.clear(); failed.clear(); layouts.clear(); epoch++; }
+    void progress() { navigation.clear(); empty_windows.clear(); failed.clear(); layouts.clear(); epoch++; }
 
     bool observe(const NFrame &frame, Support &out) {  // Tracker.observe; true at a decision, with its support
         if (frame.seq <= last_seq) { PyErr_SetString(PyExc_ValueError, "Interaction guard requires one ordered player episode"); throw Fail(); }
@@ -3004,7 +3033,7 @@ struct Tracker {
         if (!has_day || day != frame.day) {
             if (has_day && frame.day < day) { PyErr_SetString(PyExc_ValueError, "Interaction guard day cannot move backwards"); throw Fail(); }
             has_day = true; day = frame.day;
-            management.clear(); windows.clear(); decisions = 0;
+            management.clear(); windows.clear(); reorders.clear(); decisions = 0;
             progress();
         }
         if (frame.observation >= 0) {
@@ -3014,10 +3043,13 @@ struct Tracker {
             world = now; has_world = true;
         }
         if (frame.kind == F_DECISION) {
+            if (useful_windows && consumed && action >= 0 && has_navigated && opened_nothing(action, frame.offers))
+                empty_windows.insert(navigated);  // the window just opened holds nothing to do: shut until something changes
             decision_observation = frame.observation; decision_offers = frame.offers; action = -1; consumed = false;
             const int32_t observation = frame.observation, offers = frame.offers;
             // the support's vectors are refilled in place: no allocation once they have grown
             out.movable.clear(); out.blocked.clear(); out.navigation.clear(); out.management.clear(); out.windows.clear();
+            out.reorders.clear(); out.useful_windows = useful_windows;
             out.blocked.insert(out.blocked.end(), failed.begin(), failed.end());
             for (int32_t hero : V(field(observation, T.o_heroes)).items) {
                 const std::string &handle = str(field(hero, T.h_handle));
@@ -3030,8 +3062,10 @@ struct Tracker {
             std::sort(out.blocked.begin(), out.blocked.end());
             out.blocked.erase(std::unique(out.blocked.begin(), out.blocked.end()), out.blocked.end());
             for (auto &entry : navigation) if (entry.second >= 2) out.navigation.push_back(entry.first);
-            if (town_reopen_blocked) {
+            out.navigation.insert(out.navigation.end(), empty_windows.begin(), empty_windows.end());
+            if (town_reopen_blocked)
                 for (int32_t subject : V(field(offers, G.offers_town_refs)).items) out.navigation.push_back(join({"open_town", str(subject)}));
+            if (town_reopen_blocked || !empty_windows.empty()) {
                 std::sort(out.navigation.begin(), out.navigation.end());
                 out.navigation.erase(std::unique(out.navigation.begin(), out.navigation.end()), out.navigation.end());
             }
@@ -3043,6 +3077,7 @@ struct Tracker {
             blocked_swaps(offers, layout, layouts, out.swaps);
             if (window_limit >= 0) for (auto &entry : windows) if (entry.second >= window_limit) out.windows.push_back(entry.first);
             out.exhausted = decision_limit >= 0 && decisions >= decision_limit;
+            if (reorder_limit >= 0) for (auto &entry : reorders) if (entry.second >= reorder_limit) out.reorders.push_back(entry.first);
             return true;
         }
         if (frame.kind == F_SUBMITTED) {
@@ -3058,13 +3093,25 @@ struct Tracker {
             has_move = str_is(field(action, G.action_kind), "move_to");
             if (has_move) previous_move = Coordinate{str(field(action, G.action_subject)), num(field(action, G.action_x)), num(field(action, G.action_y))};
             Key key;
-            if (nav_key(action, decision_offers, key)) {
+            has_navigated = nav_key(action, decision_offers, key);
+            if (has_navigated) {
+                navigated = key;
                 navigation[key]++;
                 windows[split(key)[1]]++;
             }
             const bool forced = mandatory(decision_offers);
             decisions += !forced;
             if (!forced) for (const std::string &subject : management_subjects(action, decision_offers)) management[subject]++;
+            if (!forced && (str_is(field(action, G.action_kind), "swap_stacks") || str_is(field(action, G.action_kind), "split_stack"))) {
+                const int32_t armies = field(decision_offers, G.offers_armies);
+                if (truthy_tuple(armies)) {
+                    int32_t left, right;
+                    if (first_slot(armies, field(action, G.action_selection), &left) >= 0
+                        && first_slot(armies, field(action, G.action_destination), &right) >= 0
+                        && field(left, G.army_subject) == field(right, G.army_subject))
+                        reorders[str(field(left, G.army_subject))]++;
+                }
+            }
         } else if (frame.kind == F_EVENT) {
             const int32_t kind = field(frame.event, T.event_kind);
             if (str_is(kind, "battle_start") || str_is(kind, "battle_complete") || str_is(kind, "hero_lost") || str_is(kind, "level_gained")) progress();
@@ -3135,20 +3182,24 @@ PyObject *support_tuple(const Support &support) {  // the GuardSupport fields, i
     }
     Ref management(text_tuple(support.management)), movable(text_tuple(support.movable)), windows(text_tuple(support.windows));
     Ref previous(support.has_previous ? key_tuple(support.previous) : (Py_INCREF(Py_None), Py_None));
-    return Py_BuildValue("(OOOOOOOO)", navigation.get(), management.get(), movable.get(), blocked.get(), previous.get(), swaps.get(),
-                         windows.get(), support.exhausted ? Py_True : Py_False);
+    Ref reorders(text_tuple(support.reorders));
+    return Py_BuildValue("(OOOOOOOOOO)", navigation.get(), management.get(), movable.get(), blocked.get(), previous.get(), swaps.get(),
+                         windows.get(), support.exhausted ? Py_True : Py_False, reorders.get(),
+                         support.useful_windows ? Py_True : Py_False);
 }
 
-PyObject *py_guard_supports(PyObject *, PyObject *args) {  // guard_supports(producer, management, windows, decisions) (tests)
+PyObject *py_guard_supports(PyObject *, PyObject *args) {  // guard_supports(producer, management, windows, decisions[, reorders, useful]) (tests)
     PyObject *object;
-    long long management_limit, window_limit, decision_limit;
-    if (!PyArg_ParseTuple(args, "OLLL", &object, &management_limit, &window_limit, &decision_limit)) return nullptr;
+    long long management_limit, window_limit, decision_limit, reorder_limit = -1;
+    int useful = 0;
+    if (!PyArg_ParseTuple(args, "OLLL|Lp", &object, &management_limit, &window_limit, &decision_limit, &reorder_limit, &useful)) return nullptr;
     if (Py_TYPE(object) != &ProducerType) { PyErr_SetString(PyExc_TypeError, "a Producer"); return nullptr; }
     Producer *producer = (Producer *)object;
     try {
         prepare_guard();
         Tracker tracker;
         tracker.management_limit = management_limit; tracker.window_limit = window_limit; tracker.decision_limit = decision_limit;
+        tracker.reorder_limit = reorder_limit; tracker.useful_windows = useful != 0;
         Ref out(PyList_New(0));
         Support support;
         for (const NFrame &frame : *producer->frames) {
@@ -3793,6 +3844,14 @@ struct Walk {
             if (subjects.empty()) subjects.insert(none(field(candidate, G.action_subject)) ? NONE_ELEMENT : str(field(candidate, G.action_subject)));
             for (const std::string &subject : subjects) if (sorted_has(guard->management, subject)) return false;
         }
+        if ((str_is(kind, "swap_stacks") || str_is(kind, "split_stack")) && !guard->reorders.empty() && truthy_tuple(armies) && !forced) {
+            // A swap or a split inside one army changes only its order: past the army's daily number it is excluded.
+            int32_t left, right;
+            if (first_slot(armies, selection, &left) >= 0 && first_slot(armies, destination, &right) >= 0
+                && field(left, G.army_subject) == field(right, G.army_subject)
+                && sorted_has(guard->reorders, str(field(left, G.army_subject))))
+                return false;
+        }
         bool has_swap_key = false;
         SwapKey swap_key;
         if (str_is(kind, "swap_stacks") && !guard->swaps.empty() && truthy_tuple(armies) && !forced) {
@@ -3825,6 +3884,19 @@ struct Walk {
             if (guard->management.empty()) return true;
             for (const std::string &subject : management_subjects(candidate, offers)) if (sorted_has(guard->management, subject)) return false;
             return true;
+        }
+        if (guard->useful_windows && str_is(kind, "open_building")) {
+            // The panel of a building that cannot be built offers nothing but the way back.
+            for (int32_t item : items_of(F(field(offers, G.offers_panel), "buildings")))
+                if (F(item, "ref") == selection) {
+                    if (!str_is(F(item, "status"), "allowed")) return false;
+                    break;
+                }
+        }
+        if (guard->useful_windows && str_is(kind, "select_hero")) {
+            // No hero can be hired here now, whichever is looked at.
+            const int32_t panel = field(offers, G.offers_panel);
+            if (!none(panel) && !none(F(panel, "tavern")) && !str_is(F(F(panel, "tavern"), "recruit_status"), "allowed")) return false;
         }
         Key key;
         if (!nav_key(candidate, offers, key)) return true;  // None is never blocked
@@ -4655,19 +4727,32 @@ const Ground &ground_of(int32_t tiles, int64_t width, int64_t height) {
 
 struct Things { std::vector<float> attributes; std::vector<int> indices; std::vector<std::tuple<int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int32_t>> described; };
 
-const std::vector<float> &object_row(int64_t kind, int64_t subtype, int32_t owner) {  // policy.object_row
-    static std::map<std::tuple<int64_t, int64_t, int32_t>, std::vector<float>> known;
+const std::vector<float> &object_row(int64_t kind, int64_t subtype, int32_t owner, int64_t band) {  // policy.object_row
+    static std::map<std::tuple<int64_t, int64_t, int32_t, int64_t>, std::vector<float>> known;
     FRESH(known);
-    auto key = std::make_tuple(kind, subtype, owner);
+    auto key = std::make_tuple(kind, subtype, owner, band);
     auto found = known.find(key);
     if (found != known.end()) return found->second;
+    int64_t code = subtype;
+    if (band) {  // policy.BAND_BIT: the band as a thermometer code in the subtype's bits 16 to 24
+        if ((subtype >> 16) != 0 || band < 1 || band > 9) {
+            PyErr_SetString(PyExc_ValueError, "A stack size band needs a subtype below 2**16 and a band from 1 to 9");
+            throw Fail();
+        }
+        code = subtype | (((int64_t)1 << band) - 1) << 16;
+    }
     std::vector<float> row;
-    for (int64_t value : {kind, subtype}) for (int bit = 0; bit < 32; bit++) row.push_back((float)((value >> bit) & 1));
+    for (int64_t value : {kind, code}) for (int bit = 0; bit < 32; bit++) row.push_back((float)((value >> bit) & 1));
     for (const char *side : {"self", "opponent", "neutral"}) row.push_back(str_is_text(owner, side) ? 1.f : 0.f);
     return known.emplace(key, std::move(row)).first->second;
 }
 
-// The objects a map shows, sorted by position, kind, subtype and owner, as fn_map reads them (FastPolicy._encode_map)
+int64_t object_band(int32_t item) {  // policy.object_entries: ObjectView.quantity, 0 where none is shown
+    const int32_t quantity = F(item, "quantity");
+    return none(quantity) ? 0 : num(quantity);
+}
+
+// The objects a map shows, sorted by position, kind, subtype, owner and band, as fn_map reads them (FastPolicy._encode_map)
 const Things &things_of(int32_t objects, int64_t width) {
     static std::map<std::pair<int32_t, int64_t>, Things> known;
     FRESH(known);
@@ -4675,19 +4760,19 @@ const Things &things_of(int32_t objects, int64_t width) {
     auto found = known.find(key);
     if (found != known.end()) return found->second;
     if (known.size() >= 4096) known.clear();
-    struct Entry { std::tuple<int64_t, int64_t, int64_t> position; int64_t kind, subtype; std::string owner; int32_t owner_value; };
+    struct Entry { std::tuple<int64_t, int64_t, int64_t> position; int64_t kind, subtype; std::string owner; int32_t owner_value; int64_t band; };
     std::vector<Entry> entries;
     for (int32_t item : items_of(objects)) {
         const auto &position = items_of(F(item, "position"));
         const int32_t owner = F(item, "owner");
         entries.push_back(Entry{std::make_tuple(num(position[0]), num(position[1]), num(position[2])), num(F(item, "kind")), num(F(item, "subtype")),
-                                none(owner) ? std::string() : str(owner), owner});
+                                none(owner) ? std::string() : str(owner), owner, object_band(item)});
     }
     std::stable_sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
-        return std::tie(a.position, a.kind, a.subtype, a.owner) < std::tie(b.position, b.kind, b.subtype, b.owner); });
+        return std::tie(a.position, a.kind, a.subtype, a.owner, a.band) < std::tie(b.position, b.kind, b.subtype, b.owner, b.band); });
     Things made;
     for (const Entry &entry : entries) {
-        const auto &row = object_row(entry.kind, entry.subtype, entry.owner_value);
+        const auto &row = object_row(entry.kind, entry.subtype, entry.owner_value, entry.band);
         made.attributes.insert(made.attributes.end(), row.begin(), row.end());
         made.indices.push_back((int)(std::get<1>(entry.position) * width + std::get<0>(entry.position)));
     }
@@ -4801,7 +4886,7 @@ struct Recorder {
         std::vector<int64_t> out;
         for (int32_t item : items_of(objects)) {
             out.push_back(F(item, "position")); out.push_back(num(F(item, "kind"))); out.push_back(num(F(item, "subtype")));
-            out.push_back(F(item, "owner"));
+            out.push_back(F(item, "owner")); out.push_back(object_band(item));
         }
         return described.emplace(objects, std::move(out)).first->second;
     }
@@ -5176,6 +5261,86 @@ PyObject *py_sample_frames(PyObject *, PyObject *object) {  // sample_frames(pro
 }
 
 
+PyObject *py_decision_days(PyObject *, PyObject *object) {  // decision_days(producer): {decision frame: its game day}
+    if (Py_TYPE(object) != &ProducerType) { PyErr_SetString(PyExc_TypeError, "a Producer"); return nullptr; }
+    try {
+        Ref out(PyDict_New());
+        for (const NFrame &frame : *((Producer *)object)->frames) {
+            if (frame.kind != F_DECISION) continue;
+            Ref key(PyLong_FromLong(frame.seq)), value(PyLong_FromLong(frame.day));
+            if (PyDict_SetItem(out.get(), key.get(), value.get())) throw Fail();
+        }
+        Py_INCREF(out.get());
+        return out.get();
+    } catch (Fail &) {
+        return nullptr;
+    }
+}
+
+
+// event_log(producer): what a seat met and did on the map, for evaluation reports (heroes/mechanics.py):
+// ([(day, item, panel)], the first day an opponent's town was in its view or -1, [days a town it had seen as an
+// opponent's was first shown as its own]). The items are the contract objects of its visible events and of its
+// construct, recruit and hire actions, in the order of its frames; an action's panel is the town panel of the
+// decision it answered (what its selection refers to), an event's is None.
+PyObject *py_event_log(PyObject *, PyObject *object) {
+    if (Py_TYPE(object) != &ProducerType) { PyErr_SetString(PyExc_TypeError, "a Producer"); return nullptr; }
+    try {
+        prepare_types();
+        static int32_t action_kind = -1, object_kind = -1, object_owner = -1, object_handle = -1;
+        if (action_kind < 0) {
+            const int32_t object_type = type_named("ObjectView");
+            action_kind = field_of(T.action, "kind");
+            object_kind = field_of(object_type, "kind"); object_owner = field_of(object_type, "owner");
+            object_handle = field_of(object_type, "handle");
+        }
+        const std::vector<NFrame> &frames = *((Producer *)object)->frames;
+        Ref items(PyList_New(0)), captured(PyList_New(0));
+        long seen = -1;
+        int32_t scanned = -1;  // the objects scanned last: the views of an unchanged map share them
+        std::unordered_map<int32_t, bool> towns;  // a town's handle -> whether it was last shown as an opponent's
+        for (const NFrame &frame : frames) {
+            int32_t item = -1, panel = -1;
+            if (frame.kind == F_EVENT) item = frame.event;
+            else if (frame.kind == F_SUBMITTED && frame.action >= 0) {
+                const int32_t kind = field(frame.action, action_kind);
+                if (str_is(kind, "construct") || str_is(kind, "recruit") || str_is(kind, "hire_hero")) {
+                    item = frame.action;
+                    if (frame.decision_seq >= 0 && frames[(size_t)frame.decision_seq].observation >= 0) {
+                        const int32_t window = field(frames[(size_t)frame.decision_seq].observation, T.o_window);
+                        if (V(window).kind == V_RECORD) panel = field(window, T.w_town_panel);
+                    }
+                }
+            }
+            if (item >= 0) {
+                Ref entry(Py_BuildValue("(lOO)", (long)frame.day, python_value(item), panel >= 0 ? python_value(panel) : Py_None));
+                if (PyList_Append(items.get(), entry.get())) throw Fail();
+            }
+            if (frame.observation >= 0) {
+                const int32_t objects = field(frame.observation, T.o_objects);
+                if (objects == scanned || V(objects).kind != V_TUPLE) continue;
+                scanned = objects;
+                for (const int32_t entry : V(objects).items) {
+                    if (V(field(entry, object_kind)).number != 98) continue;
+                    const int32_t owner = field(entry, object_owner), handle = V(field(entry, object_handle)).string;
+                    const bool opponent = str_is(owner, "opponent");
+                    if (opponent && seen < 0) seen = frame.day;
+                    const auto found = towns.find(handle);
+                    if (found != towns.end() && found->second && str_is(owner, "self")) {
+                        Ref day(PyLong_FromLong(frame.day));
+                        if (PyList_Append(captured.get(), day.get())) throw Fail();
+                    }
+                    towns[handle] = opponent;
+                }
+            }
+        }
+        return Py_BuildValue("(OlO)", items.get(), seen, captured.get());
+    } catch (Fail &) {
+        return nullptr;
+    }
+}
+
+
 struct MapFeatures { long summary; std::vector<float> cells; };
 
 struct Choice { int32_t action; double log_prob; };
@@ -5433,9 +5598,11 @@ int Seat_init(SeatObject *self, PyObject *args, PyObject *) {
     self->generator->seed(seed);
     self->guarded = limits != Py_None;
     if (self->guarded) {
-        long long management, windows, decisions;
-        if (!PyArg_ParseTuple(limits, "LLL", &management, &windows, &decisions)) return -1;
+        long long management, windows, decisions, reorders = -1;
+        int useful = 0;
+        if (!PyArg_ParseTuple(limits, "LLL|Lp", &management, &windows, &decisions, &reorders, &useful)) return -1;
         self->tracker->management_limit = management; self->tracker->window_limit = windows; self->tracker->decision_limit = decisions;
+        self->tracker->reorder_limit = reorders; self->tracker->useful_windows = useful != 0;
     }
     self->window_weight = (float)weight;
     self->max_side = side;
@@ -5949,6 +6116,8 @@ PyMethodDef methods[] = {
     {"exact", py_exact, METH_VARARGS, "exact(what, float32 bytes[, seed, draws]): torch's arithmetic, emulated (tests)"},
     {"repeated_empty_opens", py_repeated_empty_opens, METH_O, "window_repeats.repeated_empty_opens of a producer's frames"},
     {"sample_frames", py_sample_frames, METH_O, "the frames actor.learner_samples reads, as (kind, seq, decision_seq, reason)"},
+    {"decision_days", py_decision_days, METH_O, "decision_days(producer): {decision frame: its game day}"},
+    {"event_log", py_event_log, METH_O, "event_log(producer): ([(day, event or action, town panel)], first day an opponent's town was seen or -1, [days a seen enemy town was first shown as own])"},
     {"reset_values", py_reset_values, METH_NOARGS, "drop the values and nodes of the games so far, when nothing holds them"},
     {"loop", py_loop, METH_VARARGS, "the game loop of NativeEnv with native seats (see env.py)"},
     {"walk_times", py_walk_times, METH_O, "walk_times(producer): seconds following frames and walking (tests)"},

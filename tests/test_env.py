@@ -243,3 +243,215 @@ def test_a_decision_without_an_observation_needs_a_view(fake_engine):
     with pytest.raises(ValueError, match="needs an earlier view"):
         producer.ingest({**envelope, "type": "contextual",
                          "records": [{"kind": "decision", "day": 1, "decision_id": 0, "revision": 0}]})
+
+
+def test_a_mirrored_seat_reaches_the_engine_only_from_an_engine_that_can_mirror(fake_engine, tmp_path, monkeypatch):
+    from dataclasses import replace
+    import subprocess
+    from heroes.engine import process
+    engine = replace(fake_engine(days=3), mirrored=(1,))
+    with pytest.raises(RuntimeError, match="cannot mirror"):  # an engine without the switch would ignore it
+        engine.check()
+    plugins = Path(engine.binary).parent / "AI"
+    plugins.mkdir()
+    (plugins / "libExplorerRL.dylib").write_bytes(b"\0EXPLORER_RL_MIRROR_\0")
+    process.mirrors.cache_clear()
+    engine.check()
+    launched = []
+
+    class Started:
+        def __init__(self, command, env, **_):
+            launched.append(env)
+
+    monkeypatch.setattr(subprocess, "Popen", Started)
+    with open(tmp_path / "log", "w") as log:
+        engine.launch(tmp_path / "game", "1", 7, (1, 2), log)
+        replace(engine, mirrored=()).launch(tmp_path / "plain", "2", 7, (1, 2), log)
+    mirrored, plain = launched
+    assert mirrored["EXPLORER_RL_MIRROR_1"] == "1" and "EXPLORER_RL_MIRROR_0" not in mirrored
+    assert not any(key.startswith("EXPLORER_RL_MIRROR_") for key in plain)
+
+
+def test_a_turned_seat_reaches_the_engine_only_from_an_engine_that_can_turn(fake_engine, tmp_path, monkeypatch):
+    from dataclasses import replace
+    import subprocess
+    from heroes.engine import process
+    engine = replace(fake_engine(days=3), views=((1, "s"),))
+    plugins = Path(engine.binary).parent / "AI"
+    plugins.mkdir()
+    (plugins / "libExplorerRL.dylib").write_bytes(b"\0EXPLORER_RL_MIRROR_\0")
+    process.turns.cache_clear()
+    with pytest.raises(RuntimeError, match="cannot turn"):  # a mirror-only engine would ignore the variable
+        engine.check()
+    (plugins / "libExplorerRL.dylib").write_bytes(b"\0EXPLORER_RL_MIRROR_\0EXPLORER_RL_VIEW_\0")
+    process.turns.cache_clear()
+    process.mirrors.cache_clear()
+    engine.check()
+    with pytest.raises(ValueError, match="not both"):
+        replace(engine, seat_relative=True).check()
+    with pytest.raises(ValueError, match="once per player"):
+        replace(engine, views=((1, "z"),)).check()
+    with pytest.raises(ValueError, match="once per player"):
+        replace(engine, views=((1, "s"), (1, "x"))).check()
+    launched = []
+
+    class Started:
+        def __init__(self, command, env, **_):
+            launched.append(env)
+
+    monkeypatch.setattr(subprocess, "Popen", Started)
+    with open(tmp_path / "log", "w") as log:
+        engine.launch(tmp_path / "game", "1", 7, (5,), log, players=(1,))
+        replace(engine, views=((0, "xys"),)).launch(tmp_path / "other", "2", 7, (5,), log, players=(1,))
+        with pytest.raises(ValueError, match="not recorded"):
+            engine.launch(tmp_path / "teacher", "3", 7, (5,), log, players=(1,), teacher=True)
+    turned, opponent = launched
+    assert turned["EXPLORER_RL_VIEW_1"] == "s" and not any(key.startswith("EXPLORER_RL_MIRROR_") for key in turned)
+    # The built-in opponent's seat reads the engine's own map: only the policy's seat is ever turned.
+    assert not any(key.startswith("EXPLORER_RL_VIEW_") for key in opponent)
+
+
+def test_shown_place_follows_the_engines_order_mirrors_then_swap():
+    from heroes.engine.process import VIEW_CODES, shown_place
+    assert shown_place("", 36, 36, 5, 7) == (5, 7) and shown_place("x", 36, 36, 5, 7) == (30, 7)
+    assert shown_place("y", 36, 36, 5, 7) == (5, 28) and shown_place("s", 36, 36, 5, 7) == (7, 5)
+    assert shown_place("xs", 36, 36, 5, 7) == (7, 30) and shown_place("xys", 36, 36, 5, 7) == (28, 30)
+    # The eight views are the eight symmetries of the square: all distinct, each a bijection of the tiles.
+    tiles = [(x, y) for x in range(4) for y in range(4)]
+    images = {code: tuple(shown_place(code, 4, 4, *tile) for tile in tiles) for code in ("", *VIEW_CODES)}
+    assert len(set(images.values())) == 8 and all(sorted(image) == tiles for image in images.values())
+
+
+def _vmap(path, towns, width=36):
+    """A map file whose header gives each color in ``towns`` a main town at that x."""
+    import json
+    import zipfile
+    players = {color: {"canPlay": "PlayerOrAI", "mainTown": {"x": x, "y": 10, "l": 0}} for color, x in towns.items()}
+    header = {"mapLevels": {"surface": {"width": width, "height": width, "index": 0}}, "players": players}
+    with zipfile.ZipFile(path, "w") as archive:  # VCMI's writer may put a mod's name on a comment line
+        archive.writestr("header.json", "{\n\t// game\n" + json.dumps(header)[1:])
+    return path
+
+
+def test_seat_relative_mirrors_in_each_game_the_seats_whose_town_is_right_of_the_middle(fake_engine, tmp_path,
+                                                                                         monkeypatch):
+    from dataclasses import replace
+    import subprocess
+    from heroes.engine import process
+    right_red = _vmap(tmp_path / "right-red.vmap", {"red": 27, "blue": 4})
+    left_red = _vmap(tmp_path / "left-red.vmap", {"red": 4, "blue": 31})
+    both_left = _vmap(tmp_path / "both-left.vmap", {"red": 17, "blue": 3})  # 17 is left of 17.5, the middle
+    assert process.own_start_on_right(right_red) == (0,) and process.own_start_on_right(left_red) == (1,)
+    assert process.own_start_on_right(both_left) == ()
+    with pytest.raises(ValueError, match="only on a .vmap"):
+        process.own_start_on_right(tmp_path / "map.h3m")
+    engine = replace(fake_engine(days=3), seat_relative=True)
+    with pytest.raises(RuntimeError, match="cannot mirror"):
+        engine.check()
+    with pytest.raises(ValueError, match="not both"):
+        replace(engine, mirrored=(1,)).check()
+    plugins = Path(engine.binary).parent / "AI"
+    plugins.mkdir()
+    (plugins / "libExplorerRL.dylib").write_bytes(b"\0EXPLORER_RL_MIRROR_\0")
+    process.mirrors.cache_clear()
+    engine.check()
+    launched = []
+
+    class Started:
+        def __init__(self, command, env, **_):
+            launched.append(env)
+
+    monkeypatch.setattr(subprocess, "Popen", Started)
+    with open(tmp_path / "log", "w") as log:
+        for number, game_map in enumerate((right_red, left_red, both_left)):
+            engine.launch(tmp_path / f"game-{number}", str(number), 7, (1, 2), log, game_map=game_map)
+    shown = [sorted(key for key in env if key.startswith("EXPLORER_RL_MIRROR_")) for env in launched]
+    assert shown == [["EXPLORER_RL_MIRROR_0"], ["EXPLORER_RL_MIRROR_1"], []]
+
+
+def _against_builtin(env, directory, seat, number=1):
+    """Play one game with the policy on ``seat`` against the built-in opponent, always ending the turn."""
+    request = env.reset(directory, number, 7, players=(seat,))
+    asked = []
+    while isinstance(request, Request):
+        asked.append(request.player)
+        if request.limit is not None:
+            request = env.stop(request.limit)
+            break
+        request = env.step(contract.Action("end_turn", schema=request.frames[-1].offers.schema))
+    return request, asked
+
+
+@pytest.mark.parametrize("seat", (0, 1))
+def test_a_game_against_the_builtin_opponent_asks_only_the_policy_seat(fake_engine, tmp_path, seat):
+    for winner in (0, 1):
+        env = Env(fake_engine(days=3, winner=winner, events=True))
+        try:
+            end, asked = _against_builtin(env, tmp_path / f"game-{winner}", seat)
+            outcomes = ("win", "loss") if winner == 0 else ("loss", "win")
+            assert (end.status, end.reason, end.outcomes) == ("completed", "natural_terminal", outcomes)
+            assert asked == [seat] * 3 and env.day == 3 and len(env.sides) == 1
+            tally, = env.mechanics()
+            # Red's scripted visit to blue's town on day 2 is a capture red saw; blue saw none.
+            assert tally["enemy_town_captures"] == ([2] if seat == 0 else [])
+        finally:
+            env.close()
+
+
+def test_a_builtin_game_past_the_day_limit_is_truncated(fake_engine, tmp_path):
+    env = Env(fake_engine(end="endless"), Limits(max_days=4))
+    try:
+        end, asked = _against_builtin(env, tmp_path / "game", 1)
+        assert (end.status, end.reason, end.outcomes) == ("truncated", "game_day_limit", None)
+        assert asked == [1] * 5
+    finally:
+        env.close()
+
+
+def test_a_builtin_game_whose_engine_log_disagrees_with_the_socket_fails(fake_engine, tmp_path):
+    env = Env(fake_engine(days=2, winner=0, native_winner=1))
+    try:
+        end, _ = _against_builtin(env, tmp_path / "game", 0)
+        assert (end.status, end.reason, end.outcomes) == ("failed", "unverified_terminal", None)
+    finally:
+        env.close()
+
+
+def test_the_builtin_opponent_is_launched_for_one_policy_seat_only(fake_engine, tmp_path, monkeypatch):
+    from dataclasses import replace
+    import subprocess
+    from heroes.engine import process
+    engine = replace(fake_engine(days=3), mirrored=(0, 1))
+    launched = []
+
+    class Started:
+        def __init__(self, command, env, **_):
+            launched.append(env)
+
+    monkeypatch.setattr(subprocess, "Popen", Started)
+    with open(tmp_path / "log", "w") as log:
+        engine.launch(tmp_path / "self-play", "1", 7, (11, 12), log, sockets=("/s0", "/s1"))
+        engine.launch(tmp_path / "blue", "2", 7, (13,), log, sockets=("/s1",), players=(1,))
+        for players, ports in (((0, 1), (1,)), ((2,), (1,)), ((1, 0), (1, 2))):
+            with pytest.raises(ValueError):
+                engine.launch(tmp_path / "bad", "3", 7, ports, log, players=players)
+    plain, blue = launched
+    assert (plain["EXPLORER_RL_PLAYERS"], plain["EXPLORER_RL_PORT_0"], plain["EXPLORER_RL_PORT_1"]) == ("0,1", "11", "12")
+    assert (plain["EXPLORER_RL_SOCKET_0"], plain["EXPLORER_RL_SOCKET_1"]) == ("/s0", "/s1")
+    assert "EXPLORER_RL_BUILTIN_OPPONENT" not in plain
+    assert (blue["EXPLORER_RL_PLAYERS"], blue["EXPLORER_RL_PORT_1"], blue["EXPLORER_RL_SOCKET_1"]) == ("1", "13", "/s1")
+    assert blue["EXPLORER_RL_BUILTIN_OPPONENT"] == process.BUILTIN_OPPONENT == "Nullkiller"
+    # Only the policy's seat is mirrored; the built-in opponent reads the engine's own map.
+    assert not any(key in blue for key in ("EXPLORER_RL_PORT_0", "EXPLORER_RL_SOCKET_0", "EXPLORER_RL_MIRROR_0"))
+    assert blue["EXPLORER_RL_MIRROR_1"] == "1"
+    settings = engine.settings(7)
+    assert settings["general"]["lastDifficulty"] == 0  # Pawn, the only difficulty the engine accepts for it
+
+
+def test_the_native_game_loop_refuses_a_builtin_opponent(fake_engine, tmp_path):
+    from heroes.engine.env import NativeEnv
+    env = NativeEnv(fake_engine())
+    with pytest.raises(ValueError, match="both seats"):
+        env.reset(tmp_path / "game", 1, 7, players=(0,))
+    with pytest.raises(ValueError, match="both seats or one"):
+        Env(fake_engine()).reset(tmp_path / "other", 1, 7, players=(0, 0))

@@ -16,6 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 import gc
 import time
 
+from ... import priority
+
 PLANS_AHEAD = 2  # minibatch plans a helper thread builds while the GPU runs earlier steps
 
 
@@ -147,8 +149,11 @@ def _returned(mx):
     mx.clear_cache()
 
 
-def update(model, optimizer, trajectories, *, config, generator, progress=None):
-    """Run the whole update, then copy FP32 weights, Adam state and the shuffle RNG back."""
+def update(model, optimizer, trajectories, *, config, generator, progress=None, teacher=(), imitation=0.0):
+    """Run the whole update, then copy FP32 weights, Adam state and the shuffle RNG back.
+
+    ``teacher`` examples and their weight ``imitation`` (heroes.teacher) are taken by the update by whole games.
+    """
     import numpy as np
     import torch
     from ..ppo import PPOReport, prepare, set_momentum
@@ -159,7 +164,10 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None):
     set_momentum(optimizer, config)
     if config.games_per_minibatch is not None:
         from .games import update as update_by_games
-        return update_by_games(model, optimizer, trajectories, config=config, generator=generator, progress=progress)
+        return update_by_games(model, optimizer, trajectories, config=config, generator=generator, progress=progress,
+                               teacher=teacher, imitation=imitation)
+    if teacher and imitation:
+        raise ValueError("Teacher examples need the update by whole games")
     rollouts, histories, parameters, group, adam = _taken(model, optimizer, trajectories)
 
     batch = prepare(rollouts, config)
@@ -208,7 +216,8 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None):
     prepared_prefixes = None
     weighted = [0.0] * 4
     count_seen = completed = 0
-    planner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ppo-plans")
+    planner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ppo-plans",
+                                 initializer=priority.update_thread)
     try:
         backend = MLXBackend(manifest, array_loader=lambda value: value, plan_loader=load_history)
         prepared = time.perf_counter()

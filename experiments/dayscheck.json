@@ -1,0 +1,15 @@
+{
+ "name": "dayscheck",
+ "note": "A replication of A1's first round (replicate a, seed 2026130401) from the source that adds the bonus plan, on the runtime that writes a day line every day. Journal, 2026-12-03, 'The every-day line in the real engine ...'.",
+ "parent": {"state": "stages/long1/arms/B5L", "updates": 2096},
+ "rounds": 1,
+ "games": 100,
+ "seed_base": 2026130400,
+ "common": "--seat-relative --both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3 --target-kl 0.02 --win-discount 0.97 --starts {curriculum}/maps/parity1/train-mix.json --parity-bonus 0.5 --parity-scales 4400,5100,15500 --stack-sizes --vcmi {artifacts}/runtime/claude-nk-days-v1/bin/vcmiclient --reorders 2 --useful-windows --day-lines",
+ "pipeline": "--start-on handed --slots 8 --update-qos",
+ "environment": {"HEROES_SEGMENT_WINDOWS": "512", "PYTHONPATH": "{artifacts}/perf-opt-mq0j5t/pydeps"},
+ "arms": [
+  {"name": "D"}
+ ],
+ "readout": {"early": "1-1", "late": "1-1"}
+}

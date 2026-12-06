@@ -33,6 +33,12 @@ class PPOConfig:
     value_clip: float | None = 0.2
     value_coefficient: float = 0.5
     max_grad_norm: float = 0.5
+    # Which gradients are clipped together. As it was (False), one norm is taken over every parameter of a step
+    # and all are scaled by it to ``max_grad_norm``: a value head far from its targets then scales the policy's
+    # step down with its own. With True the value head's gradient is clipped by its own norm and every other
+    # parameter's by theirs, each to ``max_grad_norm``. With ``value_trunk`` 0 the two groups are the two losses'.
+    # Journal, 2026-12-04.
+    clip_apart: bool = False
     epochs: int = 1
     decisions_per_window: int = 16
     windows_per_minibatch: int = 2
@@ -59,9 +65,23 @@ class PPOConfig:
     # of the update before it, whose moment the checkpoint keeps: about nine steps' worth in all. With 0 a step
     # follows its own minibatch's gradient and nothing is carried from step to step or from update to update.
     momentum: float = 0.9
+    # Discount per game day. A reward that comes ``n`` game days after a decision counts ``day_discount ** n``
+    # there; decisions of the same day are not discounted against each other. With 1 (the default) a win on
+    # day 20 and a win on day 300 are worth the same to every decision; below 1 the earlier win is worth more,
+    # and a loss further off costs less. The value then estimates that discounted outcome.
+    day_discount: float = 1.0
+    # ``gae_lambda`` per game day instead of per decision: a later change of the value counts by this factor
+    # per game day between, and not at all within a day. 1 (the default) keeps every later day's change.
+    day_lambda: float = 1.0
+    # A win on game day ``T`` is worth ``win_discount ** (T - 1)`` instead of 1 to every decision of the winner;
+    # a loss and a 365-day draw stay -1 whenever they come. ``day_discount`` also makes a later loss cost less,
+    # which in self-play pays the losing side for holding out; here only the winner gains from time. ``T`` is
+    # the day of the winner's last decision. 1 (the default) changes nothing.
+    win_discount: float = 1.0
 
     def __post_init__(self):
         if not (0 <= self.gae_lambda <= 1 and 0 < self.clip_ratio < 1 and self.value_coefficient >= 0
+                and 0 < self.day_discount <= 1 and 0 <= self.day_lambda <= 1 and 0 < self.win_discount <= 1
                 and self.max_grad_norm > 0 and self.learning_rate > 0
                 and (self.value_clip is None or self.value_clip > 0)
                 and type(self.windows_per_game) is int
@@ -71,7 +91,8 @@ class PPOConfig:
                 and (self.games_per_minibatch is None
                      or type(self.games_per_minibatch) is int and self.games_per_minibatch >= 0)
                 and (self.target_kl is None or self.target_kl > 0)
-                and 0 <= self.value_trunk <= 1 and 0 <= self.momentum < 1):
+                and 0 <= self.value_trunk <= 1 and 0 <= self.momentum < 1
+                and type(self.clip_apart) is bool):
             raise ValueError("Invalid PPO configuration")
 
     def to_dict(self):
@@ -97,11 +118,27 @@ class Trajectory:
     recipe: object = None  # compiled ``heroes.learner.plan.History`` (MLX backend)
     window_repeat_indices: tuple[int, ...] = ()  # indices into decisions, in play order
     compact: object = None  # the recipe as arrays, ``heroes.learner.compact.Compact`` (MLX update by whole games)
+    days: tuple[int, ...] = ()  # the game day of each decision, aligned with ``decisions``; () when not recorded
+    # Extra rewards, ``(index into decisions, reward)``: the early army-parity bonus (``heroes.parity``). Empty, the
+    # default, changes nothing.
+    bonuses: tuple = ()
+    # Penalties in the same form: neutral battles lost (``heroes.defeats``). Empty, the default, changes nothing.
+    penalties: tuple = ()
+    # The daily bonus for army growth in the same form (``heroes.growth``). Empty, the default, changes nothing.
+    growth: tuple = ()
+    # The daily bonus for the economy's growth in the same form (``heroes.economy``). Empty, the default, changes
+    # nothing.
+    economy: tuple = ()
+    # The bonus for piles, chests and mines gathered on the map in the same form (``heroes.gathering``). Empty, the
+    # default, changes nothing.
+    gathering: tuple = ()
 
     def __post_init__(self):
         count = len(self.decisions)
         if not count or len(self.log_probs) != count or len(self.values) != count:
             raise ValueError("A trajectory needs aligned, nonempty decisions")
+        if self.days and (len(self.days) != count or any(a > b for a, b in zip(self.days, self.days[1:]))):
+            raise ValueError("A trajectory's days must be aligned with its decisions and never go back")
         if list(self.decisions) != sorted(set(self.decisions)):
             raise ValueError("Trajectory decisions must be strictly ascending")
         if self.reward not in (-1, 0, 1) or (self.reward and self.bootstrap):
@@ -110,6 +147,11 @@ class Trajectory:
         if indices and (indices[0] < 0 or indices[-1] >= count or
                         any(a >= b for a, b in zip(indices, indices[1:]))):
             raise ValueError("Window repeat indices must be distinct, ascending and within the trajectory")
+        check_bonuses(self.bonuses, count)
+        check_bonuses(self.penalties, count)
+        check_bonuses(self.growth, count)
+        check_bonuses(self.economy, count)
+        check_bonuses(self.gathering, count)
 
     @property
     def window_penalty(self):
@@ -120,7 +162,17 @@ class Trajectory:
         rewards[-1] = self.reward
         for index in self.window_repeat_indices[:MAX_PENALIZED_WINDOW_REPEATS]:
             rewards[index] += WINDOW_REPEAT_PENALTY
+        for extra in (self.bonuses, self.penalties, self.growth, self.economy, self.gathering):  # heroes.actor.play
+            check_bonuses(extra, len(self.decisions))
+            for index, bonus in extra:
+                rewards[index] += bonus
         return rewards
+
+
+def check_bonuses(bonuses, count):
+    """Every extra reward at a decision of the trajectory, and finite."""
+    if any(not (isinstance(index, int) and 0 <= index < count and math.isfinite(bonus)) for index, bonus in bonuses):
+        raise ValueError("A bonus must be finite and at a decision of the trajectory")
 
 
 @dataclass(frozen=True)
@@ -129,18 +181,112 @@ class AdvantageTargets:
     returns: tuple[float, ...]
 
 
-def gae(rewards, values, successor_values, *, gae_lambda=1.0):
-    """Undiscounted generalized advantage estimation for one trajectory."""
+def gae(rewards, values, successor_values, *, gae_lambda=1.0, discounts=None, lambdas=None):
+    """Generalized advantage estimation for one trajectory.
+
+    ``discounts[i]`` is the discount between decision ``i`` and the next one (1 for every decision when not
+    given: undiscounted), and ``lambdas[i]`` a further factor on ``gae_lambda`` there.
+    """
     if not rewards or len(rewards) != len(values) or len(values) != len(successor_values):
         raise ValueError("GAE requires aligned nonempty vectors")
     if any(not math.isfinite(value) for vector in (rewards, values, successor_values) for value in vector):
         raise ValueError("GAE inputs must be finite")
+    if (discounts is not None and len(discounts) != len(rewards)) or (lambdas is not None and len(lambdas) != len(rewards)):
+        raise ValueError("GAE requires a discount and a lambda for every decision")
     result = [0.0] * len(rewards)
     following = 0.0
     for index in reversed(range(len(rewards))):
-        following = rewards[index] + successor_values[index] - values[index] + gae_lambda * following
+        discount = 1.0 if discounts is None else discounts[index]
+        trace = gae_lambda if lambdas is None else gae_lambda * lambdas[index]
+        following = (rewards[index] + discount * successor_values[index] - values[index]
+                     + discount * trace * following)
         result[index] = following
     return AdvantageTargets(tuple(result), tuple(a + v for a, v in zip(result, values)))
+
+
+def day_factors(days, factor):
+    """``factor`` to the power of the game days between each decision and the next; 1 after the last one."""
+    if factor == 1:
+        return None
+    return tuple(factor ** (later - day) for day, later in zip(days, days[1:])) + (1.0,)
+
+
+def targets(item, config):
+    """Advantages and value targets of one trajectory under ``config``."""
+    by_day = config.day_discount != 1 or config.day_lambda != 1
+    if (by_day or config.win_discount != 1) and len(item.days) != len(item.decisions):
+        raise ValueError("Discounting by game day needs the day of every decision; this trajectory has none")
+    rewards = item.step_rewards()
+    if config.win_discount != 1 and item.reward > 0:
+        rewards[-1] += item.reward * (config.win_discount ** (item.days[-1] - 1) - 1)
+    return gae(rewards, item.values, item.values[1:] + (float(item.bootstrap),),
+               gae_lambda=config.gae_lambda,
+               discounts=day_factors(item.days, config.day_discount) if by_day else None,
+               lambdas=day_factors(item.days, config.day_lambda) if by_day else None)
+
+
+def value_readout(trajectories, config, day_limit=None):
+    """For the log, never for the update: what the recorded value estimates explain, and where the update's weight falls.
+
+    ``explained`` is the share of the variance of the plain returns (undiscounted, with the win discount) that the
+    behaviour's values account for: over all decisions, and over those through game days 14 and 28. A ``weight`` is a
+    share of the squared normalized advantages as ``config`` computes them, with the share of the decisions beside it:
+    on decisions through day 28, in won games, and after day 28 of games lost at ``day_limit`` or later (the day-limit
+    draws, when the limit is given). Entries that cannot be computed are None.
+    """
+    import numpy as np
+    values, returns, advantages, days, won, drawn, first = [], [], [], [], [], [], []
+    for item in trajectories:
+        count = len(item.decisions)
+        dated = len(item.days) == count
+        rewards = np.asarray(item.step_rewards(), dtype=np.float64)
+        if config.win_discount != 1 and item.reward > 0 and dated:
+            rewards[-1] += item.reward * (config.win_discount ** (item.days[-1] - 1) - 1)
+        plain = np.cumsum(rewards[::-1])[::-1] + float(item.bootstrap)
+        recorded = np.asarray(item.values, dtype=np.float64)
+        returns.append(plain)
+        values.append(recorded)
+        advantages.append(np.asarray(targets(item, config).advantages, dtype=np.float64))
+        days.append(np.asarray(item.days, dtype=np.int64) if dated else np.zeros(count, dtype=np.int64))
+        won.append(np.full(count, item.reward > 0))
+        drawn.append(np.full(count, bool(dated and day_limit is not None and item.reward < 0
+                                         and item.days[-1] >= day_limit)))
+        first.append((recorded[0], plain[0]))
+    if not values:
+        return {"decisions": 0}
+    values, returns, advantages, days = (np.concatenate(group) for group in (values, returns, advantages, days))
+    won, drawn = np.concatenate(won), np.concatenate(drawn)
+    dated = days > 0
+
+    def number(value):
+        return round(float(value), 4) if math.isfinite(value) else None
+
+    def explained(mask):
+        if mask.sum() < 2 or np.var(returns[mask]) == 0:
+            return None
+        return number(1 - np.var(returns[mask] - values[mask]) / np.var(returns[mask]))
+
+    spread = advantages.std()
+    squares = ((advantages - advantages.mean()) / spread) ** 2 if spread > 0 else None
+
+    def weight(mask):
+        return None if squares is None else number(squares[mask].sum() / squares.sum())
+
+    def share(mask):
+        return number(mask.mean())
+
+    early, late_draw = dated & (days <= 28), drawn & (days > 28)
+    first_values, first_returns = (np.asarray(column) for column in zip(*first))
+    related = len(first) > 1 and first_values.std() > 0 and first_returns.std() > 0
+    return {"decisions": int(len(values)),
+            "explained": explained(np.ones(len(values), dtype=bool)),
+            "explained_to_day_14": explained(dated & (days <= 14)),
+            "explained_to_day_28": explained(early),
+            "first_value_sd": number(first_values.std()),
+            "first_value_correlation": number(np.corrcoef(first_values, first_returns)[0, 1]) if related else None,
+            "weight_to_day_28": weight(early), "decisions_to_day_28": share(early),
+            "weight_in_wins": weight(won), "decisions_in_wins": share(won),
+            "weight_late_in_draws": weight(late_draw), "decisions_late_in_draws": share(late_draw)}
 
 
 @dataclass(frozen=True)
@@ -209,10 +355,8 @@ class Batch:
 
 
 def prepare(trajectories, config):
-    targets = [gae(item.step_rewards(), item.values,
-                   item.values[1:] + (float(item.bootstrap),), gae_lambda=config.gae_lambda)
-               for item in trajectories]
-    advantages = [value for target in targets for value in target.advantages]
+    found = [targets(item, config) for item in trajectories]
+    advantages = [value for target in found for value in target.advantages]
     if config.normalize_advantages:
         mean = sum(advantages) / len(advantages)
         scale = math.sqrt(sum((value - mean) ** 2 for value in advantages) / len(advantages)) + 1e-8
@@ -228,7 +372,7 @@ def prepare(trajectories, config):
             begin = 0 if start == 0 else item.decisions[start - 1] + 1
             windows.append(LossWindow(index, indices, begin, item.decisions[indices[-1]]))
             starts[-1].append(begin)
-    return Batch(targets, advantages, offsets, windows, offset, starts)
+    return Batch(found, advantages, offsets, windows, offset, starts)
 
 
 def clipped_losses(log_probs, values, old_log_probs, old_values, advantages, returns, config):
@@ -262,6 +406,13 @@ class PPOReport:
     # Update by whole games only: for every optimizer step, measured on its games before the step,
     # [samples, policy loss, value loss, KL, clip fraction, gradient norm].
     steps: list | None = None
+    # With teacher examples (heroes.teacher): the imitation term's weight and, for every optimizer step,
+    # [labels, mean negative log-likelihood of the labels, PPO gradient norm on the tensors the term reaches, the
+    # term's gradient norm there, and its norm after the tensor-by-tensor scaling that was added].
+    imitation: dict | None = None
+    # With ``PPOConfig.clip_apart``, by whole games: for every optimizer step, the gradient's norm before clipping
+    # over [every parameter but the value head's, the value head's].
+    clip_groups: list | None = None
 
 
 def _states_before(model, frames, starts):
@@ -288,6 +439,14 @@ def _value(model, output, share):
         return output.decision.value
     state = output.state.detach() if share == 0 else share * output.state + (1 - share) * output.state.detach()
     return model.value(state).squeeze(-1)
+
+
+def _clipped_together(model, config):
+    """The parameters whose gradients share one norm when a step is clipped (``PPOConfig.clip_apart``)."""
+    if not config.clip_apart:
+        return [list(model.parameters())]
+    head = list(model.value.parameters())
+    return [[parameter for parameter in model.parameters() if all(parameter is not other for other in head)], head]
 
 
 def update(model, optimizer, trajectories, *, config, generator, progress=None):
@@ -328,7 +487,8 @@ def update(model, optimizer, trajectories, *, config, generator, progress=None):
                                             make(advantages), make(returns), config)
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), config.max_grad_norm, error_if_nonfinite=True)
+            for group in _clipped_together(model, config):
+                torch.nn.utils.clip_grad_norm_(group, config.max_grad_norm, error_if_nonfinite=True)
             optimizer.step()
             for index, metric in enumerate(metrics):
                 totals[index] += metric.detach().item() * len(old_logs)

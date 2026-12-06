@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../lib/int3.h"
 #include "../../lib/json/JsonNode.h"
 #include "TownEconomy.h"
 
@@ -28,6 +29,9 @@ struct VisibleMap
 	{
 		int id, x, y, kind, subtype;
 		int owner; ///< 0 self, 1 opponent, 2 neutral: the relative owner the policy is told
+		/// A neutral stack's size band as its hover text names it (CCreature::CreatureQuantityId, 1 "few" to 9
+		/// "legion") when EXPLORER_RL_STACK_SIZE=1, else 0 and not written.
+		int quantity = 0;
 		bool operator==(const Object &) const = default;
 	};
 	std::vector<Tile> tiles; ///< row by row, as the observation lists them
@@ -178,6 +182,31 @@ struct ContextualState
 	std::optional<int64_t> routeInteractions;
 	struct Request { int64_t decision; int64_t command; };
 	std::map<int, Request> requests;
+	/// How this player is shown the map: one of the eight symmetries of the map's grid. x is mirrored left to right
+	/// (EXPLORER_RL_MIRROR_<player>=1, or "x" in EXPLORER_RL_VIEW_<player>), y top to bottom ("y"), and then x and y
+	/// swap places ("s", a square map only). Every position the policy is shown passes through shown(), a position it
+	/// names is mapped back by actual(), and the engine's own state keeps the true coordinates.
+	struct View
+	{
+		int width = 0; ///< the map's size, set with any symmetry but the identity
+		int height = 0;
+		bool mirrorX = false;
+		bool mirrorY = false;
+		bool swap = false;
+	};
+	View view;
+	int3 shown(const int3 & position) const
+	{
+		const int x = view.mirrorX ? view.width - 1 - position.x : position.x;
+		const int y = view.mirrorY ? view.height - 1 - position.y : position.y;
+		return view.swap ? int3(y, x, position.z) : int3(x, y, position.z);
+	}
+	int3 actual(const int3 & position) const
+	{
+		const int x = view.swap ? position.y : position.x;
+		const int y = view.swap ? position.x : position.y;
+		return int3(view.mirrorX ? view.width - 1 - x : x, view.mirrorY ? view.height - 1 - y : y, position.z);
+	}
 
 	std::string handle(int engineID);
 	JsonNode contextJson() const;

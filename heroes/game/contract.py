@@ -35,6 +35,8 @@ EXPANDED_ACTION_SCHEMA = "heroes-context-actions-v8"
 EXPANDED_ENVIRONMENT = "adventure-capabilities-v1"
 OWN_ARMY_INFORMATION = "own-army-details-v1"
 MAX_INT = 2**63 - 1
+# The size bands a neutral stack can show (ObjectView.quantity): CCreature::CreatureQuantityId, "few" to "legion".
+STACK_SIZE_BANDS = 9
 CAPABILITY_PANELS = ("marketplace", "purchases", "artifacts", "spellbook", "visions", "level_up", "spell_target", "world_view")
 CAPABILITY_ACTIONS = ("trade_resource", "buy_artifact", "move_artifact", "assemble_artifact",
                       "disassemble_artifact", "cast_adventure_spell", "choose_level_up",
@@ -843,6 +845,9 @@ class ObjectView:
     kind: int
     subtype: int
     owner: str
+    # A neutral stack's size band as its hover text names it to any player, 1 "few" to 9 "legion"
+    # (CCreature::CreatureQuantityId), sent only with EXPLORER_RL_STACK_SIZE=1; None otherwise.
+    quantity: int | None = None
 
     def __post_init__(self):
         _text(self.handle)
@@ -851,6 +856,8 @@ class ObjectView:
         _integer(self.subtype, high=2**31 - 1)
         if self.owner not in ("self", "opponent", "neutral"):
             raise ValueError("Object ownership must be relative")
+        if self.quantity is not None:
+            _integer(self.quantity, low=1, high=STACK_SIZE_BANDS)
 
 
 @dataclass(frozen=True)
@@ -3430,8 +3437,11 @@ def _wire(value):
         return {"position": list(value.position), "terrain": value.terrain, "road": value.road,
                 "blocked": value.blocked, "visitable": value.visitable}
     if kind is ObjectView:
-        return {"handle": value.handle, "position": list(value.position), "kind": value.kind,
-                "subtype": value.subtype, "owner": value.owner}
+        wired = {"handle": value.handle, "position": list(value.position), "kind": value.kind,
+                 "subtype": value.subtype, "owner": value.owner}
+        if value.quantity is not None:
+            wired["quantity"] = value.quantity
+        return wired
     if kind is Town:
         return {"handle": value.handle, "position": list(value.position)}
     if isinstance(value, tuple):

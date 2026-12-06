@@ -461,6 +461,8 @@ def _field_plan(cls):
                           or cls is c.NoticeComponent and name == "skill")
         if name in ("handle", "ref", "control_ref", "selected_offer_ref", "selected_upgrade_ref", "subject", "selection", "partner", "schema", "inspected_subject"):
             continue
+        if cls is c.ObjectView and name == "quantity":
+            continue  # a map feature only (object_row): a window naming the object reads as it always did
         if cls is c.CapabilityChoice and name == "destination":
             continue  # requires its displayed recipient binding, never handle bytes
         category = (name in ("creature", "terrain", "road", "kind", "subtype", "object_kind", "object_subtype", "faction", "portrait", "hero_class")
@@ -595,12 +597,24 @@ class StepOutput:
 def map_key(observation):
     """Everything the map features of an observation are computed from."""
     return (observation.size, observation.tiles, tuple(hero.position for hero in observation.heroes),
-            tuple(town.position for town in observation.towns),
-            tuple((obj.position, obj.kind, obj.subtype, obj.owner) for obj in observation.objects))
+            tuple(town.position for town in observation.towns), object_entries(observation.objects))
+
+
+def object_entries(objects):
+    """What the map features read of each object: ``(position, kind, subtype, owner, band)``, the band being a
+    neutral stack's size band (``ObjectView.quantity``) or 0 where none is shown. Sorted, these are the order in
+    which the objects of a cell are added up."""
+    return tuple((obj.position, obj.kind, obj.subtype, obj.owner, obj.quantity or 0) for obj in objects)
 
 
 _GROUNDS = {}  # id of a tile tuple -> (the tuple, the map's size, terrain, road, rows, their bytes), the latest few
-_OBJECT_ROWS = {}  # (kind, subtype, owner) -> the 67 attributes of such an object
+_OBJECT_ROWS = {}  # (kind, subtype, owner, band) -> the 67 attributes of such an object
+# A neutral stack's size band is written into the subtype's bits 16 to 24, which no object's subtype reaches
+# (creature, faction and resource numbers are small), as a thermometer code: band b sets the lowest b of them. These
+# inputs were zero for every object until bands were shown, so their weights get no gradient from any game without
+# bands; a checkpoint given bands for the first time has those weight columns set to zero
+# (tools/experiments/stack_size_parent.py), which leaves its outputs exactly as they were.
+BAND_BIT = 16
 
 
 def ground(tiles, size):
@@ -656,14 +670,21 @@ def ground(tiles, size):
     return known
 
 
-def object_row(kind, subtype, owner):
-    """An object's 67 attributes: the bits of its kind and subtype (categories, not ranks) and whose it is."""
-    row = _OBJECT_ROWS.get((kind, subtype, owner))
+def object_row(kind, subtype, owner, band=0):
+    """An object's 67 attributes: the bits of its kind and subtype (categories, not ranks), a neutral stack's size
+    band (0 when none is shown) as a thermometer code in the subtype's upper bits (``BAND_BIT``), and whose it is."""
+    key = (kind, subtype, owner, band)
+    row = _OBJECT_ROWS.get(key)
     if row is None:
+        code = subtype
+        if band:
+            if subtype >> BAND_BIT or not 1 <= band <= c.STACK_SIZE_BANDS:
+                raise ValueError("A stack size band needs a subtype below 2**16 and a band from 1 to 9")
+            code = subtype | ((1 << band) - 1) << BAND_BIT
         if len(_OBJECT_ROWS) >= 4096:
             _OBJECT_ROWS.clear()
-        row = _OBJECT_ROWS[(kind, subtype, owner)] = (
-            [float(value >> bit & 1) for value in (kind, subtype) for bit in range(32)]
+        row = _OBJECT_ROWS[key] = (
+            [float(value >> bit & 1) for value in (kind, code) for bit in range(32)]
             + [float(owner == side) for side in ("self", "opponent", "neutral")])
     return row
 
@@ -1062,18 +1083,15 @@ class ContextualActorCritic(nn.Module):
             flags[hero.position[1] * width + hero.position[0]][3] += 1.
         for town in observation.towns:
             flags[town.position[1] * width + town.position[0]][4] += 1.
-        described = (observation.size, tuple((obj.position, obj.kind, obj.subtype, obj.owner)
-                                             for obj in observation.objects))
+        described = (observation.size, object_entries(observation.objects))
         things = None if memo is None else memo.get("things")
         if things is None or things[0] != described:
-            objects = sorted(described[1])  # by position, kind, subtype, owner
+            objects = sorted(described[1])  # by position, kind, subtype, owner, band
             object_grid = self.byte.weight.new_zeros(width * height, 16)
             if objects:
                 # Static content IDs are categorical bit patterns, not scalar ranks.
-                attributes = [[float(value >> bit & 1) for value in (kind, subtype) for bit in range(32)]
-                              + [float(owner == side) for side in ("self", "opponent", "neutral")]
-                              for _, kind, subtype, owner in objects]
-                indices = self._long([position[1] * width + position[0] for position, _, _, _ in objects])
+                attributes = [object_row(kind, subtype, owner, band) for _, kind, subtype, owner, band in objects]
+                indices = self._long([entry[0][1] * width + entry[0][0] for entry in objects])
                 object_grid = object_grid.index_add(0, indices, self.object_encoder(self._float(attributes)))
             things = (described, object_grid)
             if memo is not None:
@@ -1198,6 +1216,24 @@ class Recording:
         self.trees, self.steps, self.feature, self.pending = [], [], {}, None
 
 
+def tempered(log_probs, temperature, generator=None):
+    """An index drawn with probability proportional to ``p ** (1 / temperature)``; the most probable one at zero.
+
+    A temperature below one sharpens each choice toward what the policy holds most likely, above one flattens it.
+    The weights are taken relative to the most probable entry, so that a small temperature leaves that entry at one
+    instead of every entry at zero. The log-probability a choice is recorded with stays the policy's own.
+    """
+    if not 0 <= temperature < float("inf"):
+        raise ValueError("A sampling temperature is a finite number, zero or more")
+    if bool(torch.isnan(log_probs).any()):
+        raise ValueError("A choice among undefined probabilities")
+    if temperature == 0:
+        return int(torch.argmax(log_probs))
+    weights = ((log_probs - log_probs.max()) / temperature).exp()
+    noise = torch.empty_like(weights).exponential_(1, generator=generator)
+    return int(torch.argmax(weights / noise))
+
+
 class ContextualDistribution:
     """Typed autoregressive distribution, exact support and chosen-path log P.
 
@@ -1213,6 +1249,7 @@ class ContextualDistribution:
         self.guard = guard
         self.window_memory = window_memory
         self.recording = None  # a ``Recording`` to fill while an action is sampled
+        self.temperature = 1.0  # of every sampled choice; training samples at one, an evaluation may ask for less
         self.query = None  # the state's policy query, computed at the first categorical choice
         # What the guard said of an action at this decision: a walk asks of the same action more than once (a kind
         # is tested on its representatives, then its permitted choices are listed), and the answer cannot change.
@@ -1290,6 +1327,8 @@ class ContextualDistribution:
 
     def _choose(self, name, logits, selected, generator, trace):
         log_probs = torch.log_softmax(logits, 0)
+        if selected is None and self.temperature != 1.0:
+            selected = tempered(log_probs.detach(), self.temperature, generator)
         if selected is None:
             probabilities = log_probs.detach().exp()
             # A NaN, +inf or entirely -inf input makes every log-softmax entry NaN.

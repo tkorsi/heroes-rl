@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from math import copysign, log1p
 from ..model.policy import (ConditionalProbability, ContextualDistribution, _Kept, _exact_tree, _text, ground, map_key,
-                            object_row, observation_semantics)
+                            object_entries, object_row, observation_semantics)
 from .plan import History
 
 
@@ -253,7 +253,7 @@ def _map_recipe(model, observation, arena, cache=None, small=False):
         token = tokens[seen[5]] = len(tokens)
     heroes = tuple(hero.position for hero in observation.heroes)
     towns = tuple(town.position for town in observation.towns)
-    described = tuple((obj.position, obj.kind, obj.subtype, obj.owner) for obj in observation.objects)
+    described = object_entries(observation.objects)
     key = (observation.size, token, heroes, towns, described)  # ``map_key`` with the tiles by their number
     parts = cache.get(key)
     if parts is None:
@@ -280,9 +280,9 @@ def _map_recipe(model, observation, arena, cache=None, small=False):
                                                else model._float(rows.tolist()))
         things = cache[_OBJECTS].get((width, described))
         if things is None:
-            objects = sorted(described)  # by position, kind, subtype, owner
-            attributes = [object_row(kind, subtype, owner) for _, kind, subtype, owner in objects]
-            indices = [position[1] * width + position[0] for position, _, _, _ in objects]
+            objects = sorted(described)  # by position, kind, subtype, owner, band
+            attributes = [object_row(kind, subtype, owner, band) for _, kind, subtype, owner, band in objects]
+            indices = [entry[0][1] * width + entry[0][0] for entry in objects]
             if small:
                 made = _small_map(width, height, [], [], [], attributes, indices)
                 things = (made["object_attributes"], made["object_indices"])

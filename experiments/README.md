@@ -1,0 +1,40 @@
+# Stage specifications
+
+One JSON file per stage of the experiment tree (journal, 2026-12-03, "Back to the goal ..."). A file says what a
+stage trains and how it is read: the parent checkpoint, the arms and their settings, the seeds, the evaluations and
+the contrasts. `tools/experiments/stage.py prepare experiments/NAME.json` turns it into a frozen source, the arms and
+a job script under the private artifacts folder, and prints the commands that start it; it starts nothing itself.
+The module's docstring describes every field.
+
+The question, the criteria fixed before the first game, and the results of each stage are in the research journal,
+under the stage's name.
+
+| File | Stage | Journal entry |
+| --- | --- | --- |
+| `signal1.json` | A1: a value head that trains the trunk, and credit by game day | 2026-12-03, "The tree is to be carried out; A1 ..." |
+| `dayscheck.json` | A check, not an experiment of the tree: A1's first round replayed from the source with the bonus plan, on the runtime that writes a day line every day | 2026-12-03, "The every-day line in the real engine ..." |
+| `plancheck.json` | A check, not an experiment of the tree: growth1's two bonus plans paid in the real engine, twelve games | 2026-12-03, "growth1 ..." |
+| `plancheck2.json` | The same check after the winner's completion was made to follow the arm's credit by game day: one arm for each cell of growth1, the same twelve games | 2026-12-03, "`plancheck` observed ..." |
+| `plancheck3.json` | The same twelve games for the update's gradient clip: the value head clipped apart from the policy (`--clip-apart`), the trunk setting, and both | 2026-12-04, "The gradient clip ..." |
+| `growth1.json` | A bonus on the army the heroes carry, in the first month (F) and through the game (G), with and without credit by game day, every arm with `--clip-apart`; started if A1 does not adopt the trunk setting | 2026-12-03, "growth1 ...", and 2026-12-04, "The gradient clip ..." |
+| `growth1t.json` | The same stage with `--value-trunk 1` in every arm and one gradient norm over all, as A1's arms with the trunk; started instead if A1 adopts the trunk setting | 2026-12-03, "growth1 ...", and 2026-12-04, "The gradient clip ..." |
+| `growth1b.json` | Every cell of A1's base arms and of growth1 trained on from update 2108, each arm from its own state; prepared whole or in part (`stage.py prepare --arms ... --name ...`) by the rule fixed before growth1's result | 2026-12-04, "After growth1 ..." |
+| `growthcheck.json` | A check, not an experiment of the tree: the daily bonus for army growth paid in the real engine, one arm from A1's Ba, twelve games with their engine folders kept | 2026-12-04, "A bonus for army growth paid every day ..." |
+| `daily1.json` | The daily bonus for army growth on A1's whole-army arms, trained from update 2108 on growth1b's seeds, so that the chain's stage holds the controls; prepared whole or in part by the rule fixed before its first game | 2026-12-04, "A bonus for army growth paid every day ..." |
+| `econcheck.json` | A check, not an experiment of the tree: the runtime that records each player's economy and the daily bonus for the economy's growth in the real engine, on growthcheck's seeds, twelve games with their engine folders kept | 2026-12-04, "A bonus for the economy's growth ..." |
+| `econ1.json` | The daily bonus for the economy's growth (income and the growth of the built dwellings) on top of daily1's arms, on daily1's seeds, so that daily1 holds the controls | 2026-12-04, "A bonus for the economy's growth ..." |
+| `disc1.json` | A discount of 0.95 per game day on the arms of long2-1's B cell and of econ1, from update 2108 on their seeds, so that those stages hold the controls | 2026-12-05, "A discount per game day ..." |
+| `step1.json` | A learning rate of 1e-2 instead of 3e-3 on long2-1's four arms, from update 2108 on their seeds; stopped after two or three updates when the campaign was finalized | 2026-12-05, "A larger step for the update ..." |
+| `gather1.json` | A bonus of 0.05 for each pile, chest or mine on long2-1's four arms, from update 2108 on their seeds; stopped after four or five updates when the campaign was finalized | 2026-12-05, "The policy's heroes barely move ..." |
+| `reuse1.json` | Six epochs instead of two on long2-1's four arms, from update 2108 on their seeds; specified and tested, never prepared or launched | 2026-12-05, "More passes over each batch ..." |
+
+`signal1` was prepared by hand before `stage.py` existed; its file records the same configuration.
+
+A stage that trains a prepared stage's arms on has no file here: `stage.py extend STAGE NAME` derives it from that
+stage's `spec.json`, and the new stage's `spec.json` says in `extends` what it goes on from. The long run's first
+stage, `long2-1`, was prepared from `growth1b.json` with four of its arms (Ba, Bb, Ga, Gb), and `daily1c`, daily1's
+missing controls, with two others (La, Lb). The long run's later stages would have been made by `extend`; none was.
+
+The campaign that ran these stages was finalized on 2026-12-05, before the project moves to another platform. No
+stage is running, and none is set to start. The journal's entry of that day, "The campaign of 2026-12-03 to
+2026-12-05, closed ...", summarizes every stage's outcome.

@@ -10,6 +10,7 @@
 #include "../../lib/entities/artifact/ArtifactUtils.h"
 #include "../../lib/entities/artifact/CArtifactInstance.h"
 #include "../../lib/entities/building/CBuilding.h"
+#include "../../lib/mapObjects/CGCreature.h"
 #include "../../lib/mapObjects/CGHeroInstance.h"
 #include "../../lib/mapObjects/CGTownInstance.h"
 #include "../../lib/mapObjects/army/CStackInstance.h"
@@ -201,10 +202,10 @@ void ContextualState::supersede(int day, const char * reason)
 
 namespace
 {
-JsonNode tileJson(const explorer_rl::VisibleMap::Tile & tile)
+JsonNode tileJson(const explorer_rl::VisibleMap::Tile & tile, const explorer_rl::ContextualState & state)
 {
 	JsonNode item;
-	item["position"] = coordinates(int3(tile.x, tile.y, 0));
+	item["position"] = coordinates(state.shown(int3(tile.x, tile.y, 0)));
 	item["terrain"].Integer() = tile.terrain;
 	item["road"].Integer() = tile.road;
 	item["blocked"].Bool() = tile.blocked;
@@ -220,10 +221,12 @@ void writeObjects(JsonNode & observation, const explorer_rl::VisibleMap & map, e
 	{
 		JsonNode entry;
 		entry["handle"].String() = state.handle(object.id);
-		entry["position"] = coordinates(int3(object.x, object.y, 0));
+		entry["position"] = coordinates(state.shown(int3(object.x, object.y, 0)));
 		entry["kind"].Integer() = object.kind;
 		entry["subtype"].Integer() = object.subtype;
 		entry["owner"].String() = object.owner == 0 ? "self" : object.owner == 1 ? "opponent" : "neutral";
+		if(object.quantity)
+			entry["quantity"].Integer() = object.quantity;
 		objects.push_back(std::move(entry));
 	}
 }
@@ -234,7 +237,7 @@ void writeVisibleMap(JsonNode & observation, const explorer_rl::VisibleMap & map
 	auto & tiles = observation["tiles"].Vector();
 	tiles.reserve(map.tiles.size());
 	for(const auto & tile : map.tiles)
-		tiles.push_back(tileJson(tile));
+		tiles.push_back(tileJson(tile, state));
 	writeObjects(observation, map, state);
 }
 
@@ -252,7 +255,7 @@ bool writeMapChange(JsonNode & observation, const explorer_rl::VisibleMap & prev
 	auto & changes = observation["tile_changes"].Vector();
 	for(size_t index = 0; index < map.tiles.size(); ++index)
 		if(!(previous.tiles[index] == map.tiles[index]))
-			changes.push_back(tileJson(map.tiles[index]));
+			changes.push_back(tileJson(map.tiles[index], state));
 	writeObjects(observation, map, state);
 	return true;
 }
@@ -333,9 +336,14 @@ void ExplorerRL::readVisibleMap(explorer_rl::VisibleMap & map)
 				// each one is taken here, not when the JSON is written.
 				contextState.handle(id.getNum());
 				const auto owner = object->getOwner();
+				// A neutral stack's size band, as its hover text names it to any player (CGCreature::getHoverText).
+				int quantity = 0;
+				if(stackSizes && object->ID == Obj::MONSTER)
+					if(const auto * monster = dynamic_cast<const CGCreature *>(object); monster && !monster->stacks.empty())
+						quantity = static_cast<int>(monster->stacks.begin()->second->getQuantityID());
 				// This is a visible visitable tile, never an unseen footprint anchor.
 				map.objects.push_back({id.getNum(), x, y, object->ID.getNum(), object->subID.getNum(),
-					owner == playerID ? 0 : owner.isValidPlayer() ? 1 : 2});
+					owner == playerID ? 0 : owner.isValidPlayer() ? 1 : 2, quantity});
 			}
 		}
 }
@@ -452,7 +460,7 @@ JsonNode ExplorerRL::contextualObservation(explorer_rl::VisibleMap & map, bool m
 		JsonNode item;
 		const auto handle = contextState.handle(hero->id.getNum());
 		item["handle"].String() = handle;
-		item["position"] = coordinates(hero->visitablePos());
+		item["position"] = coordinates(contextState.shown(hero->visitablePos()));
 		item["movement"].Integer() = hero->movementPointsRemaining();
 		item["movement_max"].Integer() = movementLimit(*hero);
 		if(armyManagement) item["in_garrison"].Bool() = hero->isGarrisoned();
@@ -469,7 +477,7 @@ JsonNode ExplorerRL::contextualObservation(explorer_rl::VisibleMap & map, bool m
 		JsonNode item;
 		const auto handle = contextState.handle(town->id.getNum());
 		item["handle"].String() = handle;
-		item["position"] = coordinates(town->visitablePos());
+		item["position"] = coordinates(contextState.shown(town->visitablePos()));
 		observation["towns"].Vector().push_back(std::move(item));
 		// A garrison hero was already emitted with the owned heroes. Reading
 		// the town itself, rather than getUpperArmy(), avoids duplicating it.
@@ -564,6 +572,15 @@ JsonNode ExplorerRL::contextualObservation(explorer_rl::VisibleMap & map, bool m
 		if(capabilityModal && contextState.panel == "spellbook")
 			observation["window"]["mana"].Integer() = callback->getHero(ObjectInstanceID(contextState.subjects.at(contextState.subject)))->mana;
 	}
+	return observation;
+}
+
+JsonNode ExplorerRL::teacherObservation()
+{
+	// The army teacher recorder: a stable game state (the recorded AI's shared lock) and stateMutex held.
+	explorer_rl::VisibleMap map;
+	auto observation = contextualObservation(map);
+	writeVisibleMap(observation, map, contextState);
 	return observation;
 }
 
@@ -1249,7 +1266,7 @@ bool ExplorerRL::executeContextualAction(const JsonNode & action, int64_t decisi
 			const auto size = callback->getMapSize();
 			if(action["x"].Integer() < 0 || action["x"].Integer() >= size.x || action["y"].Integer() < 0 || action["y"].Integer() >= size.y)
 				throw std::runtime_error("Destination outside public map bounds");
-			destination = int3(static_cast<int>(action["x"].Integer()), static_cast<int>(action["y"].Integer()), 0);
+			destination = contextState.actual(int3(static_cast<int>(action["x"].Integer()), static_cast<int>(action["y"].Integer()), 0));
 		}
 		contextState.executing = true;
 		contextState.commands = 0;
@@ -1400,7 +1417,7 @@ bool ExplorerRL::executeContextualAction(const JsonNode & action, int64_t decisi
 			if(status.empty())
 				status = arrived ? "reached" : "movement_limit";
 			result = resultNode(status.c_str(), true);
-			result["position"] = coordinates(hero->visitablePos());
+			result["position"] = coordinates(contextState.shown(hero->visitablePos()));
 			result["movement"].Integer() = hero->movementPointsRemaining();
 			result["destination_reached"].Bool() = arrived;
 		}
@@ -1427,9 +1444,18 @@ void ExplorerRL::showStructuredInfoDialog(EInfoWindowMode mode, const MetaString
 		event["notice"] = explorer_rl::normalizeNotice(mode, text, components, playerID, names, adventureDialogs, expandedInterface);
 		contextualEvent(std::move(event));
 	}
-	catch(const explorer_rl::UnsupportedNotice &)
+	catch(const explorer_rl::UnsupportedNotice & error)
 	{
-		unsupported("unsupported_interaction: informational notice");
+		// The refusal's reason, the display mode, the component types and the start of the native text go into the
+		// failure message for diagnosis only; the policy never sees them.
+		std::string shown = text.toString();
+		if(shown.size() > 160)
+			shown.resize(160);
+		std::string kinds;
+		for(const auto & component : components)
+			kinds += (kinds.empty() ? "" : ",") + std::to_string(static_cast<int>(component.type));
+		unsupported("unsupported_interaction: informational notice (" + std::string(error.what()) + "; mode "
+			+ std::to_string(static_cast<int>(mode)) + "; components [" + kinds + "]; text: " + shown + ")");
 	}
 }
 

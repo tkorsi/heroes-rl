@@ -21,13 +21,21 @@
 
 /// A restricted adventure interface, not an adventure strategy.
 /// The external learner selects every movement attempt and end-turn action.
-class ExplorerRL final : public CAdventureAI
+class ExplorerRL final : public CAdventureAI, public ExperimentArmyTeacher
 {
 public:
 	~ExplorerRL() override;
+	/// A recorder on a built-in AI seat (EXPLORER_RL_TEACHER=1), never that seat's interface: no worker, no policy
+	/// transport. Before each of the seat's army requests it writes the request and, when our action interface can
+	/// make exactly that request in one of the seat's own town windows, the observations our policy would have in
+	/// that window and the action of each step (Teacher.cpp).
+	void initArmyTeacher(std::shared_ptr<CCallback> callback) override;
+	void beforeRequest(const CPackForServer & request) override;
 	void initGameInterface(std::shared_ptr<Environment> ENV, std::shared_ptr<CCallback> CB) override;
 	std::string getBattleAIName() const override { return "BattleAI"; }
 	void yourTurn(QueryID queryID) override;
+	/// Every player's turn start, on the network thread. Only the battle record's start-of-day line reads it.
+	void playerStartsTurn(PlayerColor player) override;
 	void finish() override;
 	void requestSent(const CPackForServer * pack, int requestID) override;
 	void requestRealized(PackageApplied * pack) override;
@@ -133,6 +141,9 @@ private:
 	/// EXPLORER_RL_TILE_CHANGES=1, with the switch above: a view that changed
 	/// the map while the same tiles stayed visible sends only the changed ones.
 	bool tileChanges = false;
+	/// EXPLORER_RL_STACK_SIZE=1: each visible neutral stack's object carries its size band, the "few" to "legion"
+	/// of its hover text (CGCreature::getHoverText), as "quantity". Off by default; set before the first pack.
+	bool stackSizes = false;
 	int64_t visibleCaptureMicros = 0; ///< since the last profiled message, protected by stateMutex
 	int64_t visibleCaptures = 0; ///< protected by stateMutex
 	/// Engine-side replay evidence (VCMI_EXPERIMENT_REPLAY=1): the pack position
@@ -152,6 +163,43 @@ private:
 	int64_t lastSendMicros = 0; ///< protected by sendMutex
 	int64_t lastMessageBytes = 0; ///< protected by sendMutex
 
+	std::FILE * teacherOutput = nullptr; ///< the army teacher record, protected by stateMutex
+	bool teacherMirror = false; ///< the recorded seat is shown the map mirrored (EXPLORER_RL_TEACHER_MIRROR=1)
+	int64_t teacherRequests = 0; ///< army requests recorded, protected by stateMutex
+	void readInterfaceProfile(); ///< EXPLORER_RL_INTERFACE and EXPLORER_RL_ARMY_INFORMATION
+	/// Stable game state and stateMutex held: the full observation of the current contextState, map included.
+	JsonNode teacherObservation();
+	/// Stable game state and stateMutex held: one army request of the recorded seat as a record line.
+	JsonNode teacherRecord(const CPackForServer & request);
+
+	/// The battle record (EXPLORER_RL_BATTLE_RECORD=1, BattleRecord.cpp): a "start" and an "end" line per battle of this
+	/// seat in $VCMI_EXPERIMENT_DIR/battles-p<player>.jsonl, with both sides' armies and both players' totals read from
+	/// the engine's own state. It names engine ids and reads through the fog of war, so it never reaches the policy.
+	bool battleRecord = false; ///< set before the game's first pack, read-only afterwards
+	std::FILE * battleOutput = nullptr; ///< protected by stateMutex
+	int64_t battleOrdinal = 0; ///< battle starts recorded, protected by stateMutex
+	struct OpenBattle
+	{
+		int64_t ordinal;
+		int battleID;
+		BattleSide side;
+		std::array<int, 4> ids; ///< engine ids of the attacker's army and hero, then the defender's; -1 for none
+	};
+	std::optional<OpenBattle> openBattle; ///< the battle whose start was recorded last, protected by stateMutex
+	void openBattleRecord(); ///< in initGameInterface; a file it cannot create is the worker's failure
+	/// Network thread, never throws: the start line of a battle, numbered by its ordinal.
+	void recordBattleStart(const BattleID & battleID, const CCreatureSet * army1, const CCreatureSet * army2, int3 tile,
+		const CGHeroInstance * hero1, const CGHeroInstance * hero2, BattleSide side) noexcept;
+	void recordBattleEnd(const BattleID & battleID, const BattleResult * result) noexcept; ///< network thread, never throws
+	JsonNode battleHandles(const std::array<int, 4> & ids) const; ///< stateMutex held; looks handles up, never assigns one
+	void writeBattleRecord(const JsonNode & record); ///< stateMutex held
+	int startOfDayChecked = 0; ///< the last day whose first turn start was seen; network thread only
+	/// EXPLORER_RL_DAY_LINES=1 (with the battle record): the record's "day" line at the start of every day instead
+	/// of days 7, 14 and 28 alone. Set before the game's first pack, read-only afterwards.
+	bool dayLines = false;
+	/// Network thread, never throws: at the first turn start of days 7, 14 and 28, or of every day with dayLines, a
+	/// "day" line with both players' whole armies.
+	void recordStartOfDay(PlayerColor first) noexcept;
 	void run() noexcept;
 	void runTurn(QueryID queryID);
 	void connectPolicy();

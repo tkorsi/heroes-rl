@@ -222,7 +222,8 @@ JsonNode ExplorerRL::capabilityPanel()
 		{
 			auto selected = choice("inspect_object", subject);
 			selected["destination"].String() = contextState.handle(target->id.getNum());
-			selected["x"].Integer() = target->visitablePos().x; selected["y"].Integer() = target->visitablePos().y;
+			const auto place = contextState.shown(target->visitablePos());
+			selected["x"].Integer() = place.x; selected["y"].Integer() = place.y;
 			append(result, "choices", std::move(selected));
 			if(contextState.capabilityInspected == target->id.getNum()) inspected = target;
 		}
@@ -372,7 +373,8 @@ JsonNode ExplorerRL::capabilityPanel()
 					// Do not call native destination validation behind fog: its
 					// occupancy test would reveal hidden objects through the mask.
 					auto selected = choice("cast_adventure_spell", subject); selected["spell"].Integer() = spell->id.getNum();
-					selected["x"].Integer() = x; selected["y"].Integer() = y;
+					const auto place = contextState.shown(target);
+					selected["x"].Integer() = place.x; selected["y"].Integer() = place.y;
 					append(result, "choices", std::move(selected));
 				}
 			}
@@ -492,7 +494,8 @@ void ExplorerRL::showWorldViewEx(const std::vector<ObjectPosInfo> & objects, boo
 			auto shown = item("world_object", subject, static_cast<int>(object.id));
 			shown["amount"].Integer() = object.subId;
 			shown["owner"].String() = object.owner == playerID ? "self" : object.owner.isValidPlayer() ? "opponent" : "neutral";
-			shown["x"].Integer() = object.pos.x; shown["y"].Integer() = object.pos.y; shown["z"].Integer() = object.pos.z;
+			const auto place = contextState.shown(object.pos);
+			shown["x"].Integer() = place.x; shown["y"].Integer() = place.y; shown["z"].Integer() = place.z;
 			append(pending.panel, "items", std::move(shown));
 		}
 		if(showTerrain)
@@ -506,7 +509,8 @@ void ExplorerRL::showWorldViewEx(const std::vector<ObjectPosInfo> & objects, boo
 				const auto * tile = callback->getTileUnchecked(int3(x, y, z));
 				if(!tile) throw std::runtime_error("Missing revealed terrain tile");
 				auto shown = item("world_terrain", subject, tile->getTerrainID().getNum());
-				shown["x"].Integer() = x; shown["y"].Integer() = y; shown["z"].Integer() = z;
+				const auto place = contextState.shown(int3(x, y, z));
+				shown["x"].Integer() = place.x; shown["y"].Integer() = place.y; shown["z"].Integer() = place.z;
 				append(pending.panel, "items", std::move(shown));
 			}
 		}
@@ -623,7 +627,7 @@ bool ExplorerRL::executeCapabilityAction(const JsonNode & action, int64_t decisi
 		else if(cast)
 		{
 			const int3 target = selected["x"].isNull() ? int3(-1, -1, -1)
-				: int3(selected["x"].Integer(), selected["y"].Integer(), actor->visitablePos().z);
+				: contextState.actual(int3(static_cast<int>(selected["x"].Integer()), static_cast<int>(selected["y"].Integer()), actor->visitablePos().z));
 			callback->castSpell(actor, SpellID(selected["spell"].Integer()), target);
 		}
 		else if(answer) callback->sendQueryReply(kind == "cancel_spell_target" ? std::nullopt : std::optional<int32_t>(reply), QueryID(query));

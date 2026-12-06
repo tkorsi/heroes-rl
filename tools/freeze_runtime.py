@@ -22,7 +22,7 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-PROGRAMS = ("vcmiclient", "vcmiserver", "vcmireplay", "libvcmi.dylib")
+PROGRAMS = ("vcmiclient", "vcmiserver", "vcmireplay", "vcmimapgen", "libvcmi.dylib")
 PLUGINS = ("BattleAI", "EmptyAI", "ExplorerRL", "Nullkiller", "StupidAI")
 
 

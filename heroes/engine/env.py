@@ -13,6 +13,11 @@ completed  the engine finished it and both seats received complementary
 truncated  a decision arrived past the day or action limit and the caller
            stopped the game there.
 failed     anything else: a crash, a protocol error, a silent engine.
+
+For an evaluation the policy can play one seat against the engine's built-in
+Nullkiller AI (``reset(..., players=(seat,))``): only that seat sends requests,
+and a completed game needs the policy seat's terminal, both seats' native
+end-of-game callbacks and the engine's built-in end-of-game line in its log.
 """
 from __future__ import annotations
 
@@ -273,7 +278,8 @@ class Env:
     def __init__(self, engine, limits=Limits()):
         self.engine, self.limits = engine, limits
         self.process = None
-        self.sides = ()
+        self.sides = ()  # the seats the policy plays, in player order
+        self.seat_of = {}  # player number -> its side, for every seat the policy plays
         self.log = None
         self.local_folder = None  # the folder of the seats' local sockets while a game runs
         self.idle = None  # called with no argument whenever the environment is about to wait for the engine
@@ -282,18 +288,23 @@ class Env:
         return Producer(str(episode), player, interface=self.engine.interface, army_information=self.engine.army_information)
 
     # -- the caller's interface ------------------------------------------------
-    def reset(self, directory, episode, seed, game_map=None):
+    def reset(self, directory, episode, seed, game_map=None, players=(0, 1), teacher=False):
         """Start game ``episode`` with engine ``seed`` in the new folder ``directory``.
 
         ``game_map`` is another map file for this game alone; without it the game is the engine's own map.
+        ``players`` are the seats the policy plays: both, or one against the engine's built-in opponent.
+        With ``teacher`` the engine records that opponent's army requests (``teacher_records``).
         """
         self.close()
+        players = tuple(players)
+        if players not in ((0, 1), (0,), (1,)):
+            raise ValueError(f"The policy plays both seats or one: {players}")
         self.directory = Path(directory).expanduser().resolve()
         self.directory.mkdir(parents=True)
         self.stopping, self.exited = threading.Event(), threading.Event()
         self.request = self.result = self.failure = self.exit_code = self.limit = None
         sides = []
-        for player in (0, 1):
+        for player in players:
             listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             listener.bind(("127.0.0.1", 0))
             listener.listen(1)
@@ -313,12 +324,15 @@ class Env:
                 shutil.rmtree(self.local_folder, ignore_errors=True)
                 self.local_folder = None
         self.sides = tuple(sides)
+        self.seat_of = {side.player: side for side in self.sides}
         self.events = _Events(self.sides, raw=self.raw)
         (self.directory / "logs").mkdir()
         self.log = (self.directory / "logs" / "process.log").open("w")
         try:
             ports = [side.listener.getsockname()[1] for side in self.sides]
-            extra = {} if game_map is None else {"game_map": game_map}
+            extra = {"players": players} if game_map is None else {"game_map": game_map, "players": players}
+            if teacher:
+                extra["teacher"] = True
             if self.local_folder is not None:
                 extra["sockets"] = [side.local.getsockname() for side in self.sides]
             self.process = self.engine.launch(self.directory, episode, seed, ports, self.log, **extra)
@@ -337,7 +351,7 @@ class Env:
         """Answer the current request and wait for the next one."""
         if self.request is None:
             raise ValueError("There is no request to answer")
-        side = self.sides[self.request.player]
+        side = self.seat_of[self.request.player]
         response = side.producer.response(action)  # refuses an action the decision does not offer
         held = side.producer.history.decision
         self.request = None
@@ -389,11 +403,11 @@ class Env:
 
     def frames(self, player):
         """Every frame the seat has received or produced so far."""
-        return tuple(self.sides[player].producer.history._frames)
+        return tuple(self.seat_of[player].producer.history._frames)
 
     def received(self, player):
         """The seat's frames so far as the growing list itself; frame ``n`` is at position ``n``. Read only."""
-        return self.sides[player].producer.history._frames
+        return self.seat_of[player].producer.history._frames
 
     def forget(self, player, before):
         """Drop the observations and offers of the seat's frames before ``before``, to bound a long game's memory.
@@ -401,7 +415,7 @@ class Env:
         ``before`` is at most the seat's latest decision. The frames stay in
         their places, without what they showed.
         """
-        self.sides[player].producer.history.forget(before)
+        self.seat_of[player].producer.history.forget(before)
 
     @property
     def day(self):
@@ -410,6 +424,14 @@ class Env:
     @property
     def gold_mine_captures(self):
         return tuple(side.producer.gold_mine_captures for side in self.sides)
+
+    def mechanics(self):
+        """What each policy seat met and did on the map in this game (``heroes.mechanics.tally``), in player order."""
+        from .. import mechanics
+        return tuple({**mechanics.tally(side.producer.event_log, side.producer.enemy_town_seen, side.producer.town_captures,
+                                        side.producer.history.day if side.producer.terminal == "win" else None),
+                      **mechanics.army_tally(side.producer.army_log.values())}
+                     for side in self.sides)
 
     def close(self):
         """Stop the engine and release sockets and files. The seats' frames stay readable."""
@@ -476,7 +498,7 @@ class Env:
         if kind == "exit":
             self.exit_code = payload
             return
-        side = self.sides[player]
+        side = self.seat_of[player]
         if kind == "message":
             try:
                 side.producer.ingest(payload)
@@ -534,6 +556,8 @@ class Env:
                 self.idle()  # the engine is working: the caller may use the time
             event = self._wait()
             if event is None:
+                # The threads of a hung engine show what it waits for; the stop that follows ends them.
+                engine_process.capture_stacks(self.process, self.directory / "logs" / "stacks.txt")
                 self._fail("engine_silent", f"No engine event for {self.limits.idle_seconds} s")
             else:
                 self._fold(event)
@@ -596,6 +620,8 @@ class Env:
         # it is checked below like any other. A seat that never connected, or a game nobody acted in, is not.
         if any(not side.producer.ready for side in self.sides) or not any(side.actions for side in self.sides):
             return End("failed", "seat_never_acted")
+        if len(self.sides) == 1:
+            return self._classify_builtin(log)
         if log.count("Experiment self-play complete. Ending game.") != 1:
             return End("failed", "unverified_terminal", detail="The engine log has no single end-of-game line")
         outcomes = []
@@ -609,6 +635,31 @@ class Env:
         if set(outcomes) != {"win", "loss"}:
             return End("failed", "unverified_terminal", detail="Both seats report the same outcome")
         return End("completed", "natural_terminal", tuple(outcomes))
+
+    def _classify_builtin(self, log):
+        """The end of a game the policy played on one seat against the engine's built-in opponent.
+
+        The engine logs both seats' native end-of-game callbacks (``CClient::recordBuiltinNativeTerminal``), the
+        policy seat's terminal delivery, and one line once both callbacks are in; the policy seat's socket terminal
+        must agree with all of them. The outcomes are by seat, red first, as in self-play.
+        """
+        side = self.sides[0]
+        if log.count("Experiment built-in evaluation complete. Ending game.") != 1:
+            return End("failed", "unverified_terminal", detail="The engine log has no single built-in end-of-game line")
+        words = {"won": "win", "lost": "loss"}
+        native = []
+        for player in (0, 1):
+            logged = re.findall(rf"Experiment native player {player} (won|lost)\. Terminal callbacks complete\.", log)
+            if len(logged) != 1:
+                return End("failed", "unverified_terminal", detail=f"{COLORS[player]}: no single native end-of-game line")
+            native.append(words[logged[0]])
+        if set(native) != {"win", "loss"}:
+            return End("failed", "unverified_terminal", detail="Both seats report the same outcome")
+        delivered = re.findall(rf"Experiment player {side.player} (won|lost)\. Terminal received\.", log)
+        if len(delivered) != 1 or not words[delivered[0]] == native[side.player] == side.producer.terminal:
+            return End("failed", "unverified_terminal",
+                       detail=f"{COLORS[side.player]}: the engine log and the socket disagree on the outcome")
+        return End("completed", "natural_terminal", tuple(native))
 
 
 _LOOP_REQUEST, _LOOP_PENDING, _LOOP_ENDING, _LOOP_EVENTS, _LOOP_EOF, _LOOP_ERROR, _LOOP_SILENT, _LOOP_INGEST = range(8)
@@ -641,13 +692,26 @@ class NativeEnv(Env):
                                         profile.action_schema, self.engine.army_information)
 
     def producer(self, player):
-        return self.sides[player].producer
+        return self.seat_of[player].producer
 
-    def reset(self, directory, episode, seed, game_map=None):
+    def mechanics(self):
+        from .. import mechanics
+        from ..model import native
+        module, tallies = native.module(), []
+        for side in self.sides:
+            log, seen, captured = module.event_log(side.producer)
+            won = side.producer.day if side.producer.terminal == "win" else None
+            tallies.append(mechanics.tally(log, None if seen < 0 else seen, captured, won))
+        return tuple(tallies)
+
+    def reset(self, directory, episode, seed, game_map=None, players=(0, 1)):
+        if tuple(players) != (0, 1):
+            raise ValueError("The native game loop plays both seats; a game against the built-in opponent uses Env")
         # The values and trees of the games before are dropped once nothing of theirs is alive: a worker plays
         # game after game, and every game interns its own observations.
         self.close()
         self.sides = ()
+        self.seat_of = {}
         from ..model import native
         native.module().reset_values()
         return super().reset(directory, episode, seed, game_map=game_map)
@@ -656,7 +720,7 @@ class NativeEnv(Env):
         """Answer the current request with the action of value id ``action`` and wait for the next one."""
         if self.request is None:
             raise ValueError("There is no request to answer")
-        side = self.sides[self.request.player]
+        side = self.seat_of[self.request.player]
         line = side.producer.answer(action)  # refuses an action the decision does not offer
         held = self.request.decision
         self.request = None
@@ -716,7 +780,7 @@ class NativeEnv(Env):
             limit = "game_day_limit" if value == 1 else "agent_action_limit" if value == 2 else None
             self.request = Request(player, (), limit, decision)
             return self.request
-        side = self.sides[value] if code in (_LOOP_EOF, _LOOP_ERROR, _LOOP_INGEST) else None
+        side = self.seat_of[value] if code in (_LOOP_EOF, _LOOP_ERROR, _LOOP_INGEST) else None
         if code == _LOOP_EOF:
             if events.buffers[side.player]:
                 events._end(side, ("error", side.player, "ValueError: Stream ended inside a message"))
@@ -735,7 +799,7 @@ class NativeEnv(Env):
             self._fail("engine_silent", f"No engine event for {self.limits.idle_seconds} s")
         if pending is not None:  # the rest of step: fold what is there, then send or drop the answer
             held, line, action = pending
-            asker = self.sides[player]
+            asker = self.seat_of[player]
             self._drain()
             decision, answered, _ = asker.producer.open()
             if self.failure is None and self.exit_code is None and decision == held and not answered and not self._ending():

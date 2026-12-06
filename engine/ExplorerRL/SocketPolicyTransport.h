@@ -13,4 +13,7 @@ extern const char RAW_JSON_MARK[];
 /// ``first`` and ``second``, two objects without a key in common, written as one object, keys in order as a
 /// JsonNode holding both would have them; false (``out`` unusable) for a float, which the writer leaves to VCMI.
 bool appendMerged(std::string & out, const JsonNode & first, const JsonNode & second);
+/// ``node`` as one line of JSON, appended to ``out`` as the policy socket writes it; false (``out`` unusable) for a
+/// float, which the writer leaves to VCMI.
+bool appendLine(std::string & out, const JsonNode & node);
 }

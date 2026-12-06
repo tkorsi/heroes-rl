@@ -125,6 +125,82 @@ def test_the_minibatch_settings_reach_the_update_and_the_log(config):
     assert [restore(item).optimizer.param_groups[0]["lr"] for item in (config, faster)] == [3e-4, 8.5e-4]
 
 
+def test_the_day_discount_reaches_the_update_and_the_log(config):
+    main(["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--day-discount", "0.98",
+          "--day-lambda", "0.9", "--win-discount", "0.99", "--state", str(config.state), "--legacy", str(config.legacy),
+          "--vcmi", str(config.vcmi), "--game-data", str(config.game_data), "--backend", "torch"])
+    records = _log(config)
+    assert (records[0]["ppo"]["day_discount"], records[0]["ppo"]["day_lambda"], records[0]["ppo"]["win_discount"]) == \
+        (0.98, 0.9, 0.99)
+    update = next(record for record in records if record["event"] == "update")
+    # The update's record carries the readout of the values it started from (heroes.learner.ppo.value_readout).
+    assert update["value_readout"]["decisions"] == update["trajectory_samples"] and "explained" in update["value_readout"]
+    for bad in (["--day-discount", "0"], ["--day-discount", "1.5"], ["--day-lambda", "-0.1"], ["--win-discount", "0"],
+                ["--win-discount", "1.01"]):
+        with pytest.raises(SystemExit) as refused:
+            main(["train", "2", *bad, "--state", str(config.state.with_name("unused"))])
+        assert refused.value.code == 2
+
+
+def test_clipping_the_value_head_apart_reaches_the_update_and_the_log(config):
+    mx = pytest.importorskip("mlx.core")
+    if not mx.metal.is_available():
+        pytest.skip("the MLX update needs an Apple GPU")
+    arguments = ["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--games-per-minibatch", "1",
+                 "--legacy", str(config.legacy), "--vcmi", str(config.vcmi), "--game-data", str(config.game_data),
+                 "--backend", "mlx"]
+    main([*arguments, "--state", str(config.state)])
+    apart = replace(config, state=config.state.with_name("apart"))
+    main([*arguments, "--clip-apart", "--state", str(apart.state)])
+    plain, parted = _log(config), _log(apart)
+    assert (plain[0]["ppo"]["clip_apart"], parted[0]["ppo"]["clip_apart"]) == (False, True)
+    plain, parted = (next(record for record in records if record["event"] == "update") for records in (plain, parted))
+    assert "clip_groups" not in plain and len(parted["clip_groups"]) == len(parted["steps"]) == 2
+    # These scripted games leave the policy one choice a decision, so only the value head has a gradient.
+    for (rest, head), step in zip(parted["clip_groups"], parted["steps"]):
+        assert rest >= 0 and head > 0 and (rest ** 2 + head ** 2) ** 0.5 == pytest.approx(step[-1], rel=1e-4)
+
+
+def test_mirror_blue_reaches_the_engine_and_the_log(config):
+    from pathlib import Path
+    from heroes.engine import process
+    arguments = ["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--mirror-blue", "--state",
+                 str(config.state), "--legacy", str(config.legacy), "--vcmi", str(config.vcmi), "--game-data",
+                 str(config.game_data), "--backend", "torch"]
+    with pytest.raises(RuntimeError, match="cannot mirror"):  # refused before any game
+        main(arguments)
+    assert not (config.state / "log.jsonl").exists()
+    plugins = Path(config.vcmi).parent / "AI"
+    plugins.mkdir()
+    (plugins / "libExplorerRL.dylib").write_bytes(b"EXPLORER_RL_MIRROR_")
+    process.mirrors.cache_clear()
+    main(arguments)
+    records = _log(config)
+    assert records[0]["mirror_blue"] is True
+    assert any(record["event"] == "update" for record in records)
+    assert Config().mirror_blue is False and Config().engine().mirrored == ()
+
+
+def test_seat_relative_reaches_the_engine_and_the_log_and_excludes_mirror_blue(config, capsys):
+    from pathlib import Path
+    from heroes.engine import process
+    base = ["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--state", str(config.state),
+            "--legacy", str(config.legacy), "--vcmi", str(config.vcmi), "--game-data", str(config.game_data),
+            "--backend", "torch"]
+    with pytest.raises(SystemExit) as refused:
+        main([*base, "--seat-relative", "--mirror-blue"])
+    assert refused.value.code == 2 and "not both" in capsys.readouterr().err
+    plugins = Path(config.vcmi).parent / "AI"
+    plugins.mkdir()
+    (plugins / "libExplorerRL.dylib").write_bytes(b"EXPLORER_RL_MIRROR_")
+    process.mirrors.cache_clear()
+    main([*base, "--seat-relative"])
+    records = _log(config)
+    assert records[0]["seat_relative"] is True and records[0]["mirror_blue"] is False
+    assert any(record["event"] == "update" for record in records)
+    assert Config().seat_relative is False and Config().engine().seat_relative is False
+
+
 def test_both_seats_of_a_game_are_trained_on(config, play_fake, fake_engine, tmp_path):
     from heroes import actor
     from heroes.engine.env import Env
@@ -348,3 +424,353 @@ def test_a_stopped_game_is_trained_on_with_a_bootstrap(config, monkeypatch):
     games = [record for record in _log(config) if record["event"] == "game"]
     assert {(record["status"], record["reason"]) for record in games} == {("truncated", "game_day_limit")}
     assert state.progress["updates"] == 1
+
+
+def test_the_parity_bonus_reaches_the_rewards_and_the_log(fake_engine, tmp_path):
+    from pathlib import Path
+    from heroes.engine import process
+    engine = fake_engine(days=15, winner=1)  # the scripted record: red 1100 + 100 a day, blue 900 + 150
+    arguments = ["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--both-seats",
+                 "--parity-bonus", "0.2", "--parity-scales", "3600,5000,9000", "--state", str(tmp_path / "state"),
+                 "--legacy", str(tmp_path / "legacy"), "--vcmi", str(engine.binary), "--game-data", str(engine.data),
+                 "--backend", "torch"]
+    with pytest.raises(RuntimeError, match="cannot record battles"):  # refused before any game
+        main(arguments)
+    plugins = Path(engine.binary).parent / "AI"
+    plugins.mkdir()
+    (plugins / "libExplorerRL.dylib").write_bytes(b"EXPLORER_RL_BATTLE_RECORD")
+    process.records_battles.cache_clear()
+    main(arguments)
+    records = [json.loads(line) for line in (tmp_path / "state" / "log.jsonl").read_text().splitlines()]
+    assert (records[0]["battle_record"], records[0]["parity_bonus"], records[0]["parity_scales"]) == (True, 0.2,
+                                                                                                    [3600, 5000, 9000])
+    games = [record for record in records if record["event"] == "game"]
+    assert len(games) == 2 and any(record["event"] == "update" for record in records)
+    for game in games:  # the game ended on day 15: days 7 and 14 measured
+        assert game["parity"] == {"red": {"7": [1800, 1950], "14": [2500, 3000]},
+                                  "blue": {"7": [1950, 1800], "14": [3000, 2500]}}
+        assert game["parity_bonuses"]["red"] == pytest.approx(0.2 * 1800 / 3600 + 0.2 * 2500 / 5000, abs=1e-5)
+        assert game["parity_bonuses"]["blue"] == pytest.approx(0.2 * 1950 / 3600 + 0.2 * 3000 / 5000, abs=1e-5)
+    assert Config().battle_record is False and Config().parity_bonus == 0.0  # off by default
+    for bad in (["--parity-bonus", "0", "--parity-scales", "1,2,3"], ["--parity-bonus", "0.2"],
+                ["--parity-scales", "1,2,3"], ["--parity-bonus", "0.2", "--parity-scales", "1,2"]):
+        with pytest.raises(SystemExit) as refused:
+            main(["train", "2", *bad, "--state", str(tmp_path / "unused")])
+        assert refused.value.code == 2
+
+
+def test_bonus_days_through_the_game_need_a_line_for_every_day_and_complete_for_the_winner(fake_engine, tmp_path):
+    from pathlib import Path
+    from heroes.engine import process
+    engine = fake_engine(days=15, winner=1)  # blue wins on day 15; the record: red 1100 + 100 a day, blue 900 + 150
+    arguments = ["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--both-seats",
+                 "--parity-bonus", "0.2", "--parity-days", "3,7,21", "--parity-scales", "2800,3600,9000",
+                 "--parity-complete", "--state", str(tmp_path / "state"), "--legacy", str(tmp_path / "legacy"),
+                 "--vcmi", str(engine.binary), "--game-data", str(engine.data), "--backend", "torch"]
+    plugins = Path(engine.binary).parent / "AI"
+    plugins.mkdir()
+    (plugins / "libExplorerRL.dylib").write_bytes(b"EXPLORER_RL_BATTLE_RECORD")
+    process.records_battles.cache_clear()
+    process.records_every_day.cache_clear()
+    with pytest.raises(RuntimeError, match="cannot record every day"):  # refused before any game
+        main(arguments)
+    (plugins / "libExplorerRL.dylib").write_bytes(b"EXPLORER_RL_BATTLE_RECORD\0EXPLORER_RL_DAY_LINES")
+    process.records_every_day.cache_clear()
+    main(arguments)
+    records = [json.loads(line) for line in (tmp_path / "state" / "log.jsonl").read_text().splitlines()]
+    start = records[0]
+    assert (start["parity_days"], start["parity_scales"], start["parity_complete"], start["day_lines"]) == (
+        [3, 7, 21], [2800, 3600, 9000], True, True)
+    assert start["parity_complete_decay"] == 1.0
+    games = [record for record in records if record["event"] == "game"]
+    assert len(games) == 2 and any(record["event"] == "update" for record in records)
+    for game in games:
+        assert game["outcomes"] == ["loss", "win"] and game["day"] == 15
+        # The log keeps the bonus days the game reached, the engine's own days and each week's start.
+        assert game["parity"]["red"] == {"3": [1400, 1350], "7": [1800, 1950], "14": [2500, 3000]}
+        assert game["parity_bonuses"]["red"] == pytest.approx(0.2 * 1400 / 2800 + 0.2 * 1800 / 3600, abs=1e-5)
+        # Blue won before day 21: that day's whole bonus is its own.
+        assert game["parity_bonuses"]["blue"] == pytest.approx(0.2 * 1350 / 2800 + 0.2 * 1950 / 3600 + 0.2, abs=1e-5)
+    # A weight for each bonus day in place of the one weight: day 3 pays 0.4, day 7 nothing, day 21 0.1.
+    weighted = [item for item in arguments if item not in ("--parity-bonus", "0.2")]
+    weighted[weighted.index(str(tmp_path / "state"))] = str(tmp_path / "weighted")
+    main([*weighted, "--parity-weights", "0.4,0,0.1"])
+    records = [json.loads(line) for line in (tmp_path / "weighted" / "log.jsonl").read_text().splitlines()]
+    assert (records[0]["parity_weights"], records[0]["parity_bonus"]) == ([0.4, 0.0, 0.1], 0.4)
+    for game in (record for record in records if record["event"] == "game"):
+        assert game["parity_bonuses"]["red"] == pytest.approx(0.4 * 1400 / 2800, abs=1e-5)
+        assert game["parity_bonuses"]["blue"] == pytest.approx(0.4 * 1350 / 2800 + 0.1, abs=1e-5)
+    # With credit by game day the winner's unreached day counts as the update would have counted it from the game's
+    # last day: day 21 is six days after day 15.
+    credited = list(arguments)
+    credited[credited.index(str(tmp_path / "state"))] = str(tmp_path / "credited")
+    main([*credited, "--day-lambda", "0.9"])
+    records = [json.loads(line) for line in (tmp_path / "credited" / "log.jsonl").read_text().splitlines()]
+    assert records[0]["parity_complete_decay"] == pytest.approx(0.9)
+    for game in (record for record in records if record["event"] == "game"):
+        assert game["parity_bonuses"]["red"] == pytest.approx(0.2 * 1400 / 2800 + 0.2 * 1800 / 3600, abs=1e-5)
+        assert game["parity_bonuses"]["blue"] == pytest.approx(0.2 * 1350 / 2800 + 0.2 * 1950 / 3600 + 0.2 * 0.9 ** 6,
+                                                               abs=1e-5)
+    for bad in (["--parity-days", "7,14,28"], ["--parity-complete"],
+                ["--parity-bonus", "0.2", "--parity-weights", "0.1,0.1,0.1", "--parity-scales", "1,2,3"],
+                ["--parity-weights", "0.1,0.1", "--parity-scales", "1,2,3"],
+                ["--parity-weights", "0,0,0", "--parity-scales", "1,2,3"],
+                ["--parity-weights", "0.1,x,0.1", "--parity-scales", "1,2,3"],
+                ["--parity-bonus", "0.2", "--parity-days", "14,7", "--parity-scales", "1,2"],
+                ["--parity-bonus", "0.2", "--parity-days", "7,x", "--parity-scales", "1,2"],
+                ["--parity-bonus", "0.2", "--parity-days", "7,14,28,56", "--parity-scales", "1,2,3"]):
+        with pytest.raises(SystemExit) as refused:
+            main(["train", "2", *bad, "--state", str(tmp_path / "unused")])
+        assert refused.value.code == 2
+
+
+def test_the_bonus_can_read_the_field_army_and_the_log_keeps_both(fake_engine, tmp_path):
+    from pathlib import Path
+    from heroes.engine import process
+    engine = fake_engine(days=15, winner=1)  # the scripted record: heroes red 1000 + 100 a day, blue 800 + 150; 100 at home
+    plugins = Path(engine.binary).parent / "AI"
+    plugins.mkdir()
+    (plugins / "libExplorerRL.dylib").write_bytes(b"EXPLORER_RL_BATTLE_RECORD")
+    process.records_battles.cache_clear()
+    main(["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--both-seats", "--parity-bonus", "0.2",
+          "--parity-scales", "3400,4800,9000", "--parity-measure", "field", "--state", str(tmp_path / "state"),
+          "--legacy", str(tmp_path / "legacy"), "--vcmi", str(engine.binary), "--game-data", str(engine.data),
+          "--backend", "torch"])
+    records = [json.loads(line) for line in (tmp_path / "state" / "log.jsonl").read_text().splitlines()]
+    assert records[0]["parity_measure"] == "field" and Config().parity_measure == "whole"
+    games = [record for record in records if record["event"] == "game"]
+    assert len(games) == 2 and any(record["event"] == "update" for record in records)
+    for game in games:
+        assert game["parity"]["red"] == {"7": [1800, 1950], "14": [2500, 3000]}
+        assert game["field"] == {"red": {"7": [1700, 1850], "14": [2400, 2900]},
+                                 "blue": {"7": [1850, 1700], "14": [2900, 2400]}}
+        assert game["parity_bonuses"]["red"] == pytest.approx(0.2 * 1700 / 3400 + 0.2 * 2400 / 4800, abs=1e-5)
+        assert game["parity_bonuses"]["blue"] == pytest.approx(0.2 * 1850 / 3400 + 0.2 * 2900 / 4800, abs=1e-5)
+    for bad in (["--parity-measure", "field"], ["--parity-bonus", "0.2", "--parity-scales", "1,2,3",
+                                                "--parity-measure", "garrison"]):
+        with pytest.raises(SystemExit) as refused:
+            main(["train", "2", *bad, "--state", str(tmp_path / "unused")])
+        assert refused.value.code == 2
+
+
+def test_the_growth_bonus_pays_every_day_and_reaches_the_log(fake_engine, tmp_path):
+    import math
+    from pathlib import Path
+    from heroes.engine import process
+    engine = fake_engine(days=15, winner=1)  # the scripted record: whole armies red 1100 + 100 a day, blue 900 + 150
+    plugins = Path(engine.binary).parent / "AI"
+    plugins.mkdir()
+    (plugins / "libExplorerRL.dylib").write_bytes(b"EXPLORER_RL_BATTLE_RECORD")
+    process.records_battles.cache_clear()
+    process.records_every_day.cache_clear()
+    arguments = ["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--both-seats",
+                 "--growth-bonus", "0.2", "--state", str(tmp_path / "state"), "--legacy", str(tmp_path / "legacy"),
+                 "--vcmi", str(engine.binary), "--game-data", str(engine.data), "--backend", "torch"]
+    with pytest.raises(RuntimeError, match="cannot record every day"):  # refused before any game
+        main(arguments)
+    (plugins / "libExplorerRL.dylib").write_bytes(b"EXPLORER_RL_BATTLE_RECORD\0EXPLORER_RL_DAY_LINES")
+    process.records_every_day.cache_clear()
+    main(arguments)
+    records = [json.loads(line) for line in (tmp_path / "state" / "log.jsonl").read_text().splitlines()]
+    start = records[0]
+    assert (start["growth_bonus"], start["growth_scale"], start["battle_record"], start["day_lines"],
+            start["parity_bonus"]) == (0.2, 1000.0, True, True, 0.0)
+    assert Config().growth_bonus == 0
+    games = [record for record in records if record["event"] == "game"]
+    assert len(games) == 2 and any(record["event"] == "update" for record in records)
+    for game in games:
+        assert set(game["parity_bonuses"].values()) == {0}  # the parity bonus stays off
+        for seat, (base, step) in (("red", (1100, 100)), ("blue", (900, 150))):
+            paid = game["growth"][seat]
+            (first_day, first), (last_day, last) = paid["first"], paid["last"]
+            assert (first_day, first, last) == (1, base + step, base + step * last_day) and last_day >= 14
+            assert paid["count"] == last_day - first_day and paid["least"] > 0  # the armies grow every day
+            assert paid["paid"] == pytest.approx(0.2 * (math.log1p(last / 1000) - math.log1p(first / 1000)), abs=1e-5)
+    for bad in (["--growth-scale", "500"], ["--growth-bonus", "0"], ["--growth-bonus", "-1"],
+                ["--growth-bonus", "0.2", "--growth-scale", "0"], ["--growth-bonus", "0.2", "--opponent", "nullkiller"]):
+        with pytest.raises(SystemExit) as refused:
+            main(["train", "2", *bad, "--state", str(tmp_path / "unused")])
+        assert refused.value.code == 2
+
+
+def test_the_economy_bonus_pays_every_day_and_reaches_the_log(fake_engine, tmp_path):
+    import math
+    from pathlib import Path
+    from heroes.engine import process
+    # The scripted record: daily income red 500 + 50 gold a day, blue 750 + 50, both 2 wood (500 gold) a day from
+    # day 5; weekly growth value red 300 a day, blue 200; gold held 5000 + 100 a day; buildings 1 + day // 3.
+    engine = fake_engine(days=15, winner=1, economy=True)
+    plugins = Path(engine.binary).parent / "AI"
+    plugins.mkdir()
+    (plugins / "libExplorerRL.dylib").write_bytes(b"EXPLORER_RL_BATTLE_RECORD\0EXPLORER_RL_DAY_LINES")
+    for probe in (process.records_battles, process.records_every_day, process.records_economy):
+        probe.cache_clear()
+    arguments = ["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--both-seats",
+                 "--economy-bonus", "0.2,0.1", "--state", str(tmp_path / "state"), "--legacy", str(tmp_path / "legacy"),
+                 "--vcmi", str(engine.binary), "--game-data", str(engine.data), "--backend", "torch"]
+    with pytest.raises(RuntimeError, match="cannot record the economy"):  # refused before any game
+        main(arguments)
+    (plugins / "libExplorerRL.dylib").write_bytes(b"EXPLORER_RL_BATTLE_RECORD\0EXPLORER_RL_DAY_LINES\0growth_value")
+    process.records_economy.cache_clear()
+    main(arguments)
+    records = [json.loads(line) for line in (tmp_path / "state" / "log.jsonl").read_text().splitlines()]
+    start = records[0]
+    assert (start["economy_bonus"], start["economy_scales"], start["battle_record"], start["day_lines"],
+            start["growth_bonus"], start["parity_bonus"]) == ([0.2, 0.1], [1000.0, 1000.0], True, True, 0.0, 0.0)
+    assert Config().economy_bonus == ()
+    games = [record for record in records if record["event"] == "game"]
+    assert len(games) == 2 and any(record["event"] == "update" for record in records)
+
+    def phi(income, growth):
+        return 0.2 * math.log1p(income / 1000) + 0.1 * math.log1p(growth / 1000)
+
+    for game in games:
+        assert set(game["parity_bonuses"].values()) == {0} and "growth" not in game
+        for seat, gold, growth in (("red", 500, 300), ("blue", 750, 200)):
+            def income(day):
+                return gold + 50 * day + 500 * (day >= 5)
+            paid = game["economy"][seat]
+            last_day = paid["last"][0]
+            assert paid["first"] == [1, income(1), growth] and paid["last"] == [last_day, income(last_day), growth * last_day]
+            assert last_day >= 14 and paid["count"] == last_day - 1 and paid["least"] > 0
+            assert paid["paid"] == pytest.approx(phi(income(last_day), growth * last_day) - phi(income(1), growth),
+                                                 abs=1e-5)
+            assert game["economy_marks"][seat]["7"] == [income(7), growth * 7, 5700, 3]
+    # A line every day alone logs the economy's marks on such an engine, and pays nothing for it.
+    main(["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--day-lines", "--state",
+          str(tmp_path / "plain"), "--legacy", str(tmp_path / "legacy2"), "--vcmi", str(engine.binary), "--game-data",
+          str(engine.data), "--backend", "torch"])
+    plain = [json.loads(line) for line in (tmp_path / "plain" / "log.jsonl").read_text().splitlines()]
+    assert plain[0]["economy_bonus"] == []
+    for game in (record for record in plain if record["event"] == "game"):
+        assert "economy" not in game and game["economy_marks"]["blue"]["14"] == [750 + 700 + 500, 2800, 6400, 5]
+    with pytest.raises(ValueError, match="part of the record's day lines"):
+        replace(engine, economy=True, battle_record=True).check()
+    for bad in (["--economy-scales", "500,500"], ["--economy-bonus", "0,0"], ["--economy-bonus", "-1,0"],
+                ["--economy-bonus", "0.2"], ["--economy-bonus", "0.2,0.1", "--economy-scales", "0,1"],
+                ["--economy-bonus", "0.2,x"], ["--economy-bonus", "0.2,0.1", "--opponent", "nullkiller"]):
+        with pytest.raises(SystemExit) as refused:
+            main(["train", "2", *bad, "--state", str(tmp_path / "unused")])
+        assert refused.value.code == 2
+
+
+def test_a_line_for_every_day_alone_logs_each_week_without_changing_rewards(fake_engine, tmp_path):
+    from pathlib import Path
+    from heroes.engine import process
+    engine = fake_engine(days=16, winner=0)
+    plugins = Path(engine.binary).parent / "AI"
+    plugins.mkdir()
+    (plugins / "libExplorerRL.dylib").write_bytes(b"EXPLORER_RL_BATTLE_RECORD\0EXPLORER_RL_DAY_LINES")
+    process.records_battles.cache_clear()
+    process.records_every_day.cache_clear()
+    main(["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--day-lines", "--state",
+          str(tmp_path / "state"), "--legacy", str(tmp_path / "legacy"), "--vcmi", str(engine.binary), "--game-data",
+          str(engine.data), "--backend", "torch"])
+    records = [json.loads(line) for line in (tmp_path / "state" / "log.jsonl").read_text().splitlines()]
+    assert (records[0]["battle_record"], records[0]["day_lines"], records[0]["parity_bonus"]) == (True, True, 0.0)
+    for game in (record for record in records if record["event"] == "game"):
+        assert sorted(game["parity"]["red"], key=int) == ["7", "14"] and set(game["parity_bonuses"].values()) == {0}
+    with pytest.raises(ValueError, match="part of the battle record"):
+        replace(engine, day_lines=True).check()
+    replace(engine, day_lines=True, battle_record=True).check()
+
+
+def test_the_battle_record_alone_logs_parity_without_changing_rewards(fake_engine, tmp_path):
+    from pathlib import Path
+    engine = fake_engine(days=8, winner=0)
+    plugins = Path(engine.binary).parent / "AI"
+    plugins.mkdir()
+    (plugins / "libExplorerRL.dylib").write_bytes(b"EXPLORER_RL_BATTLE_RECORD")
+    main(["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--battle-record", "--state",
+          str(tmp_path / "state"), "--legacy", str(tmp_path / "legacy"), "--vcmi", str(engine.binary), "--game-data",
+          str(engine.data), "--backend", "torch"])
+    records = [json.loads(line) for line in (tmp_path / "state" / "log.jsonl").read_text().splitlines()]
+    assert (records[0]["battle_record"], records[0]["parity_bonus"]) == (True, 0.0)
+    for game in (record for record in records if record["event"] == "game"):
+        assert game["parity"]["red"] == {"7": [1800, 1950]} and set(game["parity_bonuses"].values()) == {0}
+
+
+def test_the_pipeline_driver_gives_replicate_arms_seeds_of_their_own():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "experiments"))
+    import pipeline
+    assert pipeline.seed_offsets(["B=20", "C=40"], ["A", "B", "C"]) == {"B": 20, "C": 40}
+    assert pipeline.seed_offsets([], ["A"]) == {}
+    with pytest.raises(SystemExit):
+        pipeline.seed_offsets(["Z=1"], ["A"])
+
+
+def test_runs_side_by_side_share_play_slots_and_take_turns_updating(config, tmp_path, monkeypatch):
+    """What tools/experiments/pipeline.py asks of a trainer: the records it waits for, slots and the update's turn."""
+    from heroes.train import _PlaySlot, _UpdateTurn
+    monkeypatch.setenv("HEROES_PLAY_SLOTS", f"{tmp_path / 'slots'}:2")
+    monkeypatch.setenv("HEROES_UPDATE_LOCK", str(tmp_path / "update.lock"))
+    monkeypatch.setenv("HEROES_ACTOR_NICE", "1")
+    state = train(config, 4, fresh=True, out=io.StringIO())
+    assert state.progress["updates"] == 2 and state.progress["games"] == 4
+    events = [record["event"] for record in _log(config)]
+    # Every batch says when its last game was handed out and when its games were played, in that order.
+    for update in (1, 2):
+        marks = [record["event"] for record in _log(config)
+                 if record.get("update") == update and record["event"] in ("handed", "collected", "update")]
+        assert marks == ["handed", "collected", "update"]
+    assert events.count("handed") == 2 and sorted(path.name for path in (tmp_path / "slots").iterdir()) == [
+        "slot-00", "slot-01"]
+
+    # Two slots: a third game waits until one is free.
+    first, second, third = _PlaySlot(), _PlaySlot(), _PlaySlot()
+    first.__enter__()
+    second.__enter__()
+    held = {first.stream.name, second.stream.name}
+    assert len(held) == 2
+    import threading
+    entered = threading.Event()
+    waiter = threading.Thread(target=lambda: (third.__enter__(), entered.set()), daemon=True)
+    waiter.start()
+    assert not entered.wait(0.6)  # both slots are taken
+    first.__exit__()
+    assert entered.wait(5) and third.stream.name in held
+    second.__exit__()
+    third.__exit__()
+
+    # One update at a time: a second run's update waits for the first one's.
+    order = []
+    with _UpdateTurn() as turn:
+        assert turn.waited < 1
+
+        def other():
+            with _UpdateTurn() as later:
+                order.append(("second", later.waited))
+        second_run = threading.Thread(target=other, daemon=True)
+        second_run.start()
+        time.sleep(0.5)
+        order.append(("first", 0.0))
+    second_run.join(5)
+    assert [name for name, _ in order] == ["first", "second"] and order[1][1] >= 0.4
+
+
+def test_the_update_lock_can_admit_two_updates_and_holds_back_the_third(tmp_path, monkeypatch):
+    from heroes.train import _UpdateTurn
+    import threading
+    monkeypatch.setenv("HEROES_UPDATE_LOCK", f"{tmp_path / 'update.lock'}:2")
+    first, second = _UpdateTurn(), _UpdateTurn()
+    first.__enter__()
+    second.__enter__()
+    assert first.stream.name != second.stream.name and max(first.waited, second.waited) < 1
+    entered, third = threading.Event(), _UpdateTurn()
+    waiter = threading.Thread(target=lambda: (third.__enter__(), entered.set()), daemon=True)
+    waiter.start()
+    assert not entered.wait(0.6)  # both places are taken
+    second.__exit__()
+    assert entered.wait(5) and third.waited >= 0.4
+    first.__exit__()
+    third.__exit__()
+
+
+def test_without_the_variables_a_run_takes_no_slot_and_no_lock(config, monkeypatch):
+    from heroes.train import _PlaySlot, _UpdateTurn
+    for name in ("HEROES_PLAY_SLOTS", "HEROES_UPDATE_LOCK", "HEROES_ACTOR_NICE"):
+        monkeypatch.delenv(name, raising=False)
+    with _PlaySlot() as slot, _UpdateTurn() as turn:
+        assert slot.stream is None and turn.stream is None and turn.waited == 0.0

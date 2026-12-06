@@ -2,12 +2,14 @@
 
 Every game is a fresh ``vcmiclient`` process with its own profile directory.
 Both seats are played by the ExplorerRL AI plugin, which connects back to two
-loopback TCP ports and asks the policy for every adventure-map decision.
+loopback TCP ports and asks the policy for every adventure-map decision; for an
+evaluation, one seat can be ExplorerRL and the other VCMI's own Nullkiller AI.
 Battles are fought by VCMI's BattleAI.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+import functools
 import json
 import os
 from pathlib import Path
@@ -15,10 +17,14 @@ import shutil
 import signal
 import subprocess
 import sys
+import zipfile
 
 from ..game import contract
 
 _OWNED_VARIABLES = ("EXPLORER_RL_", "VCMI_RECORD_", "VCMI_EXPERIMENT_", "VCMI_USER_DATA_DIR", "XDG_")
+# The adventure AI that plays the other seat when the policy plays one (EXPLORER_RL_BUILTIN_OPPONENT): the only module
+# the engine accepts there. Its battles, like every seat's, are fought by BattleAI (settings, "combat*AI").
+BUILTIN_OPPONENT = "Nullkiller"
 
 
 @dataclass(frozen=True)
@@ -30,6 +36,37 @@ class Engine:
     army_information: str | None = contract.OWN_ARMY_INFORMATION
     equipment_policy: str | None = "no-artifacts-v1"
     replay_ledger: bool = False  # let the engine write its replay ledger: 130 KB per decision that training never reads
+    # Players shown the map mirrored left to right (EXPLORER_RL_MIRROR_<player>=1): every x the engine shows them is
+    # width - 1 - x, and an x they name is mapped back. On a mirror-symmetric map both seats then see the world from
+    # the same side, so what one learns serves the other.
+    mirrored: tuple = ()
+    # Instead of fixed players, mirror in each game the players whose main town stands right of the middle of that
+    # game's map (own_start_on_right), so every seat sees its own start on the left whichever side the map gives it.
+    # A left-right mirror keeps the game's rules (visit directions, town gates and guard zones are left-right
+    # symmetric), so it is a seat-relative view of any map, not only of a mirror-symmetric one.
+    seat_relative: bool = False
+    # Instead, (player, code) pairs: the player is shown the map through one of the eight symmetries of its grid
+    # (EXPLORER_RL_VIEW_<player>, VIEW_CODES): "x" mirrors left to right, "y" top to bottom, then "s" swaps x and y.
+    # Unlike the mirror, a turn that swaps the axes changes which side of an object a hero can visit it from, as the
+    # policy sees it; the rules stay the engine's. Meant for diagnostics (tools/experiments/nullkiller.py --turned).
+    views: tuple = ()
+    # Each of the policy's seats writes every battle it fights to engine/battles-p<player>.jsonl
+    # (EXPLORER_RL_BATTLE_RECORD=1, the ExplorerRL plugin's BattleRecord.cpp): both sides' armies, heroes and strength
+    # figures and both players' whole armies, read from the engine's own state through the fog of war, and both players'
+    # whole armies at the start of days 7, 14 and 28. The policy is never shown it, so its game is the same with or
+    # without it. Meant for diagnostics (nullkiller.py --battles).
+    battle_record: bool = False
+    # With the battle record: its "day" line at the start of every day instead of days 7, 14 and 28 alone
+    # (EXPLORER_RL_DAY_LINES=1). Like the rest of the record it is never shown to the policy.
+    day_lines: bool = False
+    # The day lines carry each player's economy (resources, daily income, the weekly growth value of its built
+    # dwellings, buildings; ``heroes.economy``), as the plugin of claude-nk-econ-v1 and later always writes them.
+    # Nothing is asked of the engine: this only refuses, before any game, an engine whose plugin cannot.
+    economy: bool = False
+    # Every visible neutral stack carries its size band, the "few" to "legion" its hover text names to any player
+    # (EXPLORER_RL_STACK_SIZE=1, ``ObjectView.quantity``). Unlike the battle record, this changes what the policy is
+    # shown: only a checkpoint whose band inputs start at zero (policy.BAND_BIT) plays as it did without it.
+    stack_sizes: bool = False
 
     def check(self):
         """Fail early, with the path, when the runtime is not where the configuration says."""
@@ -40,6 +77,33 @@ class Engine:
             raise FileNotFoundError(f"Original game assets not found: {Path(self.data) / 'Data'}")
         if not Path(self.game_map).is_file():
             raise FileNotFoundError(f"Map not found: {self.game_map}")
+        if self.mirrored and self.seat_relative:
+            raise ValueError("Mirror fixed players or mirror seats by their start, not both")
+        if (self.mirrored or self.seat_relative) and not mirrors(binary):
+            raise RuntimeError(f"This engine cannot mirror the map (its ExplorerRL plugin has no EXPLORER_RL_MIRROR_): {binary}")
+        if self.views:
+            if self.mirrored or self.seat_relative:
+                raise ValueError("Turn a player's view, or mirror players, not both")
+            if any(code not in VIEW_CODES for _, code in self.views) or len({p for p, _ in self.views}) != len(self.views):
+                raise ValueError(f"A view is one of {VIEW_CODES}, once per player: {self.views}")
+            if not turns(binary):
+                raise RuntimeError(f"This engine cannot turn the map (its ExplorerRL plugin has no EXPLORER_RL_VIEW_): {binary}")
+        if self.battle_record and not records_battles(binary):
+            raise RuntimeError(f"This engine cannot record battles (its ExplorerRL plugin has no EXPLORER_RL_BATTLE_RECORD): "
+                               f"{binary}")
+        if self.day_lines and not self.battle_record:
+            raise ValueError("A line for every day is part of the battle record: ask for the record too")
+        if self.day_lines and not records_every_day(binary):
+            raise RuntimeError(f"This engine cannot record every day (its ExplorerRL plugin has no EXPLORER_RL_DAY_LINES): "
+                               f"{binary}")
+        if self.economy and not self.day_lines:
+            raise ValueError("The economy is part of the record's day lines: ask for a line every day too")
+        if self.economy and not records_economy(binary):
+            raise RuntimeError(f"This engine cannot record the economy (its ExplorerRL plugin writes no growth_value): "
+                               f"{binary}")
+        if self.stack_sizes and not shows_stack_sizes(binary):
+            raise RuntimeError(f"This engine cannot show stack sizes (its ExplorerRL plugin has no EXPLORER_RL_STACK_SIZE): "
+                               f"{binary}")
 
     def settings(self, seed):
         server = {"seed": seed, "useProcess": False, "localPort": 0}
@@ -54,12 +118,25 @@ class Engine:
             "logging": {"loggers": [{"domain": "global", "level": "info"}, {"domain": "rng", "level": "info"}]},
         }
 
-    def launch(self, directory, episode, seed, ports, log, game_map=None, sockets=None):
-        """Start the game in ``directory``; ``ports`` are the two policy listeners.
+    def launch(self, directory, episode, seed, ports, log, game_map=None, sockets=None, players=(0, 1), teacher=False):
+        """Start the game in ``directory``; ``ports`` are the policy listeners of ``players``, in that order.
 
-        ``game_map`` is another map file for this game alone, in place of the engine's own. ``sockets`` are the
-        paths of two local (Unix) sockets the policy listens on as well; an engine that knows them connects there.
+        ``players`` are the seats the policy plays: both (self-play), or one, and then the other seat is played by
+        the engine's built-in ``BUILTIN_OPPONENT`` (engine patches 0023 and 0029), which the engine accepts only at
+        difficulty 0 (Pawn) with cheats disabled, as ``settings`` sets them. ``game_map`` is another map file for this
+        game alone, in place of the engine's own. ``sockets`` are the paths of local (Unix) sockets the policy listens
+        on as well, one per player; an engine that knows them connects there. With ``teacher`` the engine records
+        the built-in opponent's army requests (``EXPLORER_RL_TEACHER``, engine patch 0035) in
+        ``engine/teacher-p<its player>.jsonl``, shown as the opponent's seat would be shown the map.
         """
+        players = tuple(players)
+        if players not in ((0, 1), (0,), (1,)) or len(ports) != len(players) or (
+                sockets is not None and len(sockets) != len(players)):
+            raise ValueError(f"The policy plays both seats or one, with a listener for each: {players}")
+        if teacher and len(players) != 1:
+            raise ValueError("Only a built-in opponent's army requests are recorded")
+        if teacher and self.views:
+            raise ValueError("A turned view is not recorded for the built-in opponent")
         directory = Path(directory).resolve()  # the engine runs in its own folder, not ours
         profile, logs, engine = directory / "profile", directory / "logs", directory / "engine"
         for folder in (logs, engine):
@@ -80,7 +157,7 @@ class Engine:
         (config_root / "settings.json").write_text(json.dumps(self.settings(seed), indent=2, sort_keys=True) + "\n")
         environment.update({
             "VCMI_EXPERIMENT_DIR": str(engine), "VCMI_EXPERIMENT_NO_CHEATS": "1",
-            "EXPLORER_RL_PLAYERS": "0,1", "EXPLORER_RL_EPISODE": str(episode),
+            "EXPLORER_RL_PLAYERS": ",".join(str(player) for player in players), "EXPLORER_RL_EPISODE": str(episode),
             "EXPLORER_RL_TIMEOUT": "0",  # the engine waits for each answer without a deadline
             "EXPLORER_RL_PROFILE": "0", "EXPLORER_RL_INTERFACE": self.interface,
             # Evidence mode selects the engine's orderly end-of-game shutdown,
@@ -97,10 +174,13 @@ class Engine:
             # A hero's step changes two tiles of four hundred: when the same
             # tiles stay visible, a view carries only the ones that changed.
             "EXPLORER_RL_TILE_CHANGES": "1",
-            "EXPLORER_RL_PORT_0": str(ports[0]), "EXPLORER_RL_PORT_1": str(ports[1]),
         })
-        if sockets is not None:
-            environment["EXPLORER_RL_SOCKET_0"], environment["EXPLORER_RL_SOCKET_1"] = (str(path) for path in sockets)
+        for player, port in zip(players, ports):
+            environment[f"EXPLORER_RL_PORT_{player}"] = str(port)
+        for player, path in zip(players, sockets or ()):
+            environment[f"EXPLORER_RL_SOCKET_{player}"] = str(path)
+        if len(players) == 1:
+            environment["EXPLORER_RL_BUILTIN_OPPONENT"] = BUILTIN_OPPONENT
         if not self.replay_ledger:
             environment["VCMI_EXPERIMENT_LEDGER"] = "0"
             # Nor the server's replay log: the recorder then keeps only the counts its shutdown reads. A game's
@@ -108,6 +188,22 @@ class Engine:
             environment["VCMI_EXPERIMENT_REPLAY_LOG"] = "0"
         if self.army_information is not None:
             environment["EXPLORER_RL_ARMY_INFORMATION"] = self.army_information
+        for player in own_start_on_right(played) if self.seat_relative else self.mirrored:
+            if player in players:  # the built-in opponent reads the engine's own map
+                environment[f"EXPLORER_RL_MIRROR_{player}"] = "1"
+            elif teacher:  # its recorder writes what our policy would be shown on that seat
+                environment["EXPLORER_RL_TEACHER_MIRROR"] = "1"
+        for player, code in self.views:
+            if player in players:
+                environment[f"EXPLORER_RL_VIEW_{player}"] = code
+        if teacher:
+            environment["EXPLORER_RL_TEACHER"] = "1"
+        if self.battle_record:  # read by the policy's seats only; the built-in opponent's recorder ignores it
+            environment["EXPLORER_RL_BATTLE_RECORD"] = "1"
+        if self.day_lines:
+            environment["EXPLORER_RL_DAY_LINES"] = "1"
+        if self.stack_sizes:  # the policy's seats only; the built-in opponent reads the engine's state itself
+            environment["EXPLORER_RL_STACK_SIZE"] = "1"
         inherited = {key: value for key, value in os.environ.items() if not key.startswith(_OWNED_VARIABLES)}
         binary = Path(self.binary).resolve()
         command = [str(binary), "--headless", "--testmap", "Maps/" + local_map.name,
@@ -116,6 +212,85 @@ class Engine:
         return subprocess.Popen(command, cwd=binary.parent, env={**inherited, **environment},
                                 stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                 start_new_session=True)
+
+
+PLAYER_COLORS = ("red", "blue", "tan", "green", "orange", "purple", "teal", "pink")  # VCMI's player numbers 0-7
+
+
+def own_start_on_right(game_map):
+    """The players whose main town stands right of the middle of the .vmap ``game_map``, in player order: the ones
+    ``Engine.seat_relative`` mirrors. A player without a main town is not mirrored."""
+    game_map = Path(game_map)
+    if game_map.suffix.lower() != ".vmap":
+        raise ValueError(f"Seats are mirrored by their start only on a .vmap: {game_map}")
+    with zipfile.ZipFile(game_map) as archive:
+        text = archive.read("header.json").decode("utf-8")
+    # VCMI's own writer may put a mod's name on a comment line of its own.
+    header = json.loads("\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//")))
+    width = header["mapLevels"]["surface"]["width"]
+    return tuple(number for number, color in enumerate(PLAYER_COLORS)
+                 if "x" in (header.get("players", {}).get(color, {}).get("mainTown") or {})
+                 and 2 * header["players"][color]["mainTown"]["x"] > width - 1)
+
+
+VIEW_CODES = ("x", "y", "xy", "s", "xs", "ys", "xys")  # EXPLORER_RL_VIEW_'s symmetries; no code, no turn
+
+
+def shown_place(code, width, height, x, y):
+    """Where a player shown the map through the symmetry ``code`` (VIEW_CODES, or "" for none) sees the tile (x, y):
+    x mirrored, then y mirrored, then the two swapped, as the engine's ContextualState::shown does."""
+    if "x" in code:
+        x = width - 1 - x
+    if "y" in code:
+        y = height - 1 - y
+    return (y, x) if "s" in code else (x, y)
+
+
+@functools.lru_cache(maxsize=None)
+def turns(binary):
+    """Whether the engine at ``binary`` can show a player the map through any symmetry of its grid."""
+    plugins = Path(binary).resolve().parent / "AI"
+    return any(b"EXPLORER_RL_VIEW_" in path.read_bytes() for path in plugins.glob("*ExplorerRL*"))
+
+
+@functools.lru_cache(maxsize=None)
+def shows_stack_sizes(binary):
+    """Whether the engine at ``binary`` can show neutral stacks' size bands (``Engine.stack_sizes``). One that cannot
+    would ignore EXPLORER_RL_STACK_SIZE and show none, so the request is refused before any game instead."""
+    plugins = Path(binary).resolve().parent / "AI"
+    return any(b"EXPLORER_RL_STACK_SIZE" in path.read_bytes() for path in plugins.glob("*ExplorerRL*"))
+
+
+@functools.lru_cache(maxsize=None)
+def records_every_day(binary):
+    """Whether the engine at ``binary`` can write its record's day line every day (``Engine.day_lines``). One that
+    cannot would ignore EXPLORER_RL_DAY_LINES and write days 7, 14 and 28 alone, so the request is refused instead."""
+    plugins = Path(binary).resolve().parent / "AI"
+    return any(b"EXPLORER_RL_DAY_LINES" in path.read_bytes() for path in plugins.glob("*ExplorerRL*"))
+
+
+@functools.lru_cache(maxsize=None)
+def records_economy(binary):
+    """Whether the engine at ``binary`` writes each player's economy in its record's day lines (``Engine.economy``).
+    One that cannot would write lines without it, and the economy bonus would pay nothing, so it is refused instead."""
+    plugins = Path(binary).resolve().parent / "AI"
+    return any(b"growth_value" in path.read_bytes() for path in plugins.glob("*ExplorerRL*"))
+
+
+@functools.lru_cache(maxsize=None)
+def records_battles(binary):
+    """Whether the engine at ``binary`` can record its battles (``Engine.battle_record``). One that cannot would ignore
+    EXPLORER_RL_BATTLE_RECORD and write nothing, so the request is refused before any game instead."""
+    plugins = Path(binary).resolve().parent / "AI"
+    return any(b"EXPLORER_RL_BATTLE_RECORD" in path.read_bytes() for path in plugins.glob("*ExplorerRL*"))
+
+
+@functools.lru_cache(maxsize=None)
+def mirrors(binary):
+    """Whether the engine at ``binary`` can mirror the map. One that cannot ignores EXPLORER_RL_MIRROR_ and plays
+    the seat unmirrored, so the request is refused before any game instead."""
+    plugins = Path(binary).resolve().parent / "AI"
+    return any(b"EXPLORER_RL_MIRROR_" in path.read_bytes() for path in plugins.glob("*ExplorerRL*"))
 
 
 def stop(process):
@@ -135,3 +310,20 @@ def stop(process):
     except gone:
         pass
     process.wait(timeout=5)
+
+
+def capture_stacks(process, path, seconds=1):
+    """Write the thread stacks of the running engine ``process`` to ``path`` with macOS ``sample``.
+
+    Called before a silent engine is stopped: what its threads wait for shows only while they wait. Best effort;
+    returns whether a file was written (there is no ``sample`` off macOS, and an engine that already ended has none).
+    """
+    tool = shutil.which("sample")
+    if tool is None or process is None or process.poll() is not None:
+        return False
+    try:
+        subprocess.run([tool, str(process.pid), str(seconds), "-file", str(path)], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return Path(path).is_file()
