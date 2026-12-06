@@ -21354,3 +21354,33 @@ and tree as the local one.
 **Unchanged.** Nothing was merged into `main`, and no pull request was opened; `main` on GitHub is still `7e51f66`.
 The private storage (`~/Projects/Heroes-artifacts`) is not in Git and was not touched. The resume launch agent is
 still installed, and removing it is the user's decision. This entry is the one commit after `5161ffc`.
+
+### 2026-12-06 — reuse1 is run on the user's instruction, alone on the machine, with a stop at 11:00 (planned before launch)
+
+**Instruction** (user, at about 02:05 EET on 2026-12-06): "you can run training untill 11 am". This lifts AGENTS.md's
+launch rule for training until 11:00 today. The campaign stays closed otherwise, and the rule holds again from 11:00.
+
+**What runs, and why this stage.** `reuse1` as registered on 2026-12-05 ("More passes over each batch ..."): RBa, RGa,
+RBb and RGb, each its control's arm in long2-1 with `--epochs 6`, 12 rounds of 100 games (updates 2109–2120), seed
+base 2026130512, runtime `claude-nk-econ-v1`; then its benchmark at 2120, readings 1–4 and the decision, all as
+registered. It is the first of the closing entry's suggested next steps. The main open problem is that an update
+barely moves the policy, and reuse1 is the one test of it that was specified and tested.
+
+**"Training" is read as the stage, as `stage.py` runs it:** the training job and its follow-up. The follow-up reads
+the updates and plays the registered benchmark at 2120: 236 games for each arm, PPO off.
+
+**What differs from the registered plan.**
+
+- *The machine.* reuse1 runs alone, not beside three other stages; the settings, seeds and readings are unchanged.
+  Reading 2's time per update is therefore not comparable with the controls', which trained beside up to four other
+  stages.
+- *The time limit.* A stop job, armed after the launch, ends both jobs and their processes at 11:00 if they are still
+  running. A stage whose benchmark has not finished by then is described, not read by its rule.
+- *What the decision would start next* (adopted: a long run of reuse1's arms; `Q` raised without harm: 12 more rounds)
+  is not started under this instruction; it is the user's to launch.
+- The stage is not added to `chain/active.txt`, so the launch agent does not start it again after a restart.
+
+**Estimate.** Alone, an update of six passes should take about 6 to 8 minutes beside the games (three times the 2.4
+to 3.1 minutes of two passes in the final performance run), and a round about 25 to 30 minutes, with the GPU as the
+limit. That gives 12 rounds in about 5 to 6 hours, and about 15 minutes for the benchmark of the four arms. If the
+training has not ended by about 10:30, the benchmark will not finish before the stop.
