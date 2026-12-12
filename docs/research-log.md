@@ -23176,3 +23176,83 @@ the same figures):
   decided in 12 rounds.
 - Under the walk the standing moves no primary measure. The walk under the standing is the only contrast with a
   help at two readings.
+
+### 2026-12-12 — kl2-1's checks after round 2 (observed); tourstand1-4 queued ahead of the reading at 2156
+
+**What was read.** The implementation checks registered in the entry "kl2: the step size that follows the KL,
+without the runaway", at 23:50, from the arm logs and checkpoints of `stages/kl2-1`, `stages/big1-2` and
+`stages/kl1-1` (private: `analysis/kl2_checks.py`).
+
+- *Round 1, the games for update 2133, repeats the controls'.* Matched by engine seed, both policy seeds, learner
+  and start, each arm's 100 games are its control's. All 200 have the control's status, end, outcomes, last day,
+  samples, training rewards and weights.
+  - In 5 of CGa's games and 2 of CGb's the losing seat's decision count differs by one or two. All seven were
+    decided before the day limit. In six the control's count is the higher, in one CGb's. These are the numbers of
+    kl1-1's and threat1-1's round 1, and fit the race at a decided game's end (entry "threat1-1's checks after
+    round 2").
+- *Update 2133* admitted 100 games in each arm, none failed, and took 20 optimizer steps at 3e-3, as registered.
+  The initial check passed (largest log-probability difference 2.4e-5 and 3.2e-5).
+  - KL: 0.00030 (CGa) and 0.00057 (CGb), against 0.00030 (Ga), 0.00059 (Gb), 0.00033 (KGa) and 0.00050 (KGb).
+  - The update's samples are the controls' (6,244,571 and 5,341,994). The first step took other games, as in kl1-1:
+    677,965 samples against Ga's 655,090, and 575,148 against Gb's 483,151.
+  - The record carries `adam_caps`, one row per step. The model has 40 weight tensors, so an update of 20 steps has
+    800 tensor-steps.
+  - The limit scaled at least one tensor in 14 of CGa's 20 steps and 17 of CGb's. Most often it scaled two
+    tensors, by a factor near 0.8; at most 11 in one step. It scaled 42 and 73 tensor-steps, and its smallest
+    factor was 0.558 (CGa) and 0.348 (CGb).
+- *Update 2134 stepped at 3.75e-3* in both arms, since 2133's KL was below 0.002, as registered.
+  - KL: 0.00042 (CGa) and 0.00078 (CGb). kl1-1 had 0.00052 and 0.00105 at the same rate, and big1-2 0.00029 and
+    0.00055 at 3e-3, each on its own games.
+  - The limit scaled tensors in 18 of CGa's steps and in all 20 of CGb's: 69 and 128 tensor-steps, with smallest
+    factors 0.428 and 0.304.
+  - The largest KL of a single step was 0.0011 (CGa) and 0.0017 (CGb), against kl1-1's 0.0009 and 0.0032. No update
+    stopped, and no step came near the stop at 0.03.
+- *Round 2*, the games for 2134: 100 games in each arm, none failed and none with another status. Against the
+  control's games on the same draws, 88 (CGa) and 86 (CGb) had the same outcome, and 81 and 74 the same last day.
+
+**What the checks support.**
+- The three registered checks pass.
+- The limit is not idle in ordinary updates. The registration expected it to change ordinary steps "a little".
+  In these two updates it scaled 5% to 16% of the tensor-steps, by factors down to 0.30. So kl2's arms differ from
+  kl1's also in smaller ordinary steps. The reading at 2144 cannot separate that from the removal of the runaway,
+  as the registration's limits said.
+
+**tourstand1-3's benchmark at 2156** (its follow-up, 20:57–21:18; the reading waits for big1-3's SGa and SGb).
+
+| Policy | W/L/C/F | NK town | Recruited | d7 | d14 | d28 | NK<14 | No hero d7 | No hero d14 |
+|---|---|---|---|---|---|---|---|---|---|
+| STa-2156 | 0/207/29/0 | 5 | 120 | 78 | 90 | 48 | 22 | 2 | 3 |
+| STb-2156 | 0/209/27/0 | 1 | 108 | 82 | 95 | 37 | 25 | 4 | 7 |
+
+The readout passed every update of tourstand1-3, with 24 notes: the window memory's weight without a gradient,
+the readout's exception. No game was won.
+
+**tourstand1-4 starts before the reading at 2156** (a change of procedure, recorded before the start).
+- *Why the reading cannot stop it.* tourstand1's rule stops the line when the same primary measure is harmed in
+  "the walk under the standing" at two consecutive segments. At 2144 that contrast harmed none: day 14 83/55,
+  day 28 51/48, and Nullkiller's wins before day 14 24/49, a help. So no reading at 2156 can stop it. A validity
+  problem or a stopped follow-up would end the stage; tourstand1-3's readout passed every update, and its
+  follow-up finished.
+- The same holds for tour1 and threat1, which harmed nothing at 2144, and for kl2, whose first reading is at 2144.
+  Their extensions therefore wait only for their own stage's readout and a free slot, not for their reading.
+- This departs from "Extensions are started by hand from the reading" in the registrations of tourstand1, tour1
+  and kl2. The start stays by hand; the reading is still made and recorded. A harm at 2156 still counts for the
+  rule: with the same harm at 2168 the line would stop there.
+- *Why now.* Four training stages share the machine. tour1-3's training ends around 01:05, while the readings at
+  2156 wait for big1-3, around 08:30. Waiting would leave a slot idle for about seven hours.
+- *The order.* tourstand1-4 takes the first slot: it is ready, and its line is the only one with a help at two
+  readings. tour1-4 takes the next, after tour1-3's readout passes. big1's chain starts big1-4 itself; threat1-3
+  and kl2-2 follow their stages.
+- *Prepared.* `stage.py extend stages/tourstand1-3 tourstand1-4` from the repository:
+  - tourstand1-3's frozen source `b2c9aed`, 92 files;
+  - STa and STb from their states at 2156, the copies identical by SHA-256 (`6fdb6ee0…`, `8c1fcebc…`; weights
+    `80db3cad…`, `72cf0962…`);
+  - the seed base 2026130560, which big1-4's will be, with STb's offset 200;
+  - the settings ending in `--standing-bonus 2 --tour --stack-moves 4`, and the benchmark at 2168 under the walk
+    guard.
+  - A dry run of `stage.py resume` named the two jobs.
+- *Started by a waiter,* as threat1-1 was: `local.heroes.tourstand1-4wait` waits until tour1-3's `job.log` has its
+  `LAUNCHD-RUN-EXIT` line. It then adds the stage to `chain/active.txt` and runs `stage.py resume` (log:
+  `stages/tourstand1-4/wait.log`).
+- *Its reading at 2168:* tourstand1's registered contrast, "the walk under the standing", against big1-4's SGa and
+  SGb at 2168. The walk with the standing is adopted there if a measure helps and none harms.
