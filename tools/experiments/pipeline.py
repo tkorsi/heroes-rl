@@ -23,9 +23,16 @@ The trainers also get ``HEROES_UPDATE_LOCK`` (one update at a time on the GPU). 
 ``HEROES_UPDATE_QOS``: the update's threads go ahead of the other run's games, since the update needs little of a
 processor but needs a fast one at once (``heroes/priority.py``). ``--actor-nice N`` sets ``HEROES_ACTOR_NICE``.
 
-The driver writes ``ROOT/pipeline.jsonl``: one record per start, per batch handed out and played, and per exit, with
-the seconds each took. A file ``ROOT/STOP`` ends the driver after the runs in flight. It starts nothing itself beyond
-``heroes train``; the caller answers for that under the launch rule.
+A run that fails stops the driver: it starts no run after it and lets the runs in flight end. One failure is not the
+trainer's: a run killed by a signal after the GPU failed a command buffer (MLX's "[METAL] Command buffer execution
+failed", for instance when macOS ends a long command buffer to keep the display responsive; journal, 2026-12-13)
+before its update was saved. Such a run is started again at once with the same command and seed, which plays the
+same games, up to ``GPU_RETRIES`` times; the training readout leaves the first run's game records apart as a round
+played again. Any other failure stops the driver as before.
+
+The driver writes ``ROOT/pipeline.jsonl``: one record per start, per batch handed out and played, per exit and per
+run started again, with the seconds each took. A file ``ROOT/STOP`` ends the driver after the runs in flight. It
+starts nothing itself beyond ``heroes train``; the caller answers for that under the launch rule.
 """
 from __future__ import annotations
 
@@ -40,6 +47,10 @@ import sys
 import time
 
 
+GPU_RETRIES = 2  # times a run the GPU failed is started again
+GPU_FAILURE = b"[METAL] Command buffer execution failed"
+
+
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -51,15 +62,36 @@ def updates(state):
 class Run:
     """One ``heroes train`` process: an arm's round."""
 
-    def __init__(self, arm, round_number, state, update, games, command, cwd, log, environment):
+    def __init__(self, arm, round_number, state, update, games, command, cwd, log, environment, attempt=1):
         self.arm, self.round, self.state, self.update, self.games = arm, round_number, state, update, games
+        self.arguments = (arm, round_number, state, update, games, command, cwd, log, environment)
+        self.attempt = attempt
         self.started = time.monotonic()
         self.handed = self.collected = self.exited = None
         self.offset = (state / "log.jsonl").stat().st_size if (state / "log.jsonl").exists() else 0
         self.played = 0
+        self.log, self.log_offset = log, log.stat().st_size if log.exists() else 0
         self.stream = log.open("a")
         self.process = subprocess.Popen(command, cwd=cwd, stdout=self.stream, stderr=subprocess.STDOUT,
                                         env=environment)
+
+    def gpu_failed(self):
+        """Whether the run was killed by a signal after the GPU failed a command buffer, before its update was saved
+        (the module's description)."""
+        if self.exited is None or self.process.returncode >= 0:
+            return False
+        try:
+            if updates(self.state) != self.update - 1:
+                return False
+            with self.log.open("rb") as stream:
+                stream.seek(self.log_offset)
+                return GPU_FAILURE in stream.read()
+        except (OSError, ValueError, KeyError):  # an unreadable record: not a run to start again
+            return False
+
+    def again(self):
+        """The same run started again: the same command, seed and log."""
+        return Run(*self.arguments, attempt=self.attempt + 1)
 
     def poll(self):
         """Read what the trainer logged since the last look; note when its games were played and when it exited."""
@@ -163,6 +195,7 @@ def main(arguments=None):
     stopped = False
 
     def watch():
+        nonlocal before
         for run in list(running):
             was_handed, was_collected, was_exited = run.handed, run.collected, run.exited
             run.poll()
@@ -177,6 +210,15 @@ def main(arguments=None):
                      seconds=round(run.exited - run.started, 1),
                      after_games=round(run.exited - run.collected, 1))
                 running.remove(run)
+                if run.attempt <= GPU_RETRIES and not stopped and run.gpu_failed():
+                    again = run.again()
+                    note("again", arm=again.arm, round=again.round, update=again.update, attempt=again.attempt,
+                         reason="the GPU failed a command buffer", pid=again.process.pid)
+                    running.append(again)
+                    if last_of.get(run.arm) is run:
+                        last_of[run.arm] = again
+                    if before is run:
+                        before = again
 
     try:
         for round_number in range(options.first, options.last + 1):

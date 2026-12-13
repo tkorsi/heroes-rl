@@ -24955,3 +24955,49 @@ restless1-1, whose arms it trains with two more rules:
 - *Described.* In training, per round, against restless1-1's: decided games, neutral battles and their losses,
   heroes lost, towns lost, and each update's KL. On the benchmark: neutral battles at level 8 or more against the
   fighting hero, and assaults on neutral towns at level 8 or more (`analysis/fights/rule_levels.py`).
+
+### 2026-12-13 — restless1-1: RTa's update 2185 aborted on a Metal error; the pipeline starts such a run again; fights2-1 prepared again (observed; implemented and tested; a technical deviation before fights2-1's first game)
+
+**What happened.** At 20:47:19 RTa's run of round 5 (update 2185) exited with status −6 (SIGABRT), 126 s after its
+100 games were played, while PPO ran. Its log (`stages/restless1-1/logs/RTa.log`, private) ends with libc++'s
+`std::runtime_error: [METAL] Command buffer execution failed: Impacting Interactivity
+(0000000e:kIOGPUCommandBufferCallbackErrorImpactingInteractivity)`. macOS ended a GPU command buffer that held the
+GPU too long while the display needed it. No update was saved. By its rule the pipeline started no further run, let
+RTb's round 5 finish (exit 0 at 20:58:31) and ended early.
+- It is the first such abort in any stage's log. The restless rule's games are long, up to about 80,000 samples a
+  game, and every optimizer step passes the GRU over its games whole: one Metal kernel per group of games, which
+  takes as long as the longest game. Four stages' updates and a benchmark shared the machine. These are likely
+  contributors; the cause was not measured.
+- *Restart.* `local.heroes.restless1-1fix2` (`chain/restless1-1fix2.py`, private) waits for the training job's end
+  and the follow-up's stop, keeps `job.log` and `after.log` under the next free number, leaves `spec.json` as it is
+  (64 windows a segment) and starts both jobs again with `stage.py`'s `start_job`. The pipeline skips the runs
+  already done and plays RTa's round 5 again from update 2184 with the same seed, so the same draws. The readout
+  sets the first run's 100 game records apart as a round played again and reports how many of its draws ended the
+  same (`training_readout.played_again`).
+- The waiter for restless1-2 was stopped by its exact label before it could act and taken out of
+  `chain/active_jobs.txt`: it would have found no update 2192 to extend.
+
+**The pipeline starts such a run again** (`tools/experiments/pipeline.py`; implemented and tested).
+- A run killed by a signal, whose log since its start holds `[METAL] Command buffer execution failed`, and whose
+  arm has not saved the run's update, is started again at once with the same command and seed: the same draws. It
+  writes the record `again` (arm, round, update, attempt). At most `GPU_RETRIES` = 2 times a run; a third such
+  failure, any other failure, or a run whose update was saved stops the driver as before.
+- `tests/test_pipeline.py` (new): with a stand-in trainer, a run the GPU failed is started again with its seed and
+  the stage goes on, also with a second arm in flight; failing past the retries stops the stage; an exit status of
+  its own, or a signal without the GPU's message, stops it as before; a run killed after saving its update is not
+  started again. With the change undone, the three tests of the new behavior fail. The full suite: 305 passed.
+- *Where it applies.* Only to stages prepared from this entry's commit on. restless1-1, targets1-2, big1-4 and
+  threat1-3 run their frozen sources and keep stopping at a failure; restless1-1 would be restarted by hand again.
+
+**fights2-1 prepared again, before its first game.** It trains under the restless rule too, so it carries the same
+risk. Its stage and frozen source of `7fc8ed8` held no game: copies of its parents, its specification and job
+script. Its waiter (`local.heroes.fights2-1wait`) was stopped by its exact label; the two folders were kept as
+`stages/fights2-1.unused-7fc8ed8` and `src-fights2-1.unused-7fc8ed8`; and `stage.py prepare
+experiments/fights2-1.json --commit` this entry's commit made them again: the same specification, parents (by
+SHA-256), seeds, runtime and 64 windows a segment. Between `7fc8ed8` and this commit the only change to the code is
+the pipeline's. The waiter was started again with the same condition: it starts fights2-1 when both tourstand1-5's
+and threat1-3's training jobs have ended.
+
+**restless1-2.** Its waiter (`local.heroes.restless1-2wait`) is started again, with this entry's commit for the
+extension and a condition that a restart cannot satisfy early: both arms' runs of round 12 (update 2192) exited
+with 0 in `job.log`, and the readout passed every update in `after.log`.
