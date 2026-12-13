@@ -23985,3 +23985,5 @@ XSb: `0a8d53f4…`, then `dc9b9580…`), while the opponent's stay the parent's.
 
 - Seats that never recruited (the readout, `nk-` starts): XSa 21.9% then 18.4%, XSb 33.8% then 32.8%.
 - Two rounds cannot show a trend in these; the exploit question is read in rounds 7–12 and at 2180.
+- *Correction* (11:40) to the line above: it misstates the registration. exploit1's question is read once, at
+  2180, against tourstand1-5. The per-round figures in training are described, not decisive.
