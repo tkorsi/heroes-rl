@@ -24833,3 +24833,107 @@ contract's fix: a game that would have failed on the garrison window now complet
 - Its reading at 2192: `fights=FWa-2192:RTa-2192,FWb-2192:RTb-2192` (the two rules, each arm trained under its own
   rules, against restless1-1) and `both=FWa-2192:TTa-2192,FWb-2192:TTb-2192` (against targets1-2), with the
   campaign's primary measures and thresholds; each benchmark under its own stage's guard.
+
+### 2026-12-13 — The readings at 2180: targets1 helps parity at day 28 and joins the line, exploit1 moves nothing; the free slots go to the restless and fights lines (observed; placement under the instruction of 00:47)
+
+**What ran.**
+- tourstand1-5 trained to 2180 by 20:11:14; its readout passed every update. Its follow-up played STa-2180 (20:11:33
+  to 20:28:51) and STb-2180 (to 20:43:21) on the fixed plan under the walk guard. No game failed, and both battle
+  reports passed their checks.
+- targets1-2 started at 20:11:26 by its waiter. Its parents are targets1-1's TTa and TTb at 2180, identical by
+  SHA-256 (`f9385140…`, `9ac308db…`); round 1 has seed 2026130585 and the guard `…+tour-1+targets-1`.
+- `analysis/read-2180.sh targets1` and `exploit1` (private), each from its stage's frozen source:
+  `analysis/targets1-reading-2180.txt` and `exploit1-reading-2180.txt`.
+
+**The benchmark at 2180** (236 games each; no policy won a game):
+
+| Policy | lost | cut off | parity d14 | parity d28 | NK won before d14 | took a NK town | recruited |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| STa-2180 | 213 | 23 | 95 | 48 | 18 | 15 | 121 |
+| STb-2180 | 204 | 32 | 92 | 40 | 21 | 1 | 114 |
+| TTa-2180 | 213 | 23 | 96 | 58 | 23 | 16 | 141 |
+| TTb-2180 | 210 | 26 | 106 | 55 | 20 | 6 | 126 |
+| XSa-2180 | 207 | 29 | 101 | 42 | 21 | 5 | 118 |
+| XSb-2180 | 209 | 27 | 101 | 52 | 17 | 1 | 122 |
+
+**targets1** (`--contrast targets=TTa-2180:STa-2180,TTb-2180:STb-2180`; map-sides with it only / without it only):
+
+| Measure | count | p | pairs |
+| --- | --- | --- | --- |
+| parity d14 | 67/52 | 0.199 | 2/0 |
+| parity d28 | 55/30 | 0.009 | 2/0: helps |
+| Nullkiller won before d14 | 25/21 | 0.659 | 1/1 |
+
+- Secondary: recruited anything 64/32 (p 0.001, 2/0); no hero at day 14 8/0 (p 0.008, 2/0).
+- *Decision, as registered.* A measure helps and none is harmed, so the targets rule is part of the walk with the
+  standing in what goes on.
+- *Limit.* Each policy played under the guard it trained with. The updates of both stages moved the policy little:
+  the median approximate KL per update was 0.00036 in tourstand1-5 and 0.00031 in targets1-1, where one update
+  stopped at 0.0168. The difference therefore likely comes mostly from the rule at play time, not from what training
+  under it learned. No set separates the two: STa-2180 was not played under the targets rule.
+
+**exploit1** (`--contrast exploit=XSa-2180:STa-2180,XSb-2180:STb-2180`):
+
+| Measure | count | p | pairs |
+| --- | --- | --- | --- |
+| parity d14 | 66/51 | 0.195 | 2/0 |
+| parity d28 | 40/34 | 0.561 | 1/1 |
+| Nullkiller won before d14 | 19/20 | 1.000 | 1/1 |
+
+- Secondary: took a Nullkiller town 5/15 (p 0.041, 0/1).
+- No primary measure moves, so by its rule exploit1 is neither adopted nor stopped.
+- *Described* (`analysis/exploit_report.py`). Against its frozen parent, round by round, XSa won 0 to 4 of 100 and
+  lost 0 to 3; the day limit ended 93 to 100, and its share at the limit was 0.47 to 0.54 with no trend. XSb won 0
+  to 3 and lost 0 to 4, its share 0.47 to 0.56, with no loss in its last four rounds. The median KL per update was
+  0.00061.
+
+**What the updates do** (described, from the stages' logs; a game is decided when it ends before day 366).
+
+| Stage | decided of each round's 100 | of them on the `nk-` starts (about 70 a round) | KL per update, median (range) |
+| --- | --- | --- | --- |
+| tourstand1-5 | STa 1–6, STb 1–8 | none | 0.00036 (0.00024–0.00049) |
+| exploit1-1 | XSa 0–7, XSb 1–6 | one in all | 0.00061 (0.00045–0.00149) |
+| targets1-1 | TTa 14–28, TTb 1–10 | TTa 0–2, TTb none | 0.00031 (0.00021–0.0168) |
+| restless1-1, its first four or five rounds | RTa 36–56, RTb 40–49 | RTa 14–23, RTb 8–14, falling | 0.0123 (0.0049–0.0575) |
+
+- Under the restless rule every game on the other starts was decided. Four of restless1-1's first eight updates
+  stopped at the target KL. A failed round played again counts once.
+- The value head explained 0.24 to 0.36 of the returns' variance a round in tourstand1-5, and 0.16 to 0.24 in
+  targets1-1.
+- *An interpretation, not a test.* Where self-play seldom ends a game, an update barely moves the policy: the
+  closing entry's first open problem (2026-12-05). Twelve such updates move it about as far as one update under the
+  restless rule, where a third to a half of the games end. Whether that movement helps against Nullkiller is
+  restless1's reading at 2192.
+
+**Placement** (a capacity decision under the instruction of 00:47, made before any of these stages starts).
+- *The machine.* At 20:47 the load averages were 87, 187 and 237 on 16 cores (12 performance cores), with 58 engine
+  processes. Four training stages of 12 game slots each ran beside tourstand1-5's benchmark, which plays 24 games at
+  a time. As the closing entry found, a stage that shares the machine runs several times slower than alone.
+- *Not placed:*
+  - tourstand1-6. The targets rule joins the line, and no registered reading needs the walk with the standing
+    without it: tourstand1-5 was the control of targets1 and exploit1.
+  - exploit1-2. No primary measure moved, its learner barely moved against its frozen parent, and its next segment
+    would go on with the walk without the targets rule. Its rule does not stop it: a frozen opponent may be
+    registered again on a line whose self-play ends games.
+  - kl2-2 and stkl1-1 stay prepared. They train lines that no longer go on (big1's rule-G arms, and the walk with
+    the standing without the targets rule), and kl2 moved no primary measure at 2144. Under the restless rule the KL
+    per update is already near or above the target.
+- *Placed:*
+  - threat1-3's slot (about 23:30): fights2-1, as queued.
+  - restless1-1's slot (about 02:45): restless1-2, restless1-1's arms trained on for 12 rounds (2193–2204), seed
+    base 2026130596, benchmark at 2204 under restless1's guard. restless1 goes on whatever its first reading says,
+    since only the same harm at two consecutive readings stops it, so it does not wait for that reading. The waiter
+    `local.heroes.restless1-2wait` prepares it once restless1-1's training job ends with 0 and its readout passes
+    (`stage.py extend stages/restless1-1 restless1-2 --commit` this entry's commit), then starts it.
+    - Its source is this entry's commit, not restless1-1's `790a899`. Between the two, every change to the code is
+      opt-in (the fights and towns rules) except the contract's fix, so a game that would have failed on a garrison
+      window after a level-up now completes.
+  - targets1-2's slot (about 04:00): targets1-3, targets1-2 extended, only if restless1's reading at 2192 harms a
+    primary measure; a second reading at 2204 would then need it. Otherwise the slot stays free.
+  - big1-4's slot (about 07:00) stays free, unless a stage is registered for it first.
+- *Why free slots.* The lines most likely to learn now are those whose self-play ends games, fights2 and restless1.
+  Every stage fewer on the machine shortens their rounds.
+
+**Readings to come.** restless1 at 2192 (about 05:00): `restless=RTa-2192:TTa-2192,RTb-2192:TTb-2192`. fights2 at
+2192, after fights2-1's benchmark. At 2204, restless1-2 is read against targets1-3 if it runs, and its benchmark is
+fights2's next control either way.
