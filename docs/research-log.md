@@ -24296,3 +24296,21 @@ chose under it.
   readings at 2180 are in (about 18:15).
 - *Why.* The instruction of 00:47 asks for large steps. kl2 and stkl1 change the update's step size, and kl2's
   reading at 2144 moved no primary measure. The restless rule changes what the seat does on nine days in ten.
+
+### 2026-12-13 — restplay2 started; restless1-1 and targets1-2 prepared and queued (under the instruction of 00:47)
+
+- *restplay2.* `src-restplay2` was frozen from `790a899` (93 files, verified against its SHA-256 list), and
+  `analysis/restplay2/run.sh` written by `make_run.py`; its plans carry `…+targets-1+restless-2`. The job
+  `local.heroes.restplay2` started at 14:22:32, after restplay's had ended, so the machine carries no more work than
+  during restplay.
+- *restless1-1.* `stage.py prepare experiments/restless1-1.json --commit 790a899`: source `src-restless1-1`
+  (`790a899`), seed base 2026130584, benchmark at 2192 with `+restless-2`. RTa's and RTb's parents are targets1-1's
+  TTa and TTb at 2180, identical copies by SHA-256 (`f9385140…`, `9ac308db…`).
+- *targets1-2.* `stage.py extend stages/targets1-1 targets1-2`: source `e03d089`, targets1-1's, the same seed base,
+  the same parents by SHA-256, benchmark at 2192 under targets1's guard.
+- Dry runs of `stage.py resume` named each stage's two jobs.
+- *The queue.* At 14:23 `local.heroes.kl2-2wait` and `local.heroes.stkl1-1wait` were stopped by their exact labels
+  and taken out of `chain/active_jobs.txt` (a copy of the file before is kept). Neither stage had started; both
+  stay prepared.
+  - `local.heroes.restless1-1wait` starts restless1-1 when exploit1-1's training job ends.
+  - `local.heroes.targets1-2wait` starts targets1-2 when tourstand1-5's or threat1-3's ends, whichever first.
