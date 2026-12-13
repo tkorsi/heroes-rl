@@ -24657,3 +24657,48 @@ benchmark's fixed plan, on `claude-nk-fights-v3`, under targets1's walk guard wi
   `claude-nk-fights-v3`, 64 windows a segment, benchmarked at 2192 under its own guard, with targets1-2 and
   restless1-1 as its controls; it takes the first slot after targets1-2's, ahead of kl2-2 and stkl1-1. Otherwise the
   rule is examined and not trained.
+
+### 2026-12-13 — restless1-1: correction, RTa's second update failed too; fightcheck3 passed in what it was built to show; townplay queued (observed)
+
+**Correction to the restless1-1 entry above.** It said that RTa's updates 2181 and 2182 used 256 windows a segment.
+RTa's round 2 (update 2182) collected its 100 games (none failed) by 17:13:29, and its update failed at 17:14:06,
+37 s in, with the same `MemoryError: MLX peak memory exceeded the declared reserve`. Only RTa's update 2181 used 256
+windows. The training job then ended (17:14:06, "ended early"), the follow-up stopped, and `restless1-1fix` did as
+described at 17:15:04: `spec.json.1` keeps 256, `spec.json` has 64, and the pipeline skipped RTa's round 1 (at 2181)
+and started RTb's round 1 again (update 2181, seed 2026130785). RTa's round 2 is replayed next, on its own draws,
+from update 2181. Every update of the stage after RTa's 2181 uses 64 windows.
+
+**fightcheck3** (as registered in the towns entry; source `src-fightplay3` = 9dadd1a, 93 files, frozen 17:14:47; the
+launchd job `fightcheck3`, 17:15 to 17:16:08; `analysis/fights/fightcheck3.json`). Six maps, four runs each, 21 days.
+- (1) B and C played A's game on all six maps: the same frames and observations, actions, log-probabilities and
+  values. D left A's game on three of the six (at decisions 296, 222 and 231), each at its first refused gate.
+- (2) Levels at decisions. In C, 1,437 neutral towns in view across 5,520 decisions: 35,754 pairs expected, 35,752
+  sent, none extra; A and B sent the stacks' only (32,041 expected, 32,039 sent); D sent 39,354 of 39,356. In each
+  run the two missing pairs are one stack at one decision: map 9000009, day 12, blue's level-up decision right after
+  its hero `object-0` beat the stack `object-24` at (2, 8, 0). The beaten stack was still in the view, with no size
+  band; with stack sizes on, the smallest band is 1, so its army was empty. The engine sends no level for a stack
+  with no creatures, by the same condition as its size band and the policy's threat field
+  (`!monster->stacks.empty()`). fightcheck3 left out heroes with an empty army from what it expected, but not
+  stacks with one: the gap is the check's. Replay `analysis/fights/fightdiag4.py` (run A of that map, 17:16 to
+  17:17; `fightdiag4.log`).
+- (3) No frame other than a decision carried levels (the check stops with an error on one; it ran to its end).
+- (4) In C, each of the 7 assaults on a neutral town was paired with the decision that sent the hero, and at each
+  the level sent equalled the battle record's level at the battle's start (levels 2 to 10). In D, 6 of 6, at levels
+  2 to 7: no assault at 8 or more. One more visit in C and D (map 9000001, level 1) started no battle.
+- D's rule refused a gate at 339 decisions.
+- *Verdict.* By the letter, (2) missed two pairs; examined, both are a beaten stack, which no move can fight, and
+  the same in A, the runtime fightcheck2 passed. Everything the towns rule adds passed. townplay goes ahead.
+
+**fightplay's second policy, described only** (TTb-2180-df, finished at 17:18:04; one policy, so not the
+registered reading). `analysis/fights/rule_levels-TTb.txt`, the same 236 games beside restplay2's TTb-2180-d:
+- Battles against neutral stacks at level 8 or more: 415 (411 lost) without the rule, 70 (65 lost) with it.
+  Neutral towns at level 8 or more: 12 to 31, all lost. Stack battles at level 7: 87 (37 won) to 143 (50 won).
+- The report: at or above parity at day 14, 99 of 236 against 98; at day 28, 71 against 54; lost before day 14, 40
+  against 39; no failed game. TTb-2180-df won one game (map 9000044, on day 10), TTa-2180-df two (9000044 on
+  day 44, 9000158 on day 39), restplay2's TTa-2180-d two (9000044 on day 32, 9000006 on day 133). Map 9000044 is
+  the same map and side in every case.
+
+**townplay queued.** Its script was written at 17:18:13 by `make_run.py src-fightplay3` (TTa and TTb at 2180,
+`-dft`, guard `…+restless-2+fights-8+towns-8`, runtime `claude-nk-fights-v3`, 118 maps, the two contrasts as
+registered). The launchd job `townplay` (in `chain/active_jobs.txt`) waits for fightplay's end mark, then runs it;
+the machine is already running five training stages and fightplay's games.
