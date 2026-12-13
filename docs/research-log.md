@@ -24735,3 +24735,18 @@ with the two rules together (162 and 31); why was not examined further, the town
 trained alone: fights1-1 stays unprepared. The rule's measured help under the restless rule is the reason to try it
 with the towns rule: townplay (started at 17:40:52, when fightplay ended) reads it with the `both` contrast against
 the restless rule alone, under the decision registered in the towns entry.
+
+### 2026-12-13 — restless1-1: RTb's update 2181 passed with 64 windows on the same games; the rare protocol error repeats with its seed (observed)
+
+- RTb's round 1, replayed from 17:15:04, collected its games by 17:42:52, and its update passed at 17:45:00: 10
+  optimizer steps, 1,628,279 samples, approximate KL 0.0449, 121.9 s for the update at 64 windows a segment.
+- The replay drew the same 101 games as the failed attempt (`arms/RTb/log.jsonl`): the same engine and policy
+  seeds, learners, outcomes, days and samples, game for game. Only the job numbers differ (54554 to 54654 against
+  54453 to 54553). So the batch is the one that failed at 256 windows, and the smaller segments are what let it
+  through.
+- The one failed game failed again, on the same day (130) with the same error ("Exchange encounter must bind the
+  current native action and its visible participants"): engine seed 1719952535, under update 2180's weights, in
+  `arms/RTb/failed-games/game-0054475` and `game-0054576`. The rare protocol error, met in targets1-1's TTb, here
+  and in fightplay's game 9000212, is therefore reproducible from a seed. It is not examined yet; the readout allows
+  one failed game an update.
+- RTa's round 2 (update 2182, the same draws as its failed attempt) started at 17:31:02.
