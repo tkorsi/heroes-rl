@@ -24040,3 +24040,32 @@ draws, has just started; the comparison waits for it.
 - At the rates seen, exploit1-1's training ends near 15:30, two hours earlier than estimated at its start. kl2-2
   then starts in its slot. stkl1-1 starts when tourstand1-5's training (near 17:30) or threat1-3's (near 21:00)
   ends.
+
+### 2026-12-13 — Investigation: the policy recruits all it can; what it lacks is dwellings
+
+**The question.** Choosing the next large step, a rule under which a recruit always takes all that can be bought
+was considered: TTa's seats still held 35,000 to 48,000 gold at day 112 in training. Before writing it, the kept
+games were checked for what the policy does in a recruitment panel. Read-only; nothing was run in the engine.
+
+**What the kept games show.** targetcheck's MC arm kept its 12 games (tourstand1-4's STa at 2168 with `--targets`,
+24 seats). Counted from each game's `engine/contextual-replay.jsonl` with `analysis/recruit_panels.py` (private):
+- 44,499 decisions were answered in a recruitment panel. In 38,342 (86%) there was nothing to buy: the slider's
+  maximum was 0.
+- With something to buy, the seat recruited 3,056 times and backed out 23 times. Every one of the 3,056 recruits
+  took the slider's maximum, the most that could be bought.
+
+**What the benchmark shows.** TTa-2180's 236 games against Nullkiller (described here; targets1 is read with its
+controls): 0 wins, 213 losses, 23 cutoffs. In 95 games the policy recruited nothing, and in each of those 95 it
+built no dwelling (98 games had none). Those 95 lasted a median of 39 days.
+
+**Also seen.** In a training game's first hall, on day 1, the first dwelling is refused for want of resources. The
+seat holds 5 wood and 5 ore, the AI's Pawn start for both seats (journal, 2026-11-28, "A Nullkiller benchmark of
+the project goal"). The citadel, the tavern, the blacksmith, the marketplace and the first mage guild can be built.
+
+**What this supports.**
+- A rule that recruits all that can be bought would change almost nothing: the policy already does so. It was
+  dropped before any code was written.
+- What limits the army is the supply of creatures: dwellings, which need wood and ore. That is the gap targets1
+  addresses through the heroes' moves. The decisions that spend the first wood and ore are the hall's.
+- Limits: 12 kept games of one policy; the benchmark figures are one policy's. Not traced: what the seats built
+  first, and whether a dwelling was within reach when they built something else.
