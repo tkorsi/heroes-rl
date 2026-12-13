@@ -925,7 +925,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert {name for (name, arm), apart in aparts.items() if apart and not name.startswith("plancheck")} == {
         "growth1", "growth1b", "step1", "gather1", "reuse1", "big1-1", "tourcheck", "tour1-1",
         "tourstand1-1", "kl1-1", "kl2-1", "threat1-1", "stkl1-1", "targetcheck", "targets1-1", "exploit1-1",
-        "restless1-1"}
+        "restless1-1", "fights1-1"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "step1"} == {"SGa", "SGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "gather1"} == {"PGa", "PGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "reuse1"} == {"RGa", "RGb"}
@@ -1103,7 +1103,8 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
         ("targetcheck", "MC"): (2.0, True), ("targetcheck", "SC"): (2.0, True),
         ("targets1-1", "TTa"): (2.0, True), ("targets1-1", "TTb"): (2.0, True),
         ("exploit1-1", "XSa"): (2.0, True), ("exploit1-1", "XSb"): (2.0, True),
-        ("restless1-1", "RTa"): (2.0, True), ("restless1-1", "RTb"): (2.0, True)}
+        ("restless1-1", "RTa"): (2.0, True), ("restless1-1", "RTb"): (2.0, True),
+        ("fights1-1", "FTa"): (2.0, True), ("fights1-1", "FTb"): (2.0, True)}
     # tourcheck's two arms are big1-1's Ga on twelve draws of their own, with and without the guard's tour rule.
     from heroes.game import guard as interaction_guard
     check = stage.read_spec(REPOSITORY / "experiments/tourcheck.json", artifacts, artifacts / "claude-curriculum")
@@ -1115,12 +1116,15 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
         ("tourcheck", "TC"), ("tour1-1", "Ta"), ("tour1-1", "Tb"), ("tourstand1-1", "STa"), ("tourstand1-1", "STb"),
         ("stkl1-1", "STKa"), ("stkl1-1", "STKb"), ("targetcheck", "MC"), ("targetcheck", "SC"),
         ("targets1-1", "TTa"), ("targets1-1", "TTb"), ("exploit1-1", "XSa"), ("exploit1-1", "XSb"),
-        ("restless1-1", "RTa"), ("restless1-1", "RTb")}
+        ("restless1-1", "RTa"), ("restless1-1", "RTb"), ("fights1-1", "FTa"), ("fights1-1", "FTb")}
     assert {key for key, name in guards.items() if interaction_guard.targets(name)} == {
         ("targetcheck", "MC"), ("targets1-1", "TTa"), ("targets1-1", "TTb"), ("restless1-1", "RTa"),
-        ("restless1-1", "RTb")}
+        ("restless1-1", "RTb"), ("fights1-1", "FTa"), ("fights1-1", "FTb")}
     assert {key: interaction_guard.restless(name) for key, name in guards.items()
-            if interaction_guard.restless(name)} == {("restless1-1", "RTa"): 2, ("restless1-1", "RTb"): 2}
+            if interaction_guard.restless(name)} == {("restless1-1", "RTa"): 2, ("restless1-1", "RTb"): 2,
+                                                     ("fights1-1", "FTa"): 2, ("fights1-1", "FTb"): 2}
+    assert {key: interaction_guard.fights(name) for key, name in guards.items()
+            if interaction_guard.fights(name)} == {("fights1-1", "FTa"): 8, ("fights1-1", "FTb"): 8}
     assert guards[("tourcheck", "NC")] == guards[("big1-1", "Ga")] == interaction_guard.version(reorders=2,
                                                                                                 useful_windows=True)
     # tour1-1's arms are big1-1's Ga and Gb with the tour and four stack moves a day, on their job draws (big1-1's Ga
@@ -1274,6 +1278,26 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
                                                                         "seed_base", "evaluate")} == {
         key: value for key, value in targeted.items() if key not in ("name", "note", "arms", "parent", "seed_base",
                                                                      "evaluate")}
+    # fights1-1's arms are restless1-1's with the guard's fights rule at level 8, on the runtime that sends each hero's
+    # threat levels: the same parents, draws and benchmark update, the benchmark with the rule and on that runtime.
+    fighting = stage.read_spec(REPOSITORY / "experiments/fights1-1.json", artifacts, artifacts / "claude-curriculum")
+    resting_arms = {arm["name"]: arm for arm in resting["arms"]}
+    assert [arm["name"] for arm in fighting["arms"]] == ["FTa", "FTb"]
+    for name, other in (("FTa", "RTa"), ("FTb", "RTb")):
+        arm = next(arm for arm in fighting["arms"] if arm["name"] == name)
+        assert {**arm, "name": other, "settings": arm["settings"].removesuffix(" --fights 8")} == resting_arms[other]
+        assert arm["settings"].endswith(" --fights 8")
+        assert updates[("fights1-1", name)] == updates[("restless1-1", other)]
+        assert plans[("fights1-1", name)] == plans[("restless1-1", other)]
+        assert guards[("fights1-1", name)] == interaction_guard.version(**fighting["evaluate"]["guard"]) == (
+            guards[("restless1-1", other)] + "+fights-8")
+    runtime = str(artifacts / "runtime/claude-nk-fights-v2/bin/vcmiclient")
+    assert fighting["vcmi"] == runtime and fighting["common"] == resting["common"].replace(resting["vcmi"], runtime)
+    assert fighting["evaluate"] == {**resting["evaluate"], "guard": {**resting["evaluate"]["guard"], "fights": 8}}
+    assert {key: value for key, value in fighting.items() if key not in ("name", "note", "arms", "common", "vcmi",
+                                                                         "evaluate")} == {
+        key: value for key, value in resting.items() if key not in ("name", "note", "arms", "common", "vcmi",
+                                                                    "evaluate")}
     # exploit1-1's arms are tourstand1's STa and STb from tourstand1-4's states at 2168, each playing its own parent
     # there, frozen, instead of itself, and trained on its own seat alone, on the job draws of tourstand1's next
     # segment, whose STa and STb are their controls: everything else is tourstand1's, the benchmark's guard too.
