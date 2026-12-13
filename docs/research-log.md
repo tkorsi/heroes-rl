@@ -24133,3 +24133,31 @@ the project goal"). The citadel, the tavern, the blacksmith, the marketplace and
   - One plan of 236 games per policy: an agent comparison, not a measure of learning.
   - The machine is shared, so no time here is a speed measurement. The check adds 24 game workers for about half
     an hour to a machine that is already full.
+
+### 2026-12-13 — exploit1-1's round 1 is tourstand1-5's round 1; restplay started (observed)
+
+**exploit1-1's last registered check** ("round 1's games are tourstand1-5's round 1 games, once those exist"),
+read at 14:04 when tourstand1-5's STb round 1 was collected (`analysis/exploit1_round1.py`, private; output in
+`analysis/exploit1_round1.txt`).
+- Matched by engine seed, policy seeds, learner and start: XSa's 100 games of update 2169 with STa's 100, and XSb's
+  with STb's. Every game has its match.
+- In all 200 games status, reason, outcomes, last day, opponent weights, walk steps and gold mines taken are the
+  same. So are the learner seat's training rewards, parity bonuses, window repeats and penalties, and standing.
+- In every game exploit1-1's samples are the learner's answered decisions.
+- One difference, in one of XSa's games: a game won by the frozen side on day 13, in which the learner, the losing
+  seat, answered 140 decisions in XSa and 141 in STa. This is the race at a decided game's end recorded on
+  2026-12-03 (`dayscheck`). In STa the loser answered a last decision that the end left unplayed and untrained:
+  STa's samples there are 413, 273 for the winner and 140 for the loser. Both stages trained the same 140.
+- *The check passes.* With the earlier checks after round 2, exploit1-1 has passed all its registered checks. It
+  also shows that the frozen-opponent code (`36a003c`) leaves a game unchanged when the opponent holds the
+  learner's own weights.
+
+**restplay started** (registered in the entry above, before the run).
+- The job `local.heroes.restplay` was started at 13:49:45 from `src-restplay` (`701f728`; the source verified
+  against its SHA-256 list). It waited for targets1-1's follow-up, which ended at 13:50:15, and started TTa-2180-r
+  at 13:50:43.
+- Its script, `analysis/restplay/run.sh`, is written by `analysis/restplay/make_run.py` from targets1-1's
+  `spec.json` and `stage.py`'s `benchmark_command`. Only the guard, the label and the output folder change. It can
+  be run again from its beginning: an evaluation with its summary is kept, and a folder without one stops it.
+- It runs in place of targets1-1's benchmarks, which ended as it began, so the machine carries no more work than
+  before.
