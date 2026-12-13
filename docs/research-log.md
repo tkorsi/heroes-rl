@@ -24784,3 +24784,39 @@ before: another hero's garrison window, or a meeting of heroes, after a level-up
 completes such a game where the old one failed it and drew a replacement; its games then differ from its control's
 from that game on. That happens about once in several hundred games, and the rules being compared change the games
 far more. The failed-game count of a readout falls by those games.
+
+### 2026-12-13 — townplay read: the towns rule ended the hopeless sieges; with the fights rule it helped both parity measures beside the restless rule alone; fights2-1 goes ahead (observed; decision as registered)
+
+**What ran.** townplay from `src-fightplay3` (9dadd1a) on `claude-nk-fights-v3`, under targets1's walk guard with
+`+restless-2+fights-8+towns-8`: TTa-2180-dft from 17:40:52 to 17:57:05, TTb-2180-dft to 18:17:24, then `gates.py`
+(`analysis/townplay/reading.txt`). Both battle reports passed their checks. One game failed (TTb, 9000205, day 174)
+with the protocol error the previous entry fixed; this source predates the fix.
+
+**Implementation check** (`analysis/fights/rule_levels-TTa-dft.txt`, `rule_levels-TTb-dft.txt`, the same 236 games
+beside `-d` and `-df`): passed.
+- Assaults on neutral towns at level 8 or more: TTa 162 with `-df`, 0 with `-dft`; TTb 31, 0.
+- Fights against stacks at level 8 or more, counted as registered: TTa 47 (44 lost) beside `-df`'s 49, TTb 78 (73
+  lost) beside 70, the stacks first seen on the way and those upgraded at the battle's start.
+- Assaults at level 7, which the rule allows, were lost too: TTa 0 won of 18, TTb 1 of 7.
+
+**The registered contrasts** (as fightplay's):
+
+| Contrast | parity d14 | parity d28 | Nullkiller won before d14 |
+| --- | --- | --- | --- |
+| towns: `-dft` against `-df` | 16/14 (p 0.86), 1/1 | 22/17 (p 0.52), 2/0 | 7/10 (p 0.63), 0/2 |
+| both: `-dft` against restplay2's `-d` | 72/41 (p 0.005), 2/0: helps | 64/28 (p < 0.001), 2/0: helps | 22/31 (p 0.27), 0/1 |
+
+- Under `both` also: no hero at day 7, 8/31 (p < 0.001); a Nullkiller town taken, 65/33 (p 0.002).
+- Wins: TTa-2180-dft 3 (maps 9000035 on day 24, 9000044 on day 44, 9000158 on day 36), TTb-2180-dft 1 (9000044 on
+  day 10).
+
+**Described only, not registered** (`analysis/townplay/described-all.txt`): the three rules against none, `-dft`
+against targets1-1's own benchmark at 2180. Parity at day 28 71/38 (p 0.002, 2/0); at day 14 76/72 (1/1); a
+Nullkiller town taken 86/14. Nullkiller won before day 14 in 39 games against 21 (p 0.027), but the two policies point
+opposite ways (1/1): TTb's games carry the restless rule's early harm (39, 40 and 39 such games under the restless
+rule alone, with the fights rule and with both rules; 20 without any rule), TTa's do not.
+
+**Decision, as registered.** The check passed and the `both` contrast harms no primary measure (it helps two), so
+fights2-1 is prepared (`experiments/fights2-1.json`: restless1-1's arms with `--fights 8 --towns 8`) and takes the
+first slot after targets1-2's, ahead of kl2-2 and stkl1-1. It is prepared from this entry's commit, which carries the
+contract's fix: a game that would have failed on the garrison window now completes (see that entry's scope).
