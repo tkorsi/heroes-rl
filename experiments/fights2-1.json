@@ -1,0 +1,62 @@
+{
+ "name": "fights2-1",
+ "note": "No hopeless fights or sieges, with restless heroes and a defender, on the walk with the standing and the targets rule: FWa and FWb are targets1's TTa and TTb, from targets1-1's states at 2180, with the restless rule's second form (--restless 2), the guard's fights rule at level 8 (--fights 8: a hero may not be sent onto or next to a visible neutral stack whose threat level against that very hero is 'much stronger' or worse) and its towns rule at level 8 (--towns 8: nor onto the gate of a visible neutral town whose garrison is as strong against it), the levels the engine sends with each decision (runtime claude-nk-fights-v3). They play the job draws of targets1's next segment (targets1-2: its seed base, the same seed offsets), whose TTa and TTb at 2192 are the controls, as restless1-1's RTa and RTb are for the two rules alone. The benchmark at 2192 under the walk guard with the targets rule, the restless rule's second form, the fights rule and the towns rule. 64 windows a segment, as restless1-1 from its restart. Journal, 2026-12-13, 'towns: the guard's seventh rule ...'; prepared only if townplay's reading allows it.",
+ "parent": {
+  "state": "stages/targets1-1/arms/TTa",
+  "updates": 2180
+ },
+ "rounds": 12,
+ "games": 100,
+ "seed_base": 2026130584,
+ "common": "--seat-relative --both-seats --epochs 2 --games-per-minibatch 20 --learning-rate 3e-3 --target-kl 0.02 --win-discount 0.97 --starts {curriculum}/maps/parity1/train-mix.json --stack-sizes --vcmi {artifacts}/runtime/claude-nk-fights-v3/bin/vcmiclient --reorders 2 --useful-windows --day-lines --clip-apart",
+ "pipeline": "--start-on handed --slots 12 --update-qos",
+ "environment": {
+  "HEROES_SEGMENT_WINDOWS": "64",
+  "PYTHONPATH": "{artifacts}/perf-opt-mq0j5t/pydeps"
+ },
+ "vcmi": "{artifacts}/runtime/claude-nk-fights-v3/bin/vcmiclient",
+ "evaluate": {
+  "updates": [
+   2192
+  ],
+  "guard": {
+   "stack_moves": 4,
+   "reorders": 2,
+   "useful_windows": true,
+   "tour": true,
+   "targets": true,
+   "restless": 2,
+   "fights": 8,
+   "towns": 8
+  },
+  "day_lines": true,
+  "reference": "{artifacts}/claude-perf/runs/bg/evals/nk-2026130201-B5-2096-x",
+  "reference_policy": "B5-2096-x"
+ },
+ "readout": {
+  "early": "1-2",
+  "late": "7-12",
+  "yardstick": "0.5:4400,5100,15500",
+  "failed_allowed": 1
+ },
+ "contrasts": {},
+ "arms": [
+  {
+   "name": "FWa",
+   "settings": "--parity-days 7,14,21,28,35,42,49,56,63,70,77,84,91,98,105,112,119,126,133,140,147,154,161,168,175,182,189,196,203,210,217,224,231,238,245,252,259,266,273,280,287,294,301,308,315,322,329,336,343,350,357,364 --parity-weights 0.5,0.5,0.05,0.5,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05 --parity-scales 4400,5100,10300,15500,19375,23250,27125,31000,34875,38750,42625,46500,50375,54250,58125,62000,65875,69750,73625,77500,81375,85250,89125,93000,96875,100750,104625,108500,112375,116250,120125,124000,127875,131750,135625,139500,143375,147250,151125,155000,158875,162750,166625,170500,174375,178250,182125,186000,189875,193750,197625,201500 --parity-measure field --parity-complete --standing-bonus 2 --tour --stack-moves 4 --targets --restless 2 --fights 8 --towns 8",
+   "parent": {
+    "state": "stages/targets1-1/arms/TTa",
+    "updates": 2180
+   }
+  },
+  {
+   "name": "FWb",
+   "settings": "--parity-days 7,14,21,28,35,42,49,56,63,70,77,84,91,98,105,112,119,126,133,140,147,154,161,168,175,182,189,196,203,210,217,224,231,238,245,252,259,266,273,280,287,294,301,308,315,322,329,336,343,350,357,364 --parity-weights 0.5,0.5,0.05,0.5,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05,0.05 --parity-scales 4400,5100,10300,15500,19375,23250,27125,31000,34875,38750,42625,46500,50375,54250,58125,62000,65875,69750,73625,77500,81375,85250,89125,93000,96875,100750,104625,108500,112375,116250,120125,124000,127875,131750,135625,139500,143375,147250,151125,155000,158875,162750,166625,170500,174375,178250,182125,186000,189875,193750,197625,201500 --parity-measure field --parity-complete --standing-bonus 2 --tour --stack-moves 4 --targets --restless 2 --fights 8 --towns 8",
+   "parent": {
+    "state": "stages/targets1-1/arms/TTb",
+    "updates": 2180
+   },
+   "seed_offset": 200
+  }
+ ]
+}

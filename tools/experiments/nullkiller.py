@@ -617,6 +617,8 @@ def _play(task):
         engine = replace(engine, threat_levels=True)
     if interaction_guard.fights(spec["guard"]):  # the guard's fights rule reads each stack's level against each hero
         engine = replace(engine, hero_threats=True)
+    if interaction_guard.towns(spec["guard"]):  # and its towns rule each neutral town's
+        engine = replace(engine, town_threats=True)
     battles = (None, 0)
     if job["policy"] in spec.get("turned", ()):
         view = row["view"] = turn_toward(job["gates"], job["focal"], view)

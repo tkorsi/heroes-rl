@@ -379,7 +379,9 @@ void ExplorerRL::readVisibleMap(explorer_rl::VisibleMap & map)
 /// names with that hero selected, from their strengths as the decision finds them. A view is sent when what the
 /// policy is shown changes, and a stack keeps its size band as it grows at a new week or loses creatures to a hero
 /// who lost: on the decision, the levels are current at every decision and send no view of their own. A hero
-/// without an army, who has just lost a battle, has no level.
+/// without an army, who has just lost a battle, has no level. With townThreats, each neutral town of the view too,
+/// as [the town's handle, the hero's handle, level]: the level of a neutral stack as strong as its garrison (an
+/// empty one is "effortless"). The stacks' levels come with heroThreats only.
 void ExplorerRL::writeHeroThreats(JsonNode & record)
 {
 	const auto & objects = contextState.lastMap.objects;
@@ -391,18 +393,31 @@ void ExplorerRL::writeHeroThreats(JsonNode & record)
 					heroes.emplace_back(object.id, strength);
 	auto & threats = record["hero_threats"].Vector();
 	for(const auto & object : objects)
-		if(object.kind == Obj::MONSTER)
+	{
+		std::optional<uint64_t> defence; // the army a hero would fight there, when the object is rated
+		if(heroThreats && object.kind == Obj::MONSTER)
+		{
 			if(const auto * monster = dynamic_cast<const CGCreature *>(callback->getObj(ObjectInstanceID(object.id), false));
 				monster && !monster->stacks.empty())
-				for(const auto & [hero, strength] : heroes)
-				{
-					// Both are objects of the latest view, whose handles its map took.
-					JsonNode entry;
-					entry.Vector().emplace_back(contextState.handle(object.id));
-					entry.Vector().emplace_back(contextState.handle(hero));
-					entry.Vector().emplace_back(threatLevel(monster->getArmyStrength(), strength));
-					threats.push_back(std::move(entry));
-				}
+				defence = monster->getArmyStrength();
+		}
+		else if(townThreats && object.kind == Obj::TOWN && object.owner == 2)
+		{
+			if(const auto * town = dynamic_cast<const CGTownInstance *>(callback->getObj(ObjectInstanceID(object.id), false)))
+				defence = town->getArmyStrength();
+		}
+		if(!defence)
+			continue;
+		for(const auto & [hero, strength] : heroes)
+		{
+			// Both are objects of the latest view, whose handles its map took.
+			JsonNode entry;
+			entry.Vector().emplace_back(contextState.handle(object.id));
+			entry.Vector().emplace_back(contextState.handle(hero));
+			entry.Vector().emplace_back(threatLevel(*defence, strength));
+			threats.push_back(std::move(entry));
+		}
+	}
 }
 
 int ExplorerRL::movementLimit(const CGHeroInstance & hero)
@@ -1031,7 +1046,7 @@ void ExplorerRL::runContextualTurn(QueryID queryID, bool modalOnly)
 					record["observation"] = contextState.lastObservation;
 					writeVisibleMap(record["observation"], contextState.lastMap, contextState);
 				}
-				if(heroThreats)
+				if(heroThreats || townThreats)
 					writeHeroThreats(record);
 				contextState.records.push_back(std::move(record));
 			}

@@ -24536,3 +24536,124 @@ and that source; otherwise the difference is examined again.
 `analysis/fightplay/make_run.py` from `src-fightplay2`): TTa-2180-df, TTb-2180-df, TTa-2180-f, TTb-2180-f, each with
 its battle report, then the registered reading. Each benchmark command is restplay2's but for its label, its output
 folder, the runtime (`claude-nk-fights-v2`) and the guard (`+fights-8` added).
+
+### 2026-12-13 — restless1-1: RTb's first update passed its memory reserve; the stage goes on with 64 windows a segment (observed; a technical deviation)
+
+**What happened.**
+- RTa's round 1 (update 2181) passed at 16:36:20: 100 games, none failed, 1,499,862 samples, approximate KL 0.0575
+  (stopped by the KL target), 121.5 s, at 256 windows a segment. The guard in its records is the walk guard with
+  `+restless-2`.
+- RTb's round 1 collected its 100 games at 16:52:45 (1,628,279 samples; one more game failed and was replaced: on
+  day 130 the contract refused an encounter, "Exchange encounter must bind the current native action and its visible
+  participants", the rare error of targets1-1's TTb in its round 3). Its update then failed at 16:53:57:
+  `MemoryError: MLX peak memory exceeded the declared reserve`, as step1's SGa did (2026-12-05).
+- As then, the pipeline starts no run after a failed one and lets the running one finish: RTa's round 2 (update
+  2182, started 16:44:14). The follow-up will then stop, the arms not being at 2192.
+- The cause within the batch is not established. RTb's longest game had 79,599 samples against RTa's 59,539, and a
+  segment is padded to its longest window.
+
+**The restart** (prepared 16:59 as the launchd job `restless1-1fix`, in `chain/active_jobs.txt`; the script
+`chain/restless1-1fix.py`, run from the stage's frozen source). Once the training job has ended and the follow-up
+has stopped, it keeps `spec.json`, `job.log` and `after.log` under the next free number, sets
+`HEROES_SEGMENT_WINDOWS` to 64 in `spec.json`, and starts the training job and the follow-up again with stage.py's
+`start_job`, noting both in `resume.status`. The pipeline skips every run whose arm is not at its round's expected
+update, so it replays RTb's round 1 (the same draws, update 2180's weights) and goes on with the schedule.
+
+**Deviation.** The segment size changes only how many windows are differentiated in one pass: the gradient is the
+same sum, added in another order. RTa's updates 2181 and 2182 used 256 windows a segment; every later update of the
+stage uses 64. 64 is a quarter of 256: RTa's batch under the same rules passed at 256, while step1's seats, which
+answered nine times less often, needed 16. If 64 fails too, 16 is next. fights2-1's specification (two entries
+below) has 64 as well.
+
+### 2026-12-13 — fightplay: the implementation check found fights at level 8 or more; examined: stacks first seen on the way, a stack upgraded at its battle's start, and neutral towns (observed)
+
+**What was found** (TTa-2180-df, all 236 games, finished 17:04:57; `analysis/fights/rule_levels.py`, written to
+`rule_levels-TTa.txt`, over the battle records, beside restplay2's TTa-2180-d on the same games). The registered
+check wanted no neutral battle at level 8 or more against the fighting hero.
+
+| Battles at level 8 or more | TTa-2180-d (no rule) | TTa-2180-df (`+fights-8`) |
+| --- | --- | --- |
+| against a neutral stack: all / lost | 586 / 584 | 49 / 47 |
+| against a neutral town's garrison: all / lost | 13 / 13 | 162 / 162 |
+
+- Against stacks the rule cut such fights by 92%. The heroes fought more stacks they could beat instead: at level 7,
+  158 fights (56 won) against 88 (31 won), and more at every level from 3 to 6.
+- Neutral towns are outside the rule. Kept from the hopeless stacks, the heroes assaulted neutral towns they could not
+  take: at level 12 ("impossible"), 87 assaults against 3. One town was assaulted four times in eight days by
+  different heroes. The total of fights at level 8 or more fell from 599 to 211.
+- One game failed (9000212, day 199): the same rare protocol error as above, not tied to the rule.
+
+**The stacks examined** (`analysis/fights/fightdiag3.py`, run 16:59 to 17:01 in this session; `fightdiag3.json`).
+Eight benchmark jobs were replayed as the benchmark plays them (the same runtime, guard and seeds, against
+Nullkiller), each to the end of the day of its fight at level 8 or more. Each `move_to` was paired with the stacks
+the hero visited in the frames that followed, a visit starting the battle. Seven replays met the benchmark's fight,
+on the same day and at the same level; one (9000032) did not, a game against Nullkiller not repeating itself.
+- In six, the stack was not in view at the decision and had never been seen. The hero was sent to a tile next to the
+  unseen stack (five) or past it (one). The engine plans a route on what the seat knows (`planRoute`) and walks it
+  step by step without planning again, so a stack revealed on the way is met when the route enters its zone. The
+  registration's statement that a fight starts only when a hero is sent onto or next to a stack holds for a stack
+  in view at the decision, not for one first seen on the way.
+- In one (9000019), the stack was in view at level 7 and the hero was sent onto it. At the battle's start the
+  engine split it into six stacks and turned one (5 of 31 creatures) into the upgraded creature. Its strength rose
+  from about 1,705 to 1,905 against the hero's 983, so the battle started at level 8. The level the popup shows
+  cannot foresee this.
+- So the rule refused what it was built to refuse. The two gaps are of its design, not of its implementation, and
+  the larger one, neutral towns, is one the rule widens.
+
+**Decision, as registered.** The check did not pass, so the rule is examined and not trained: fights1-1, specified at
+504bf47, is not prepared. The fights contrast is still read when fightplay ends. The next entry adds the towns rule,
+with its own check and benchmark.
+
+### 2026-12-13 — towns: the guard's seventh rule keeps heroes out of neutral towns they cannot take; fightcheck3 and townplay (registered before their runs)
+
+**The rule** (implemented and tested in the commit of this entry).
+- `--towns L` (`heroes/game/guard.py`, name `…+towns-L` after the fights rule): a hero may not be moved onto a
+  visible neutral town, that is onto its gate, whose level against that very hero is L or more. The level is the one
+  VCMI's popup would name for a neutral stack as strong as the town's garrison (its `getArmyStrength` over the
+  hero's `getTotalStrength`, cut at the popup's limits), as `threat_bins.py` reads the battle records. A town is
+  entered only through its gate, and a route does not pass through a gate, so this is the only move that starts the
+  assault. Python seats only.
+- *Engine.* With `EXPLORER_RL_TOWN_THREAT=1` each decision record's `"hero_threats"` also carries
+  `[town handle, hero handle, level]` for each visible neutral town and each of the seat's heroes on the map with an
+  army, after the stacks' (`ExplorerRL::writeHeroThreats`). Under `EXPLORER_RL_HERO_THREAT=1` alone it writes what
+  it wrote before. `prepare_vcmi.py --check` passes and the build has no new warning. The runtime
+  `claude-nk-fights-v3` was frozen at 17:08; of its 602 files only `bin/AI/libExplorerRL.dylib` differs from
+  `claude-nk-fights-v2`'s.
+- *Options.* `heroes train --towns L`; the configuration asks the engine for the towns' levels whenever the guard has
+  the rule, and `nullkiller.py` does so for a `--guard` with it. An engine whose plugin lacks
+  `EXPLORER_RL_TOWN_THREAT` is refused before any game.
+- *Level.* 8, as the fights rule's: no assault on a neutral town at level 8 or more was won in TTa-2180-d or -df
+  (175), and at level 7 one of 19.
+- *Tests.* Two in `tests/test_guard.py` (the name and options; the refused gate, only a neutral town's, only at the
+  level or above, only on the hero's level of the map), and `tests/test_hero_threats.py` extended (the engine option;
+  the scripted engine's neutral town and its level at each decision, with and without the stacks'; training with
+  `--towns 8` logging the guard and refusing an engine without the towns' levels). The full suite: 297 passed;
+  `tests/test_experiment_reports.py` again after fights2-1's specification was added: 23 passed.
+
+**fightcheck3** (`analysis/fights/fightcheck3.py`; the source frozen from this entry's commit as `src-fightplay3`).
+TTa-2180 plays itself, both seats Python seats, for the first 21 days on the maps and engine seeds of restplay2's
+first six benchmark maps (their red jobs), four times each: A on `claude-nk-fights-v2` under F (targets1's walk guard
+with `+restless-2+fights-8`) with the stacks' levels, as fightplay played; B on `claude-nk-fights-v3`, the same; C
+there with the towns' levels sent too; D with them under F with `+towns-8`.
+- *Passes when* (1) B and C each play A's game: the same frames and observations, actions, log-probabilities and
+  values; (2) at every decision of C and D each visible neutral stack and each visible neutral town has a level
+  against each hero of the seat on the map with an army, and no other level is sent; at A's and B's, the stacks'
+  only; (3) no frame but a decision carries levels; (4) in C, each assault on a neutral town that is paired with the
+  decision that sent the hero has, there, the level of the battle's start. D is counted: the decisions at which the
+  rule refused a gate. If fewer than five assaults are paired, (4) is reported as not shown.
+- If it passes, townplay runs; otherwise the difference is examined.
+
+**townplay** (`analysis/townplay/`; registered here before its first game). targets1-1's TTa and TTb at 2180 on the
+benchmark's fixed plan, on `claude-nk-fights-v3`, under targets1's walk guard with `+restless-2+fights-8+towns-8`
+(labels `-dft`), each with its battle report; then `gates.py` with two contrasts:
+- `towns=TTa-2180-dft:TTa-2180-df,TTb-2180-dft:TTb-2180-df`: the towns rule beside the fights rule;
+- `both=TTa-2180-dft:TTa-2180-d,TTb-2180-dft:TTb-2180-d`: both rules against neither, under the restless rule.
+- The primary measures and thresholds are the campaign's, as fightplay's.
+- *Implementation check.* No assault on a neutral town at level 8 or more in the `-dft` games. The fights against
+  stacks at level 8 or more are counted beside `-df`'s: the stacks first seen on the way and those upgraded at their
+  battle's start remain, so they are not required to be none.
+- *Decision.* If the check passes and the `both` contrast harms no primary measure, a training stage fights2-1 is
+  prepared: restless1-1's arms (targets1-1's TTa and TTb at 2180, targets1-2's draws) with `--fights 8 --towns 8`, on
+  `claude-nk-fights-v3`, 64 windows a segment, benchmarked at 2192 under its own guard, with targets1-2 and
+  restless1-1 as its controls; it takes the first slot after targets1-2's, ahead of kl2-2 and stkl1-1. Otherwise the
+  rule is examined and not trained.
