@@ -615,6 +615,8 @@ def _play(task):
         engine = replace(engine, stack_sizes=True)
     if spec.get("threat_levels"):  # --threat-levels: and each one's threat level against its strongest hero
         engine = replace(engine, threat_levels=True)
+    if interaction_guard.fights(spec["guard"]):  # the guard's fights rule reads each stack's level against each hero
+        engine = replace(engine, hero_threats=True)
     battles = (None, 0)
     if job["policy"] in spec.get("turned", ()):
         view = row["view"] = turn_toward(job["gates"], job["focal"], view)
@@ -877,7 +879,8 @@ def main(argv=None):
             raise SystemExit(f"This engine cannot record every day (its ExplorerRL plugin has no EXPLORER_RL_DAY_LINES): {vcmi}")
     for game_map in maps:
         replace(config, game_map=game_map, vcmi=vcmi, seat_relative=arguments.seat_relative,
-                stack_sizes=arguments.stack_sizes, threat_levels=arguments.threat_levels).engine().check()
+                stack_sizes=arguments.stack_sizes, threat_levels=arguments.threat_levels,
+                guard=arguments.guard or config.guard).engine().check()
     if arguments.turned:
         from heroes.engine.process import turns
         if not set(arguments.turned) <= set(policies):

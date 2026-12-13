@@ -148,6 +148,11 @@ private:
 	/// strongest hero, the "effortless" to "impossible" of VCMI's popup with its interface enhancements
 	/// (CGCreature::getPopupText), as "threat" 1 to 12. Off by default; set before the first pack.
 	bool threatLevels = false;
+	/// EXPLORER_RL_HERO_THREAT=1: each visible neutral stack's object carries its threat level against each of the
+	/// player's heroes on the map, as VCMI's popup names it with that hero selected (CGCreature::getPopupText), as
+	/// "threats": [[hero handle, 1 to 12], ...]. For the policy's guard (its fights rule), which refuses moves into
+	/// fights a hero cannot win; the policy is not shown them. Off by default; set before the first pack.
+	bool heroThreats = false;
 	int64_t visibleCaptureMicros = 0; ///< since the last profiled message, protected by stateMutex
 	int64_t visibleCaptures = 0; ///< protected by stateMutex
 	/// Engine-side replay evidence (VCMI_EXPERIMENT_REPLAY=1): the pack position

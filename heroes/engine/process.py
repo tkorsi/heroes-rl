@@ -72,6 +72,10 @@ class Engine:
     # changes what the policy is shown: only a checkpoint whose threat inputs start at zero (policy.THREAT_BIT)
     # plays as it did without it.
     threat_levels: bool = False
+    # Every visible neutral stack carries its threat level against each of the seat's heroes on the map
+    # (EXPLORER_RL_HERO_THREAT=1, ``ObjectView.threats``), for the guard's fights rule (heroes.game.guard). The
+    # policy is not shown it, so its inputs are those it had without it; the guard refuses more moves.
+    hero_threats: bool = False
 
     def check(self):
         """Fail early, with the path, when the runtime is not where the configuration says."""
@@ -112,6 +116,9 @@ class Engine:
         if self.threat_levels and not shows_threat_levels(binary):
             raise RuntimeError(f"This engine cannot show threat levels (its ExplorerRL plugin has no EXPLORER_RL_THREAT): "
                                f"{binary}")
+        if self.hero_threats and not sends_hero_threats(binary):
+            raise RuntimeError(f"This engine cannot send each hero's threat levels (its ExplorerRL plugin has no "
+                               f"EXPLORER_RL_HERO_THREAT): {binary}")
 
     def settings(self, seed):
         server = {"seed": seed, "useProcess": False, "localPort": 0}
@@ -214,6 +221,8 @@ class Engine:
             environment["EXPLORER_RL_STACK_SIZE"] = "1"
         if self.threat_levels:  # the policy's seats only, as the bands
             environment["EXPLORER_RL_THREAT"] = "1"
+        if self.hero_threats:  # the policy's seats only, for their guard
+            environment["EXPLORER_RL_HERO_THREAT"] = "1"
         inherited = {key: value for key, value in os.environ.items() if not key.startswith(_OWNED_VARIABLES)}
         binary = Path(self.binary).resolve()
         command = [str(binary), "--headless", "--testmap", "Maps/" + local_map.name,
@@ -277,6 +286,15 @@ def shows_threat_levels(binary):
     cannot would ignore EXPLORER_RL_THREAT and show none, so the request is refused before any game instead."""
     plugins = Path(binary).resolve().parent / "AI"
     return any(b"EXPLORER_RL_THREAT" in path.read_bytes() for path in plugins.glob("*ExplorerRL*"))
+
+
+@functools.lru_cache(maxsize=None)
+def sends_hero_threats(binary):
+    """Whether the engine at ``binary`` can send neutral stacks' threat levels against each hero
+    (``Engine.hero_threats``). One that cannot would ignore EXPLORER_RL_HERO_THREAT and send none, and the guard's
+    fights rule would refuse nothing, so the request is refused before any game instead."""
+    plugins = Path(binary).resolve().parent / "AI"
+    return any(b"EXPLORER_RL_HERO_THREAT" in path.read_bytes() for path in plugins.glob("*ExplorerRL*"))
 
 
 @functools.lru_cache(maxsize=None)

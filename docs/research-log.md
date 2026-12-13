@@ -24375,3 +24375,84 @@ targets1-1's walk guard with `+restless-2`.
   `--tour --stack-moves 4 --targets --restless 2`. The registered checks follow after round 2.
 - At 16:02 the load average was 241, with big1-4, threat1-3, tourstand1-5 and restless1-1 training and XSa-2180's
   benchmark playing.
+
+### 2026-12-13 — fights: a hero is not sent into a fight it cannot win; checked on the engine, then at play time (registered before the run)
+
+**Why** (under the instruction of 00:47; `analysis/fights/threat_bins.py`, read-only over the saved benchmark
+records). The battle records give, for each neutral battle, the stack's strength and the fighting hero's total
+strength at its start. Their ratio, cut at the limits of VCMI's threat popup, gives the level the popup showed for
+that hero. Neutral battles of targets1-1's policies at 2180 against Nullkiller, without the restless rule and under
+its second form (restplay2's `-d`):
+
+| Policy | Neutral battles | Lost | Lost at level 9 or more (won there) | At level 8: lost / won | At level 7: won of |
+| --- | --- | --- | --- | --- | --- |
+| TTa-2180 | 331 | 207 | 151 (0) | 28 / 3 | 17 of 39 |
+| TTa-2180-d | 1,082 | 688 | 511 (0) | 86 / 2 | 32 of 94 |
+| TTb-2180 | 240 | 156 | 115 (0) | 21 / 4 | 7 of 23 |
+| TTb-2180-d | 847 | 508 | 362 (0) | 61 / 4 | 37 of 95 |
+
+- Every fight at level 9 ("challenging") or more was lost, in all six sets (restplay's `-r` too: 584 and 380 lost,
+  none won). At level 8 ("much stronger") 90 to 98% were lost.
+- Under the restless rule's second form, fights at level 9 or more were 74% (TTa) and 71% (TTb) of the lost neutral
+  battles. The restless rule sends heroes out; the policies, never trained under it, send them into such stacks.
+- threat1 showed the policy the level against the seat's strongest hero, and its policies fought more such stacks,
+  not fewer. A level against the strongest hero is also not the level against the hero that fights: bounding the
+  strongest hero by the sum of the seat's heroes, a rule reading it would surely have refused only 40 to 57% of the
+  lost fights at level 8 or more.
+- A human player sees the level for the selected hero in the stack's popup. VCMI's pathfinder stops a path at the
+  first tile a stack guards (`PathfindingRules.cpp`: from a guarded tile only the guardian's tile is reachable), so a
+  hero starts a fight with a neutral stack only when it is sent onto the stack or onto one of the tiles around it.
+
+**The rule** (implemented and tested in the commit of this entry).
+- `--fights L`, the guard's sixth rule (`heroes/game/guard.py`, name `…+fights-L` after the other rules): a hero may
+  not be moved onto a visible neutral stack whose level against that very hero is L or more, nor onto the eight tiles
+  around it. A hero whose targets are all refused has none, so it does not hold a seat under the restless rule.
+  Python seats only (`native.seat` refuses it).
+- *Engine.* With `EXPLORER_RL_HERO_THREAT=1` the ExplorerRL plugin writes on each visible neutral stack `"threats"`:
+  `[hero handle, level]` for each of the player's heroes on the map, the level as `CGCreature::getPopupText` cuts
+  the ratio (`Contextual.cpp`). `prepare_vcmi.py --check` passes; `cmake --build vcmi/build --target ExplorerRL`
+  builds with no new warning. The runtime `claude-nk-fights-v1` was frozen at 16:15. Of its 602 files only
+  `bin/AI/libExplorerRL.dylib` differs from `claude-nk-econ-v1`'s (SHA-256 of every file compared), so Nullkiller's
+  plugin and the engine are the same files.
+- *Contract.* `ObjectView.threats`, a tuple of `(hero handle, level)` or absent. A stream without it reads as before.
+  The policy is not shown it: the map features and the window encoding skip it, so the policy's inputs are what
+  they were.
+- *Options.* `heroes train --fights L` (2 to 12); the configuration asks the engine for the levels whenever its
+  guard has the rule, and `nullkiller.py` does so for a `--guard` with it. An engine whose plugin lacks
+  `EXPLORER_RL_HERO_THREAT` is refused before any game.
+- *Level.* L = 8, "much stronger" (a stack at 2.5 times the hero's total strength or more): above, it would have
+  refused 136 to 597 lost fights per 236 games and 2 to 4 won ones. At level 7 a third of the fights were won.
+- *Tests.* Three in `tests/test_guard.py` (the name; the refused tiles with and without the targets rule; a hero
+  whose targets are all refused under the restless rule) and five in `tests/test_hero_threats.py` (the contract; the
+  engine option; the scripted engine asked for the levels and every stack carrying them; a game sent the levels
+  playing decision for decision as one without them where the rule refuses nothing; training logging the guard and
+  refusing an engine without the levels). The full suite: 295 passed.
+
+**fightcheck: the engine first** (`analysis/fights/fightcheck.py`; the source frozen from the commit). TTa-2180
+plays itself, both seats Python seats, for the first 7 days on the maps and engine seeds of three of restplay2's
+benchmark jobs (self-play, since a game against Nullkiller need not repeat itself), five times each: A on
+`claude-nk-econ-v1` under G (targets1's walk guard with `+restless-2`); B on the fights runtime under G; C there
+with the levels sent; D with the levels sent under G with `+fights-8`; E with the levels and the strongest hero's
+level (`threat`) both sent, threat inputs zeroed.
+- *Passes when* B and C each make A's game decision for decision (actions, log-probabilities, values); in C, D and E
+  every stack carries a level for each of the seat's heroes on the map; in E each stack's `threat` is the least of
+  its levels against the heroes; D is counted, not compared: the decisions at which a hero had a target the rule
+  refused.
+- Otherwise fightplay does not run and the difference is examined.
+
+**fightplay: at play time** (`analysis/fightplay/`; registered here before its first game). targets1-1's TTa and TTb
+at 2180 on the benchmark's fixed plan (seed 2026130201, 118 maps, both sides), on the fights runtime, as stage.py
+benchmarks them: first under G with `+fights-8` (labels `-df`), then under targets1's walk guard with `+fights-8`
+alone (`-f`). Each is followed by its battle report; then `gates.py` with three contrasts:
+- `fights=TTa-2180-df:TTa-2180-d,TTb-2180-df:TTb-2180-d`: the rule under the restless rule's second form;
+- `combined=TTa-2180-df:TTa-2180,TTb-2180-df:TTb-2180`: both rules against neither;
+- `alone=TTa-2180-f:TTa-2180,TTb-2180-f:TTb-2180`: the rule alone against neither.
+- The primary measures and thresholds are the campaign's: parity at day 14 (+) and day 28 (+), Nullkiller won
+  before day 14 (−); helps at p < 0.017 with both pairs, harms at p < 0.05 with both pairs.
+- *Implementation check.* The neutral battles of the `-df` and `-f` games by level against the fighting hero
+  (`threat_bins.py`): at level 8 or more there should be none. Any found is examined before anything else is read.
+- *Decision.* If the check passes and the `fights` contrast harms no primary measure, a training stage under G with
+  `+fights-8` (fights1-1) is prepared from targets1-1's TTa and TTb at 2180 on targets1-2's draws, with targets1-2 as
+  its control, as restless1-1 is; it takes the first slot after targets1-2's, ahead of kl2-2 and stkl1-1, which stay
+  deferred. The `alone` contrast is read for the placement after the 2180 readings: if it harms nothing, the rule is
+  a candidate for the other lines. Otherwise the rule is examined and not trained.

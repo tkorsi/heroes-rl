@@ -602,3 +602,101 @@ def test_in_the_second_form_a_hero_may_hold_its_town_while_an_enemy_hero_is_in_v
     # In the first form an enemy hero in view changes nothing.
     support = TownSeat(guard.version(restless=1)).decide_in(threatened, threatened_offers)
     assert support.restless_heroes == ("hero-1", "hero-2") and not support.permits(end, threatened, threatened_offers)
+
+
+FIGHTS = guard.version(reorders=2, useful_windows=True, tour=True, targets=True, restless=2, fights=8)
+
+
+def _fights_map(threats=(("hero-1", 9), ("hero-2", 5)), far_pile=True):
+    """A 9 by 9 map, all revealed: hero-1 at (0, 0), hero-2 at (8, 8), a neutral stack at (4, 4) with the given threat
+    levels against each hero (None: sent without them), a resource pile at (5, 5) beside it and, with ``far_pile``,
+    another at (8, 0)."""
+    tiles = tuple(c.Tile((x, y, 0), 2, 0, False, False) for y in range(9) for x in range(9))
+    objects = (c.ObjectView("object-0", (0, 0, 0), 34, 0, "self"), c.ObjectView("object-1", (8, 8, 0), 34, 1, "self"),
+               c.ObjectView("object-2", (4, 4, 0), 54, 7, "neutral", threats=threats),
+               c.ObjectView("object-3", (5, 5, 0), 79, 0, "neutral"))
+    if far_pile:
+        objects += (c.ObjectView("object-4", (8, 0, 0), 79, 1, "neutral"),)
+    heroes = (c.Hero("hero-1", (0, 0, 0), 1500, 1500, False), c.Hero("hero-2", (8, 8, 0), 1500, 1500, False))
+    observation = c.Observation((9, 9, 1), tiles, objects, (5000, 10, 10, 5, 5, 5, 5), heroes, (),
+                                army_information=c.OWN_ARMY_INFORMATION,
+                                own_armies=tuple(c.OwnArmy(hero.handle, "hero", ()) for hero in heroes))
+    return observation, c.Offers.from_observation(observation, schema=SCHEMA.action_schema)
+
+
+def _allowed(support, observation, offers, hero):
+    width, height, _ = observation.size
+    return {(x, y) for x in range(width) for y in range(height)
+            if support.permits(_do("move_to", hero, x=x, y=y), observation, offers)}
+
+
+def test_the_fights_rule_is_part_of_the_guards_name_with_its_level_and_only_python_seats_play_it():
+    assert FIGHTS == guard.VERSION + "+reorders-2+useful-windows-1+tour-1+targets-1+restless-2+fights-8"
+    assert guard.fights(FIGHTS) == 8 and guard.restless(FIGHTS) == 2 and guard.targets(FIGHTS)
+    name = guard.version(fights=12)
+    assert name == guard.VERSION + "+fights-12" and guard.fights(name) == 12 and guard.python_only(name)
+    assert not guard.targets(name) and not guard.restless(name)
+    assert guard.fights(RESTLESS) == 0 and guard.fights(guard.VERSION) == 0 and guard.fights(None) == 0
+    assert guard.Tracker(FIGHTS).fights == 8 and guard.Tracker(RESTLESS).fights == 0
+    for bad in (guard.VERSION + "+fights-1", guard.VERSION + "+fights-13", guard.VERSION + "+fights-x",
+                guard.VERSION + "+fights-8+restless-2"):
+        with pytest.raises(ValueError, match="Unsupported interaction guard"):
+            guard.Tracker(bad)
+    for bad in (1, 13, True, 8.0, "8"):
+        with pytest.raises(ValueError, match="threat level from 2 to 12"):
+            guard.version(fights=bad)
+    from heroes.model import native
+    for name in (FIGHTS, guard.version(fights=8)):
+        with pytest.raises(ValueError, match="fights rule"):
+            native.seat(None, None, None, 1, name, False)
+    import argparse
+    from heroes.__main__ import _config
+    configured = _config(argparse.Namespace(fights=8))
+    assert configured.guard == guard.version(fights=8) and configured.engine().hero_threats
+    assert not _config(argparse.Namespace(restless=2)).engine().hero_threats  # the engine sends them for the rule only
+
+
+def test_with_the_fights_rule_a_hero_is_not_moved_onto_or_beside_a_stack_too_strong_for_it():
+    observation, offers = _fights_map()
+    hero_1, hero_2 = observation.heroes
+    beside = {(x, y) for x in (3, 4, 5) for y in (3, 4, 5)}
+    assert guard._hopeless(observation, hero_1, 8) == frozenset(beside)
+    assert guard._hopeless(observation, hero_1, 9) == frozenset(beside)  # level 9 is 9 or more
+    assert guard._hopeless(observation, hero_1, 10) == frozenset()
+    assert guard._hopeless(observation, hero_2, 8) == frozenset() and guard._hopeless(observation, hero_2, 5)
+    # Under the targets rule the stack and the pile beside it are hero-1's targets no more; hero-2 may go to either.
+    support = TownSeat(guard.version(targets=True, fights=8)).decide_in(observation, offers)
+    assert dict(support.hopeless) == {"hero-1": frozenset(beside), "hero-2": frozenset()}
+    assert _allowed(support, observation, offers, "hero-1") == {(8, 0)}
+    assert _allowed(support, observation, offers, "hero-2") == {(4, 4), (5, 5), (8, 0)}
+    width = observation.size[0]
+    assert list(support.movement_coordinates("hero-1", observation, offers)) == [8]
+    # Without the targets rule every other revealed tile stays a target.
+    support = TownSeat(guard.version(fights=8)).decide_in(observation, offers)
+    revealed = {(x, y) for x in range(9) for y in range(9)}
+    assert _allowed(support, observation, offers, "hero-1") == revealed - beside - {(0, 0)}
+    assert _allowed(support, observation, offers, "hero-2") == revealed - {(8, 8)}
+    assert len(list(support.movement_coordinates("hero-1", observation, offers))) == width * 9 - 9 - 1
+    # Without the rule, or for a stack sent without levels, nothing is refused.
+    support = TownSeat(guard.version(targets=True)).decide_in(observation, offers)
+    assert support.hopeless == () and _allowed(support, observation, offers, "hero-1") == {(4, 4), (5, 5), (8, 0)}
+    plain, plain_offers = _fights_map(threats=None)
+    support = TownSeat(guard.version(targets=True, fights=8)).decide_in(plain, plain_offers)
+    assert _allowed(support, plain, plain_offers, "hero-1") == {(4, 4), (5, 5), (8, 0)}
+
+
+def test_under_the_fights_rule_a_hero_with_only_hopeless_targets_does_not_hold_a_restless_seat():
+    end = _do("end_turn")
+    observation, offers = _fights_map(far_pile=False)
+    seat = TownSeat(guard.version(targets=True, restless=1, fights=8))
+    support = seat.decide_in(observation, offers)
+    # hero-1 has no target left; hero-2 must still try a move before the seat may end its turn.
+    assert _allowed(support, observation, offers, "hero-1") == set()
+    assert support.restless_heroes == ("hero-1", "hero-2") and not support.permits(end, observation, offers)
+    seat.answer(_do("move_to", "hero-2", x=5, y=5))
+    support = seat.decide_in(observation, offers)
+    assert support.restless_heroes == ("hero-1",) and support.permits(end, observation, offers)
+    # Without the fights rule hero-1 would have to try the stack or the pile.
+    support = TownSeat(guard.version(targets=True, restless=1)).decide_in(observation, offers)
+    seat_without = support
+    assert _allowed(seat_without, observation, offers, "hero-1") == {(4, 4), (5, 5)}
