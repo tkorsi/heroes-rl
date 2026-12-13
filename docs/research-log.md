@@ -24314,3 +24314,50 @@ chose under it.
   stay prepared.
   - `local.heroes.restless1-1wait` starts restless1-1 when exploit1-1's training job ends.
   - `local.heroes.targets1-2wait` starts targets1-2 when tourstand1-5's or threat1-3's ends, whichever first.
+
+### 2026-12-13 — restplay2 read: at play time the defender removes neither harm; TTa wins its first two games (observed)
+
+**What ran.** `local.heroes.restplay2` from `src-restplay2` (`790a899`): TTa-2180-d from 14:22:32 to 14:36:30, then
+TTb-2180-d to 14:51:46, then the reading (`analysis/restplay2/reading.txt`, `reading.json`; described figures in
+`described.txt`). Each played 236 games with no failed game; both battle reports are valid. Both plans carry
+targets1-1's walk guard with `+restless-2`.
+
+**The registered reading** (map-sides with the first named only / with the second only, two pairs):
+
+| Measure | Second form / first form | p | Pairs | Second form / no rule | p | Pairs |
+| --- | --- | --- | --- | --- | --- | --- |
+| At or above parity, day 14 (+) | 20/13 | 0.296 | 2/0 | 62/89 | 0.034 | 0/2 |
+| At or above parity, day 28 (+) | 14/14 | 1.000 | 1/1 | 47/50 | 0.839 | 0/2 |
+| Nullkiller won before day 14 (−) | 11/22 | 0.080 | 0/2 | 50/23 | 0.002 | 2/0 |
+| Won | 2/0 | 0.500 | 1/0 | 2/0 | 0.500 | 1/0 |
+| Took a Nullkiller town | 28/35 | 0.450 | 0/2 | 56/16 | < 0.001 | 2/0 |
+
+- *Against the first form,* no measure helps or harms by the thresholds. Both pairs lose fewer games before day 14
+  and reach parity at day 14 more often, short of p < 0.017.
+- *Against no rule,* the second form harms both measures the first form harmed: parity at day 14 and Nullkiller's
+  wins before day 14.
+- *By restplay2's registration this decides nothing about restless1-1:* no game failed and both battle reports are
+  valid, so restless1-1 starts by its own rule when exploit1-1's training ends.
+
+**Described.**
+
+| Measure | TTa-2180-r | TTa-2180-d | TTb-2180-r | TTb-2180-d |
+| --- | --- | --- | --- | --- |
+| Wins / losses / cutoffs | 0 / 211 / 25 | 2 / 209 / 25 | 0 / 221 / 15 | 0 / 214 / 22 |
+| Nullkiller won before day 14 | 39 | 31 | 42 | 39 |
+| Neutral battles (lost) | 1,081 (730) | 1,010 (664) | 855 (519) | 794 (483) |
+| Heroes lost | 1,833 | 1,604 | 1,379 | 1,401 |
+| Mine visits | 227 | 227 | 240 | 187 |
+| Games with a dwelling built | 185 | 187 | 174 | 172 |
+| Took a Nullkiller town | 50 | 47 | 19 | 15 |
+
+- *The first wins.* TTa-2180-d won two games, the first any policy of the walk lines has won on the benchmark
+  (B5-2096-x, the reference, has one).
+  - On map seed 2026129725 as blue it took Nullkiller's home town on day 25 and held it until Nullkiller was out on
+    day 32. With the first form the same map-side also took that town on day 25 and lost on day 56; without the
+    rule it lost on day 328.
+  - On map seed 2026129704 as blue it won on day 133, after taking Nullkiller towns on six days, losing its own on
+    five, winning six of its seven battles against Nullkiller's heroes, and recruiting 1,444 creatures.
+  - Two wins in 236 games are not evidence by the registered thresholds (p 0.5): they show it can happen.
+- These policies never trained under either form. Under both, the fights in the first week and the towns left
+  empty remain what the examination of restplay found.
