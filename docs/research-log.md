@@ -24509,3 +24509,30 @@ other level (heroes with an empty army are counted apart); (3) in E, at every de
 each stack's `threat` is the least of its levels; (4) no frame but a decision carries levels. D is counted: the
 decisions at which the rule refused a target. If it passes, fightplay runs as registered, on `claude-nk-fights-v2`
 and that source; otherwise the difference is examined again.
+
+### 2026-12-13 — fightcheck2 passed; fightplay started (observed)
+
+**fightcheck2, as run** (16:45 to 16:46, launchd label `fightcheck2`, exit 0; `analysis/fights/fightcheck2.py` on
+`src-fightplay2`, frozen from e0871af; `fightcheck2.json` and `fightcheck2.log`). Every registered criterion held:
+
+| Map's job | B = A | C = A | D parts from A at decision | Decisions with levels (C) | Pairs sent = expected (C) | `threat` checked (E) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 9000001 | yes | yes | 147 | 207 | 207 | 148 (50 with a garrison hero) |
+| 9000003 | yes | yes | 171 | 296 | 1,534 | 763 |
+| 9000005 | yes | yes | 42 | 257 | 914 | 492 (12 with a garrison hero) |
+
+- B and C played A's game in all three: the same frames (1,485, 2,353 and 1,949, kinds and observations), actions,
+  log-probabilities and values.
+- At every decision of C, D and E each visible stack had a level against each hero of the seat on the map with an
+  army, and no other level was sent (2,655 pairs in C, 3,454 in D, none missing, none extra). No hero on the map had
+  an empty army at a decision. No frame but a decision carried levels.
+- In E, at the 1,403 checks without a hero in a garrison, `threat` was the least level every time. E itself is not
+  A's game, nor was it to be: its views carry `threat`, whose changes inside a size band send views of their own,
+  as on threat1's runtime, where the policy is shown the level.
+- D: of its 800 decisions, the rule refused targets of a hero 806 times (a decision counts once for each hero with a
+  refused target), 2,387 targets in all; its games parted from A's at decisions 147, 171 and 42.
+
+**fightplay** started at 16:46:50 (launchd label `fightplay`, added to `chain/active_jobs.txt`; `run.sh` written by
+`analysis/fightplay/make_run.py` from `src-fightplay2`): TTa-2180-df, TTb-2180-df, TTa-2180-f, TTb-2180-f, each with
+its battle report, then the registered reading. Each benchmark command is restplay2's but for its label, its output
+folder, the runtime (`claude-nk-fights-v2`) and the guard (`+fights-8` added).
