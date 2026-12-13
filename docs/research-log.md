@@ -23634,3 +23634,37 @@ and Gb, as registered for kl2.
 - *tourstand1-5,* by `local.heroes.tourstand1-5wait`, when targets1-1's training job ends. This is the first slot
   expected to free after targets1-1 starts, as registered.
 - Both waiters are in `chain/active_jobs.txt`. Neither stage is in `chain/active.txt` until its waiter adds it.
+
+### 2026-12-13 — The queue reordered before either stage starts: targets1-1 takes tour1-4's slot, stkl1-1 back to its first rule
+
+**Expected times,** from the rates of the last rounds (07:40):
+- tour1-4's training ends near 09:05. Its round 8 ended at 07:37, and a round takes about 22 minutes.
+- kl2-1's training ends near 11:30 to 12:00, with 7 arm-rounds of 37 to 65 minutes left. Its benchmark at 2144 takes
+  about an hour more, so kl2's reading at 2144 is expected near 13:00. That is about when stkl1-1's training would
+  end, and that reading decides whether stkl1-1 is read at all.
+- big1-3's round 12 ends near 08:30. threat1-3 started at 07:04; threat1-2 took 14.5 hours.
+
+**The order until now** in the slot tour1-4 holds (entries above): tour1-4, then stkl1-1 from about 09:05 (stopped
+unread if kl2's reading harms a primary measure), then targets1-1, then tourstand1-5.
+- If kl2's reading harms a primary measure, the slot's four hours on stkl1-1 are lost.
+- targets1's reading needs tourstand1-5, which would start near 19:00 and be read near midnight.
+
+**The new order in that slot:** tour1-4, targets1-1, tourstand1-5, then stkl1-1.
+- *targets1-1* starts when tour1-4's training job ends. Its registration allows a slot that frees earlier than
+  stkl1-1's.
+- *tourstand1-5* starts when targets1-1's training job ends, as before; its waiter is unchanged.
+- *stkl1-1* returns to its first rule (the entry "stkl1: …"). It starts only once kl2-1's reading at 2144 harms no
+  primary measure, in the first slot that frees after that reading. By these rates, that is after tourstand1-5,
+  near 19:00.
+- tour1's next segment, the walk alone, is not queued. It waits for a free slot after these.
+
+**Why.**
+- targets1 is the larger step: X2 for the heroes' moves. Its reading comes about four hours sooner.
+- No slot time is spent on a stage that kl2's reading may leave unread.
+- Nothing that is learned changes. Each reading compares policies whose training does not depend on when it ran:
+  the same parents, settings and job draws. targets1-1 plays tourstand1-5's draws, and stkl1-1 tourstand1-4's.
+
+**Done** (07:45).
+- `local.heroes.stkl1-1wait` was stopped by its exact label before it acted, with its log empty. It was removed from
+  `chain/active_jobs.txt`.
+- `local.heroes.targets1-1wait` was replaced under the same label. It now waits for tour1-4's `job.log`.
