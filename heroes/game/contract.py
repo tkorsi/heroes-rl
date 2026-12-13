@@ -2425,6 +2425,9 @@ class PlayerHistory:
         self.active_join = False
         self.pending_garrison = None
         self.active_garrison = None
+        # The hero whose movement or dialog answer a level-up interrupted: VCMI finishes that visit only once the
+        # level-up is answered, so the visited object's garrison window follows the level-up's answer.
+        self.level_up_visit = None
         self.inspected_subject = None
         self.stack_origin = None
         self.context_changes = 0
@@ -2625,6 +2628,10 @@ class PlayerHistory:
                     raise ValueError("Spell window must follow this player's explicit cast")
                 if panel.parent_context != Context():
                     raise ValueError("Delivered native capability query returns to the adventure map")
+                if (panel.kind == "level_up" and self.action is not None and self.action.subject == event.subject
+                        and (self.action.kind in ("move_to", "choose_dialog")
+                             or self.action.kind == "choose_level_up" and self.level_up_visit == event.subject)):
+                    self.level_up_visit = event.subject
                 self.pending_capability = (Context("capability", event.subject, panel.kind, panel.ref), panel)
             self.capability_refs.update(refs)
         elif kind == "event" and frame.event.kind == "dialog_requested":
@@ -2650,7 +2657,10 @@ class PlayerHistory:
             if garrison:
                 participants = {item.handle for item in observed.objects if item.kind == frame.event.object_kind
                                 and item.owner == ("opponent" if frame.event.owner == "ally" else "self")} if observed else set()
-            if (self.action is None or self.action.kind not in (("move_to", "choose_dialog") if joining or garrison else ("move_to",))
+            parents = ("move_to", "choose_dialog") if joining or garrison else ("move_to",)
+            if garrison and self.level_up_visit is not None and self.level_up_visit == frame.event.subject:
+                parents += ("choose_level_up",)  # the visit the level-up interrupted goes on
+            if (self.action is None or self.action.kind not in parents
                     or not self.consumed or self.consumer != "engine" or self.commands < 1
                     or self.pending_exchange is not None or self.pending_dialog is not None or frame.event.subject != self.action.subject
                     or frame.event.subject not in own or frame.event.partner not in participants or self.context != Context()):
@@ -2683,6 +2693,8 @@ class PlayerHistory:
             self._check_result(frame.result)
             if self.pending_exchange is not None:
                 allowed_parent = (("move_to", "interaction"), ("choose_dialog", "dialog_answered")) if self.pending_join or self.pending_garrison is not None else (("move_to", "interaction"),)
+                if self.pending_garrison is not None and self.level_up_visit is not None:
+                    allowed_parent += (("choose_level_up", "capability_applied"),)
                 if (self.action.kind, frame.result.status) not in allowed_parent:
                     raise ValueError("Pending exchange requires the parent move interaction result")
                 self.exchange_ready = True
@@ -2691,11 +2703,14 @@ class PlayerHistory:
                 if self.action.kind not in ("move_to", "choose_dialog") or frame.result.status != expected:
                     raise ValueError("Pending dialog requires its completed acknowledged parent action")
                 self.dialog_ready = True
+            if self.action.kind == "choose_level_up" and self.pending_capability is None:
+                self.level_up_visit = None  # the interrupted visit has ended, or goes on in its garrison window
             if self.context.kind != "stack":
                 self.stack_origin = None
             self._clear_action()
         elif kind == "superseded":
             self._match_decision(frame)
+            self.level_up_visit = None
             self.pending_exchange, self.exchange_ready = None, False
             self.pending_dialog, self.dialog_ready = None, False
             self.pending_capability, self.pending_join = None, False
@@ -2708,6 +2723,7 @@ class PlayerHistory:
             self.pending_dialog, self.dialog_ready = None, False
             self.pending_capability, self.pending_join = None, False
             self.pending_garrison = None
+            self.level_up_visit = None
             self.terminal = frame.outcome
         if kind in ("view", "decision") and self.context.kind == "capability" and self.context.panel == "visions":
             self.inspected_subject = frame.observation.window.capability_panel.inspected_subject

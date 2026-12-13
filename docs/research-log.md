@@ -24750,3 +24750,37 @@ the restless rule alone, under the decision registered in the towns entry.
   and in fightplay's game 9000212, is therefore reproducible from a seed. It is not examined yet; the readout allows
   one failed game an update.
 - RTa's round 2 (update 2182, the same draws as its failed attempt) started at 17:31:02.
+
+### 2026-12-13 — The rare protocol error examined: a garrison window that follows a level-up; the contract fixed (implemented and tested)
+
+**Question.** Why do a few games fail with "Exchange encounter must bind the current native action and its visible
+participants" (targets1-1's TTb, restless1-1's RTb twice on one seed, fightplay's game 9000212)?
+
+**Reproduction.** `analysis/protocol/replay_failed.py` replays one failed training game from the arm's log record
+(its seeds, its start `nk-s2026129030`), the arm's own options from the stage's `spec.json`, the stage's frozen
+source and the weights it was played with (RTb at 2180), the trainer's own call of `actor.play`. Run once at 17:50:
+it failed as in training, on day 130 with the same choices made (4,386 and 3,113), and printed the contract's state.
+
+**What happens** (blue, its hero `object-25`, the mine `object-6`): the hero visited a guarded mine, answered its
+question ("fight the guards?", the `guarded_mine` dialog) with yes, won the battle and gained a level. VCMI asks for
+the level-up before it ends the battle, and finishes the visit only once the level-up is answered: after the answer
+came the battle's end, the visit of the mine, now the seat's, and its garrison window (`garrison_requested`). The
+contract binds a garrison window to the seat's current action, which must be a move or a dialog answer; here it was
+the level-up's answer (`choose_level_up`), so the game was refused. The engine did nothing wrong.
+
+**Fix** (`heroes/game/contract.py`, `PlayerHistory`). When a level-up is requested during a hero's move or dialog
+answer (or during an earlier level-up of that visit), the history notes the hero. That hero's garrison window may
+then follow the level-up's answer, and the answer's result (`capability_applied`) completes it as the move's would.
+The note is dropped with that result, a superseded decision or the end. Nothing else is accepted that was refused
+before: another hero's garrison window, or a meeting of heroes, after a level-up is still refused.
+- *Tests* (`tests/test_contract.py`): the garrison window after a level-up that interrupted a move, and one that
+  interrupted the guarded mine's question, both refused by the contract before the fix and accepted after; another
+  hero's garrison window and a meeting of heroes still refused. The full suite: 301 passed.
+- *On the engine.* The replay with the fix applied to a copy of restless1-1's source went on through the garrison
+  window (the policy closed it) and played the game to the day limit (day 366) without another error.
+- Native seats do not check this part of the protocol; they are not affected.
+
+**Scope.** Running stages play from frozen sources and keep the old contract. A stage prepared from this commit on
+completes such a game where the old one failed it and drew a replacement; its games then differ from its control's
+from that game on. That happens about once in several hundred games, and the rules being compared change the games
+far more. The failed-game count of a readout falls by those games.
