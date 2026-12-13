@@ -23878,3 +23878,33 @@ segment, starts when exploit1-1's training job ends.
   self-play.
 - The learner meets one opponent only, not a league of several.
 - One segment before the first reading.
+
+### 2026-12-13 — kl2-1 trained to 2144; exploit1-1 started in its slot; kl2-2 prepared and queued
+
+**kl2-1's training** (observed; `stages/kl2-1/analysis/training_readout.txt`).
+- Its training job ended at 10:39:37 with status 0. The readout passed every update.
+- Its follow-up is benchmarking CGa and CGb at 2144. kl2's registered reading at 2144 follows (`read-2144.sh kl2`).
+  It decides whether stkl1-1 starts.
+
+**exploit1-1, prepared and started.**
+- Prepared at 10:17 with `stage.py prepare experiments/exploit1-1.json --commit 36a003c`, the registration's commit
+  (93 files).
+- XSa and XSb start from tourstand1-4's STa and STb at 2168. The copies are identical by SHA-256 (`2df44a42…`,
+  `6fd8564f…`; weights `778fd42e…`, `0a8d53f4…`).
+- Their frozen opponents are those same files in tourstand1-4.
+- The seed base is 2026130572, with XSb's offset 200: tourstand1-5's job draws.
+- The pipeline passes an arm's own settings after the shared ones, so the arms' `--games-per-minibatch 10` holds.
+- A dry run of `stage.py resume` named the two jobs.
+- *Started* at 10:40:35 by `local.heroes.exploit1-1wait`, when kl2-1's training job ended.
+- XSa's first start record names the frozen checkpoint, with `both_seats` false, 10 games a minibatch, the walk
+  guard and the parent's weights.
+
+**kl2-2, prepared.**
+- `stage.py extend stages/kl2-1 kl2-2` was run from the repository at 10:41. It uses kl2-1's frozen source
+  `1103fc5` (93 files).
+- CGa and CGb start from their states at 2144, the copies identical by SHA-256 (`3ec1158f…`, `bca33ab1…`).
+- The seed base is 2026130548, big1-3's: its Ga and Gb at 2156 are kl2's controls. The evaluation is at 2156.
+- *Queued:* `local.heroes.kl2-2wait` starts it when exploit1-1's training job ends, as registered.
+
+**Running now:** big1-4 (round 1 ended at 10:24), threat1-3 (round 3), targets1-1 (round 5 ended at 10:33) and
+exploit1-1, with kl2-1's benchmark beside them.
