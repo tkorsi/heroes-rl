@@ -61,8 +61,9 @@ A full map (``map``) with ``"stacks": true`` also shows two neutral stacks
 (object kind 54). Told EXPLORER_RL_STACK_SIZE=1, a full map always shows them,
 with their size bands, which change with the day. Told EXPLORER_RL_THREAT=1, it
 shows them with threat levels, which change with the day and differ by seat.
-Told EXPLORER_RL_HERO_THREAT=1, it shows them with a threat level against a hero
-"hero-0" (``ObjectView.threats``), which changes with the day and the seat.
+Told EXPLORER_RL_HERO_THREAT=1, it shows them, and each decision carries their
+threat levels against a hero "hero-0" (``Frame.hero_threats``), which change
+with the day and the seat.
 
 With EXPLORER_RL_BUILTIN_OPPONENT=Nullkiller and one seat in
 EXPLORER_RL_PLAYERS, only that seat connects and decides; the other seat's
@@ -148,8 +149,7 @@ def observation(day, player):
     if BANDS or THREATS or HERO_THREATS or SCRIPT.get("stacks"):  # two neutral stacks; their bands and levels change
         objects += tuple(c.ObjectView(f"stack-{index}", ((index * 7 + 3) % SIDE, (index * 3 + 5) % SIDE, 0), 54,
                                       30 + index, "neutral", 1 + (day + 4 * index) % 9 if BANDS else None,
-                                      1 + (day + 5 * index + player) % 12 if THREATS else None,
-                                      (("hero-0", 1 + (day + 3 * index + player) % 12),) if HERO_THREATS else None)
+                                      1 + (day + 5 * index + player) % 12 if THREATS else None)
                          for index in range(2))
     resources = (1000 * day % 20011, day % 17, day % 13, (day + player) % 11, day % 7, day % 5, day % 3)
     tiles = TILES
@@ -254,11 +254,15 @@ class Seat:
                                      if tile != before]}
             self.seen = seen, day
         offers = c.Offers.from_observation(seen, schema=PROFILE.action_schema)
+        levels = (tuple((f"stack-{index}", "hero-0", 1 + (day + 3 * index + self.player) % 12) for index in range(2))
+                  if HERO_THREATS else None)
         decision = self.history.emit("decision", day=day, observation=seen, offers=offers,
-                                     revision=self.history.revision + 1)
+                                     revision=self.history.revision + 1, hero_threats=levels)
         record = {"kind": "decision", "day": day, "decision_id": decision.seq, "revision": decision.revision}
         if REPEAT:
             record["observation"] = c.encode_frame(decision)["observation"]
+        if levels is not None:
+            record["hero_threats"] = [list(entry) for entry in levels]
         self.batch.append(record)
         self.flush()
         answer = json.loads(self.reader.readline())

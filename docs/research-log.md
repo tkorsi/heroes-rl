@@ -24456,3 +24456,56 @@ alone (`-f`). Each is followed by its battle report; then `gates.py` with three 
   its control, as restless1-1 is; it takes the first slot after targets1-2's, ahead of kl2-2 and stkl1-1, which stay
   deferred. The `alone` contrast is read for the placement after the 2180 readings: if it harms nothing, the rule is
   a candidate for the other lines. Otherwise the rule is examined and not trained.
+
+### 2026-12-13 — fightcheck failed three of its criteria; the levels move from the stacks to the decision; fightcheck2 (observed, then registered before its run)
+
+**fightcheck, as run** (16:23 to 16:25, launchd label `fightcheck`; `analysis/fights/fightcheck.py` on the source
+frozen from 4b56a2a as `src-fightplay`, 7 days, runs A to E as registered). Every run played; the script then
+exited 1 writing its JSON (an action is not JSON serializable), so `fightcheck.log`'s lines are the record. Its first
+two jobs, 9000001 and 9000002, are one map's two sides with the same engine and policy seeds: in self-play one game,
+so the check had two distinct games, not three.
+
+| Job | B = A | C = A | E = A | D parts from A at decision | Heroes without a level (C) | `threat` ≠ least level (E) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 9000001 (= 9000002) | yes | yes | yes | 147 | 3 | 44 |
+| 9000003 | yes | no | no | 171 | 15 | 0 |
+
+Three registered criteria failed: C did not play A's game in 9000003, heroes on the map had no level, and `threat`
+was not always the least level. As registered, fightplay did not run and the differences were examined
+(`analysis/fights/fightdiag.py` and `fightdiag2.py` replay 9000001 and 9000003 with each seat's frames recorded):
+- *C against A.* C sent four views that A did not: views in which nothing but a level had changed (player 0's frame
+  734 on day 8; player 1's frame 1611 on day 7 and frames 1624 and 1625 on day 8). On day 8, the first of the second
+  week, the neutral stacks grow, one pack each, and the growth stayed inside each stack's size band; on day 7 a
+  stack kept its band after a battle with a hero of the seat who lost. The policy chose the same actions in both
+  games; the extra frames shifted frame numbers and moved one log-probability by 1e-6. Levels inside the objects
+  were also part of the guard's world snapshot (`_build_world`), whose changes count as progress.
+- *Heroes without a level.* All 18 had an empty army: each had just lost a battle, and the engine's next records
+  were `hero_lost` and a lost `battle_complete`. The engine leaves out a hero whose total strength is 0. Such a hero
+  has no decision left.
+- *`threat` against the least level.* The 12 mismatches the examination printed were all at views where the seat had
+  a hero in a town's garrison: `threat` is the level against the strongest of all the seat's heroes, the garrison's
+  included; the per-hero levels cover the heroes on the map. A wrong criterion, not a wrong level; 9000003, without
+  a garrison hero, had none.
+
+**The second form** (implemented and tested in the commit of this entry). The engine writes no level on the stacks.
+Each decision record carries `"hero_threats"`: `[stack handle, hero handle, level]` for each neutral stack of the
+seat's latest view and each of its heroes on the map whose army is not empty, computed at the decision from the
+strengths then (`ExplorerRL::writeHeroThreats`, under the game-state lock the decision is built under). Views are
+sent where they were before, a level change sends nothing by itself, and the rule reads the levels as they are at the
+decision, a new week's growth included. `Frame.hero_threats` is accepted on decisions only (the protocol refuses it on
+any other record); the guard's `_hopeless` reads the decision's levels; the policy encodes a decision the same with
+them and without them (`tests/test_hero_threats.py`). `prepare_vcmi.py --check` passes; the build has no new
+warning. The runtime `claude-nk-fights-v2` was frozen at 16:39: of its 602 files only `bin/AI/libExplorerRL.dylib`
+differs from `claude-nk-econ-v1`'s and from `claude-nk-fights-v1`'s. `claude-nk-fights-v1` played only fightcheck
+and the two examinations and is superseded. Tests: 24 in `tests/test_guard.py` and 5 in `tests/test_hero_threats.py`
+pass; the full suite: 295 passed.
+
+**fightcheck2** (`analysis/fights/fightcheck2.py`; registered here before its run). As fightcheck, on
+`claude-nk-fights-v2` with the source frozen from this entry's commit, on the red jobs of three maps (9000001,
+9000003, 9000005), 7 days. *Passes when* (1) B and C each play A's game: the same frames, kinds and observations at
+every view and decision, and the same actions, log-probabilities and values; (2) at every decision of C, D and E
+there is a level for each visible stack against each hero of the seat on the map whose army is not empty, and no
+other level (heroes with an empty army are counted apart); (3) in E, at every decision without a hero in a garrison,
+each stack's `threat` is the least of its levels; (4) no frame but a decision carries levels. D is counted: the
+decisions at which the rule refused a target. If it passes, fightplay runs as registered, on `claude-nk-fights-v2`
+and that source; otherwise the difference is examined again.

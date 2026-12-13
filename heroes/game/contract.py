@@ -854,10 +854,6 @@ class ObjectView:
     # enhancements (CGCreature::getPopupText), 1 "effortless" to 12 "impossible", sent only with
     # EXPLORER_RL_THREAT=1 while the seat has a hero; None otherwise.
     threat: int | None = None
-    # A neutral stack's threat level against each of the seat's heroes on the map, as ``(hero handle, level)`` pairs,
-    # as VCMI's popup names it for that hero selected, sent only with EXPLORER_RL_HERO_THREAT=1 for the guard's fights
-    # rule (heroes.game.guard), which reads it; the policy is not shown it. None otherwise.
-    threats: tuple[tuple[str, int], ...] | None = None
 
     def __post_init__(self):
         _text(self.handle)
@@ -870,14 +866,6 @@ class ObjectView:
             _integer(self.quantity, low=1, high=STACK_SIZE_BANDS)
         if self.threat is not None:
             _integer(self.threat, low=1, high=THREAT_LEVELS)
-        if self.threats is not None:
-            if type(self.threats) is not tuple or any(type(pair) is not tuple or len(pair) != 2
-                                                       for pair in self.threats):
-                raise ValueError("Per-hero threat levels must be an immutable tuple of (hero, level) pairs")
-            for hero, level in self.threats:
-                _text(hero)
-                _integer(level, low=1, high=THREAT_LEVELS, name="threat level")
-            _unique([hero for hero, _ in self.threats], "hero of a threat level")
 
 
 @dataclass(frozen=True)
@@ -2251,6 +2239,11 @@ class Frame:
     outcome: str | None = None
     command_index: int | None = None
     accepted: bool | None = None
+    # A decision's per-hero threat levels, sent only with EXPLORER_RL_HERO_THREAT=1: ``(stack, hero, level)`` for each
+    # visible neutral stack and each of the seat's heroes on the map, the level VCMI's popup names with that hero
+    # selected, 1 "effortless" to 12 "impossible", from their strengths at the decision. The guard's fights rule
+    # reads them (heroes.game.guard); the policy is not shown them. None otherwise.
+    hero_threats: tuple[tuple[str, str, int], ...] | None = None
     schema: str = SCHEMA
 
     def __post_init__(self):
@@ -2281,6 +2274,8 @@ class Frame:
             _text(self.reason, "boundary reason")
         if self.accepted is not None and type(self.accepted) is not bool:
             raise ValueError("Native acknowledgement requires boolean acceptance")
+        if self.hero_threats is not None:
+            _validate_hero_threats(self)
         if self.context is not None:
             _validate_context(self.context, profile)
         if self.observation is not None:
@@ -2314,6 +2309,19 @@ class Frame:
             _validate_notice(self.event.notice, profile)
         if self.kind == "decision" and not _offers_of(self.offers, self.observation, profile.action_schema):
             raise ValueError("Offers must preserve complete context and all coordinate support")
+
+
+def _validate_hero_threats(frame):
+    if frame.kind != "decision":
+        raise ValueError("Per-hero threat levels come with a decision")
+    levels = frame.hero_threats
+    if type(levels) is not tuple or any(type(entry) is not tuple or len(entry) != 3 for entry in levels):
+        raise ValueError("Per-hero threat levels must be an immutable tuple of (stack, hero, level) triples")
+    for stack, hero, level in levels:
+        _text(stack)
+        _text(hero)
+        _integer(level, low=1, high=THREAT_LEVELS, name="threat level")
+    _unique([(stack, hero) for stack, hero, _ in levels], "stack and hero of a threat level")
 
 
 _FRAME_BASE = frozenset(("schema", "episode", "player", "seq", "day", "kind"))
@@ -3051,13 +3059,6 @@ def _decode_simple(raw, cls, tuple_fields=()):
         raise ValueError(f"Missing or invalid {cls.__name__} fields") from exc
 
 
-def _decode_object(raw):
-    """An ``ObjectView``; its per-hero threat levels, a JSON array of ``[hero, level]`` pairs, become tuples."""
-    if type(raw) is dict and raw.get("threats") is not None:
-        raw = {**raw, "threats": tuple(_array(pair) for pair in _array(raw["threats"]))}
-    return _decode_simple(raw, ObjectView, ("position",))
-
-
 def _decode_context(raw, profile):
     data = _record(raw, Context)
     if profile == WINDOWS_PROFILE or data.get("kind", "map") not in ("town", "stack", "exchange", "dialog", "capability"):
@@ -3360,7 +3361,7 @@ def decode_observation(raw, *, schema=SCHEMA, unchanged_map=None):
     elif changed is not None:
         data["tiles"] = changed
     if "objects" in data:
-        data["objects"] = tuple(_decode_object(item) for item in _array(data["objects"]))
+        data["objects"] = tuple(_decode_simple(item, ObjectView, ("position",)) for item in _array(data["objects"]))
     for name, decoder in (("heroes", _decode_hero), ("towns", _decode_town)):
         if name in data:
             data[name] = tuple(_decoded_once(decoder, item) for item in _array(data[name]))
@@ -3470,8 +3471,6 @@ def _wire(value):
             wired["quantity"] = value.quantity
         if value.threat is not None:
             wired["threat"] = value.threat
-        if value.threats is not None:
-            wired["threats"] = [[hero, level] for hero, level in value.threats]
         return wired
     if kind is Town:
         return {"handle": value.handle, "position": list(value.position)}
@@ -3576,6 +3575,8 @@ def _decode_frame_record(data, observation=None, offers=None):
         data["observation"] = observation
     elif data.get("observation") is not None:
         data["observation"] = decode_observation(data["observation"], schema=profile.history_schema)
+    if data.get("hero_threats") is not None:
+        data["hero_threats"] = tuple(_array(entry) for entry in _array(data["hero_threats"]))
     if data.get("context") is not None:
         data["context"] = _decode_context(data["context"], profile)
     if data.get("action") is not None and profile == WINDOWS_PROFILE:

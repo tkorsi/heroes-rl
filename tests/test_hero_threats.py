@@ -1,5 +1,5 @@
-"""Neutral stacks' threat levels against each hero, sent for the guard's fights rule: the contract, the engine
-option, what the policy is shown and the training command (journal, 2026-12-13, "fights ...")."""
+"""Neutral stacks' threat levels against each hero, sent with each decision for the guard's fights rule: the
+contract, the engine option, what the policy is shown and the training command (journal, 2026-12-13, "fights ...")."""
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from heroes import actor, checkpoint
-from heroes.engine import process
+from heroes.engine import process, protocol
 from heroes.engine.env import Env, Limits, Request
 from heroes.game import contract as c
 from heroes.game import guard
@@ -16,22 +16,40 @@ from heroes.model import policy
 FIGHTS = guard.version(fights=8)
 
 
-def test_the_contract_carries_per_hero_threat_levels_only_where_they_are_sent():
-    shown = c.ObjectView("object-1", (2, 3, 0), 54, 37, "neutral", 4, None, (("object-7", 9), ("object-8", 3)))
-    plain = c.ObjectView("object-2", (2, 4, 0), 53, 1, "neutral")
-    assert plain.threats is None and "threats" not in c._wire(plain)  # an older stream is unchanged
-    assert c._wire(shown)["threats"] == [["object-7", 9], ["object-8", 3]]
-    raw = {"handle": "object-1", "position": [2, 3, 0], "kind": 54, "subtype": 37, "owner": "neutral", "quantity": 4,
-           "threats": [["object-7", 9], ["object-8", 3]]}
-    assert c._decode_object(raw) == shown
-    assert c._decode_object(c._wire(plain)) == plain
-    for bad in ((("object-7", 0),), (("object-7", 13),), (("object-7", True),), ((" object-7", 3),), (("object-7",),),
-                (("object-7", 3), ("object-7", 4)), [("object-7", 3)], (["object-7", 3],)):
+SCHEMA = c.profile_for(c.EXPANDED_ENVIRONMENT)
+MAP = c.Observation((3, 3, 1), tuple(c.Tile((x, y, 0), 2, 0, False, False) for y in range(3) for x in range(3)),
+                    (c.ObjectView("object-1", (2, 2, 0), 54, 37, "neutral"),), (0,) * 7,
+                    (c.Hero("object-7", (0, 0, 0), 1500, 1500, False),), (),
+                    army_information=c.OWN_ARMY_INFORMATION, own_armies=(c.OwnArmy("object-7", "hero", ()),))
+OFFERS = c.Offers.from_observation(MAP, schema=SCHEMA.action_schema)
+
+
+def _decision(levels):
+    return c.Frame("1", 0, 3, 1, "decision", observation=MAP, offers=OFFERS, revision=0, hero_threats=levels,
+                   schema=SCHEMA.history_schema)
+
+
+def test_a_decision_carries_per_hero_threat_levels_only_where_they_are_sent():
+    levels = (("object-1", "object-7", 9), ("object-1", "object-8", 3))
+    shown, plain = _decision(levels), _decision(None)
+    assert plain.hero_threats is None
+    wired = c.encode_frame(shown)
+    assert wired["hero_threats"] == [["object-1", "object-7", 9], ["object-1", "object-8", 3]]
+    assert c.decode_frame(json.loads(json.dumps(wired))) == shown
+    assert c.decode_frame(json.loads(json.dumps(c.encode_frame(plain)))) == plain
+    for bad in ((("object-1", "object-7", 0),), (("object-1", "object-7", 13),), (("object-1", "object-7", True),),
+                ((" object-1", "object-7", 3),), (("object-1", "object-7"),), [("object-1", "object-7", 3)],
+                (["object-1", "object-7", 3],), (("object-1", "object-7", 3), ("object-1", "object-7", 4))):
         with pytest.raises(ValueError):
-            c.ObjectView("object-1", (2, 3, 0), 54, 37, "neutral", threats=bad)
-    # The policy is not shown them: neither a window naming the object nor the map features read them.
-    assert policy._semantic(shown) == policy._semantic(replace(shown, threats=None))
-    assert policy.object_entries((shown,)) == policy.object_entries((replace(shown, threats=None),))
+            _decision(bad)
+    with pytest.raises(ValueError, match="come with a decision"):
+        c.Frame("1", 0, 4, 1, "view", observation=MAP, hero_threats=levels, schema=SCHEMA.history_schema)
+    # The engine's decision record may carry them; no other record may.
+    assert protocol._EXACT_FIELDS["decision", True, True] == protocol._EXACT_FIELDS["decision", True, False] | {
+        "hero_threats"}
+    assert "hero_threats" not in protocol._EXACT_FIELDS["view", False, False]
+    # The policy is not shown them: it encodes a decision the same with them and without them.
+    assert policy.ContextualEncoder().encode(shown).semantics == policy.ContextualEncoder().encode(plain).semantics
 
 
 def _engine_with_hero_threats(fake_engine, **script):
@@ -57,18 +75,22 @@ def test_per_hero_threat_levels_need_an_engine_that_sends_them(fake_engine, tmp_
     assert replace(Config(), guard=guard.version(targets=True, restless=2)).engine().hero_threats is False
 
 
-def test_the_engine_is_asked_for_the_levels_and_each_stack_carries_them(fake_engine, tmp_path):
+def test_the_engine_is_asked_for_the_levels_and_each_decision_carries_them(fake_engine, tmp_path):
     engine = _engine_with_hero_threats(fake_engine, days=3, map=8)
     for asked in (False, True):
         env = Env(replace(engine, hero_threats=asked), Limits())
         try:
             request = env.reset(tmp_path / f"game-{asked}", 1, 7)
             assert isinstance(request, Request)
-            stacks = [item for item in request.frames[-1].observation.objects if item.kind == guard.MONSTER_OBJECT]
+            decision = request.frames[-1]
+            stacks = [item.handle for item in decision.observation.objects if item.kind == guard.MONSTER_OBJECT]
             if asked:
-                assert len(stacks) == 2 and all(item.threats and item.threats[0][0] == "hero-0" for item in stacks)
+                assert decision.kind == "decision" and stacks == ["stack-0", "stack-1"]
+                assert [(stack, hero) for stack, hero, _ in decision.hero_threats] == [("stack-0", "hero-0"),
+                                                                                        ("stack-1", "hero-0")]
+                assert all(frame.hero_threats is None for frame in request.frames[:-1])  # views carry none
             else:
-                assert stacks == []
+                assert stacks == [] and decision.hero_threats is None
         finally:
             env.close()
 

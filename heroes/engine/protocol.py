@@ -127,8 +127,10 @@ def _decoded_view(raw, schema, unchanged_map):
 
 
 # Every field a record of each kind carries, "kind" and "day" included; True: a decision without its observation.
-_EXACT_FIELDS = {(kind, bare): frozenset({"kind", "day"} | (fields - {"observation"} if bare else fields))
-                 for kind, fields in RECORD_FIELDS.items() for bare in (False, True)}
+# A decision may carry the seat's per-hero threat levels (EXPLORER_RL_HERO_THREAT=1, contract.Frame.hero_threats).
+_EXACT_FIELDS = {(kind, bare, levels): frozenset({"kind", "day"} | (fields - {"observation"} if bare else fields)
+                                                 | ({"hero_threats"} if levels else set()))
+                 for kind, fields in RECORD_FIELDS.items() for bare in (False, True) for levels in (False, True)}
 
 
 class Producer:
@@ -188,7 +190,9 @@ class Producer:
                 raise ValueError("Unsupported contextual record kind")
             record_kind = record["kind"]
             # The decision without an observation has the one of the latest view.
-            exact(record, _EXACT_FIELDS[record_kind, record_kind == "decision" and "observation" not in record], record_kind)
+            decision = record_kind == "decision"
+            exact(record, _EXACT_FIELDS[record_kind, decision and "observation" not in record,
+                                        decision and "hero_threats" in record], record_kind)
             raw = dict(record)
             if "decision_id" in raw:
                 native_id = raw.pop("decision_id")

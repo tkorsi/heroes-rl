@@ -36,9 +36,6 @@ struct VisibleMap
 		/// interface enhancements (CGCreature::getPopupText), 1 "effortless" to 12 "impossible", when
 		/// EXPLORER_RL_THREAT=1; else 0 and not written. Also 0 while the player has no hero.
 		int threat = 0;
-		/// Its threat level against each of the player's heroes on the map, as (the hero's object id, 1 to 12), in
-		/// the order the heroes' tiles were met, when EXPLORER_RL_HERO_THREAT=1; else empty and not written.
-		std::vector<std::pair<int, int>> threats;
 		bool operator==(const Object &) const = default;
 	};
 	std::vector<Tile> tiles; ///< row by row, as the observation lists them

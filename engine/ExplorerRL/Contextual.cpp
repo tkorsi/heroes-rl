@@ -242,18 +242,6 @@ void writeObjects(JsonNode & observation, const explorer_rl::VisibleMap & map, e
 			entry["quantity"].Integer() = object.quantity;
 		if(object.threat)
 			entry["threat"].Integer() = object.threat;
-		if(!object.threats.empty())
-		{
-			// Every hero named here is an object of this map, whose handle its tile scan already took.
-			auto & threats = entry["threats"].Vector();
-			for(const auto & [hero, level] : object.threats)
-			{
-				JsonNode pair;
-				pair.Vector().emplace_back(state.handle(hero));
-				pair.Vector().emplace_back(level);
-				threats.push_back(std::move(pair));
-			}
-		}
 		objects.push_back(std::move(entry));
 	}
 }
@@ -327,11 +315,6 @@ void ExplorerRL::readVisibleMap(explorer_rl::VisibleMap & map)
 		}
 		return answers[index];
 	};
-	// With EXPLORER_RL_HERO_THREAT=1: the visible neutral stacks, as (their index in map.objects, their strength), and
-	// the player's heroes on the map, as (their object id, their total strength), both as the scan meets them. Each
-	// stack's level against each hero is set once the scan has met them all.
-	std::vector<std::pair<size_t, uint64_t>> heroThreatStacks;
-	std::vector<std::pair<int, uint64_t>> heroThreatHeroes;
 	const auto anyVisible = [&](const std::vector<ObjectInstanceID> & objects)
 	{
 		return std::any_of(objects.begin(), objects.end(), [&](const auto id) { return visibleObject(id) != nullptr; });
@@ -384,22 +367,42 @@ void ExplorerRL::readVisibleMap(explorer_rl::VisibleMap & map)
 				if(threatLevels && strongestHero > 0 && object->ID == Obj::MONSTER)
 					if(const auto * monster = dynamic_cast<const CGCreature *>(object); monster && !monster->stacks.empty())
 						threat = threatLevel(monster->getArmyStrength(), strongestHero);
-				if(heroThreats && object->ID == Obj::MONSTER)
-					if(const auto * monster = dynamic_cast<const CGCreature *>(object); monster && !monster->stacks.empty())
-						heroThreatStacks.emplace_back(map.objects.size(), monster->getArmyStrength());
-				if(heroThreats && object->ID == Obj::HERO && owner == playerID)
-					if(const auto * hero = dynamic_cast<const CGHeroInstance *>(object))
-						heroThreatHeroes.emplace_back(id.getNum(), hero->getTotalStrength());
 				// This is a visible visitable tile, never an unseen footprint anchor.
 				map.objects.push_back({id.getNum(), x, y, object->ID.getNum(), object->subID.getNum(),
-					owner == playerID ? 0 : owner.isValidPlayer() ? 1 : 2, quantity, threat, {}});
+					owner == playerID ? 0 : owner.isValidPlayer() ? 1 : 2, quantity, threat});
 			}
 		}
-	// Each stack's level against each hero, as CGCreature::getPopupText names it with that hero selected.
-	for(const auto & [index, strength] : heroThreatStacks)
-		for(const auto & [hero, heroStrength] : heroThreatHeroes)
-			if(heroStrength > 0)
-				map.objects[index].threats.emplace_back(hero, threatLevel(strength, heroStrength));
+}
+
+/// "hero_threats": each neutral stack of the latest view against each of the player's heroes on the map there, as
+/// [the stack's handle, the hero's handle, 1 "effortless" to 12 "impossible"]: the level CGCreature::getPopupText
+/// names with that hero selected, from their strengths as the decision finds them. A view is sent when what the
+/// policy is shown changes, and a stack keeps its size band as it grows at a new week or loses creatures to a hero
+/// who lost: on the decision, the levels are current at every decision and send no view of their own. A hero
+/// without an army, who has just lost a battle, has no level.
+void ExplorerRL::writeHeroThreats(JsonNode & record)
+{
+	const auto & objects = contextState.lastMap.objects;
+	std::vector<std::pair<int, uint64_t>> heroes; // object id, total strength
+	for(const auto & object : objects)
+		if(object.kind == Obj::HERO && object.owner == 0)
+			if(const auto * hero = dynamic_cast<const CGHeroInstance *>(callback->getObj(ObjectInstanceID(object.id), false)))
+				if(const uint64_t strength = hero->getTotalStrength(); strength > 0)
+					heroes.emplace_back(object.id, strength);
+	auto & threats = record["hero_threats"].Vector();
+	for(const auto & object : objects)
+		if(object.kind == Obj::MONSTER)
+			if(const auto * monster = dynamic_cast<const CGCreature *>(callback->getObj(ObjectInstanceID(object.id), false));
+				monster && !monster->stacks.empty())
+				for(const auto & [hero, strength] : heroes)
+				{
+					// Both are objects of the latest view, whose handles its map took.
+					JsonNode entry;
+					entry.Vector().emplace_back(contextState.handle(object.id));
+					entry.Vector().emplace_back(contextState.handle(hero));
+					entry.Vector().emplace_back(threatLevel(monster->getArmyStrength(), strength));
+					threats.push_back(std::move(entry));
+				}
 }
 
 int ExplorerRL::movementLimit(const CGHeroInstance & hero)
@@ -1028,6 +1031,8 @@ void ExplorerRL::runContextualTurn(QueryID queryID, bool modalOnly)
 					record["observation"] = contextState.lastObservation;
 					writeVisibleMap(record["observation"], contextState.lastMap, contextState);
 				}
+				if(heroThreats)
+					writeHeroThreats(record);
 				contextState.records.push_back(std::move(record));
 			}
 			return takeContextualRecords();
