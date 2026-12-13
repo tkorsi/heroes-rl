@@ -24937,3 +24937,21 @@ contract's fix: a game that would have failed on the garrison window now complet
 **Readings to come.** restless1 at 2192 (about 05:00): `restless=RTa-2192:TTa-2192,RTb-2192:TTb-2192`. fights2 at
 2192, after fights2-1's benchmark. At 2204, restless1-2 is read against targets1-3 if it runs, and its benchmark is
 fights2's next control either way.
+
+### 2026-12-13 — fights2-1's checks and rule (registered before its first game)
+
+The entry that prepared fights2-1 gave its readings at 2192 but not its checks or its rule. They are those of
+restless1-1, whose arms it trains with two more rules:
+- *Checks after round 2* (implementation, before anything is read): every update passes the readout; the log's guard
+  is targets1's walk guard with `+restless-2+fights-8+towns-8`; the games run on `claude-nk-fights-v3`, and the
+  updates on 64 windows a segment. Round 1's games are not restless1-1's: the rules differ from the first decision.
+- *The rule.*
+  - A validity problem or a stopped follow-up ends the stage.
+  - A primary measure that helps in the `fights` contrast (against restless1-1), with none harmed there: fights2
+    goes on, and the fights and towns rules are added to the guard of the restless line's next segments.
+  - Otherwise fights2 goes on as the other lines do: the same harm at two consecutive readings stops it.
+  - The `both` contrast (against targets1-2) is read and reported with the same thresholds; it decides nothing on
+    its own.
+- *Described.* In training, per round, against restless1-1's: decided games, neutral battles and their losses,
+  heroes lost, towns lost, and each update's KL. On the benchmark: neutral battles at level 8 or more against the
+  fighting hero, and assaults on neutral towns at level 8 or more (`analysis/fights/rule_levels.py`).
