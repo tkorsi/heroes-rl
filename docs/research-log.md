@@ -23987,3 +23987,56 @@ XSb: `0a8d53f4…`, then `dc9b9580…`), while the opponent's stay the parent's.
 - Two rounds cannot show a trend in these; the exploit question is read in rounds 7–12 and at 2180.
 - *Correction* (11:40) to the line above: it misstates the registration. exploit1's question is read once, at
   2180, against tourstand1-5. The per-round figures in training are described, not decisive.
+
+### 2026-12-13 — targets1-1 trained to 2180; tourstand1-5 started in its slot
+
+**targets1-1's training** ended at 13:20:33 with exit 0: 12 rounds of each arm (2169–2180), 4 h 33 min after its
+start.
+- The follow-up's training readout passed every update. Of its 25 notes, 24 are the walk's known exception (the
+  window memory's weight had no gradient). One is TTb's failed game in update 2171, the protocol error recorded
+  above. No update had two failed games, so the amendment was not needed.
+- The benchmark at 2180 started at 13:20, TTa first, under the walk guard with `+targets-1`. targets1 is read once
+  tourstand1-5's evaluations at 2180 exist.
+
+**TTb's update 2179 stopped after one epoch.**
+- Before epoch 2 its games showed a KL of 0.041 from the policy that played them, above the target of 0.02. The
+  update ended after 10 of its 20 steps (`stopped: target_kl`).
+- Its KL was 0.0168, 19 to 64 times that of TTb's other updates (0.00026 to 0.00090).
+- Within the epoch the step KL rose from 0.0002 before step 2 to 0.006 before step 3, then to between 0.007 and
+  0.042. This is the runaway within an update that kl1 showed and kl2 addresses. The target KL acts only between
+  epochs.
+- The next update's KL was 0.00037. The readout's figures for round 12, played with 2179's weights, show no break.
+
+**Described, rounds 1–12, per seat** (the readout, over the `nk-` starts). tourstand1-5, the control on the same
+draws, has just started; the comparison waits for it.
+
+| | TTa | TTb |
+| --- | --- | --- |
+| Piles and chests | 5.84–7.23 | 4.32–4.99 |
+| A pile by day 7 | 47–64% | 41–57% |
+| Mine visits | 0.12–0.25 | 0.27–0.45 |
+| Neutral battles (lost) | 3.9–6.4 (69–77%) | 2.6–3.5 (71–80%) |
+| Heroes lost | 3.8–6.3 | 2.1–3.5 |
+| Never recruited | 8.8–16.4% | 13.3–23.2% |
+| Took a town | 0–5.5% | 0–1.7% |
+| KL of the update | 0.00021–0.00040 | 0.00026–0.00090; 0.0168 at 2179 |
+
+- In TTa, piles and chests, neutral battles and heroes lost rose over the rounds: 5.84, 4.1 and 4.1 in round 1;
+  7.23, 6.4 and 6.3 in round 12. TTb's stayed level.
+- Games decided before the day limit, over all starts (the game records):
+  - TTa: 258 of 1,200. On the generated maps 3 of 844, on the stage-2 layouts 127 of 174, on `ordinary` 128 of 182.
+  - TTb: 70 of 1,200. On the generated maps 0 of 832, then 40 of 192 and 30 of 176.
+  - For scale only, tourstand1-4 on other draws: STa 34 of 1,200 and STb 51 of 1,200, none on the generated maps.
+
+**tourstand1-5 started** at 13:20:47 by its waiter, when targets1-1's training job ended, as registered.
+- Its copies of tourstand1-4's STa and STb at 2168 are identical by SHA-256 to targets1-1's and exploit1-1's
+  (`2df44a42…`, `6fd8564f…`).
+- STa's first start record: the walk guard, both seats, weights `778fd42e…`, seed 2026130573, which is TTa's and
+  XSa's round-1 seed.
+
+**Next.**
+- exploit1's remaining check after round 2 (its round 1 against tourstand1-5's) when tourstand1-5's STb round 1
+  is collected, near 14:00.
+- At the rates seen, exploit1-1's training ends near 15:30, two hours earlier than estimated at its start. kl2-2
+  then starts in its slot. stkl1-1 starts when tourstand1-5's training (near 17:30) or threat1-3's (near 21:00)
+  ends.
