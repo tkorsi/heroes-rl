@@ -23962,3 +23962,26 @@ registered checks follow after round 2.
   0.70 of both armies at the limit. Over the round it held 0.518 there (73 games, SD 0.36). The early figure was
   within chance; in those 13 games the learner had also started with the larger share (0.565 on day 1).
 - For comparison, in tourstand1-4's 1,698 self-play games on the generated maps the learner's seat ended with 0.504.
+
+### 2026-12-13 — exploit1-1 passed its checks after round 2
+
+XSb's round 2 ended at 11:32:30. The registered checks (entry "exploit1: …"):
+- *No failed game beyond the allowance, and the readout passes.* No game of either arm failed in rounds 1–2. The
+  training readout, run by hand with the stage's settings over updates 2169–2170, passed every update. Its four
+  notes are the walk's known exception: the window memory's weight had no gradient.
+- *Every admitted game's `opponent_weights` is its parent's, and only the learner's seat has a training reward.*
+  True for all 400 games of the two rounds, and for the 46 games of XSa's round 3 played so far.
+- *Round 1 equals tourstand1-5's round 1.* Not yet checkable: tourstand1-5 starts when targets1-1's training ends.
+
+Also observed: each round's games carry the weights the previous update wrote (XSa: `778fd42e…`, then `2827599c…`;
+XSb: `0a8d53f4…`, then `dc9b9580…`), while the opponent's stay the parent's.
+
+| Arm | Update | Learner won / lost / day limit | Share at the limit | Towns, learner / opponent | KL |
+| --- | --- | --- | --- | --- | --- |
+| XSa | 2169 | 2 / 2 / 96 | 0.511 | 9 / 9 | 0.00076 |
+| XSa | 2170 | 2 / 2 / 96 | 0.506 | 5 / 5 | 0.00051 |
+| XSb | 2169 | 0 / 2 / 98 | 0.543 | 0 / 2 | 0.00055 |
+| XSb | 2170 | 2 / 4 / 94 | 0.473 | 3 / 5 | 0.00114 |
+
+- Seats that never recruited (the readout, `nk-` starts): XSa 21.9% then 18.4%, XSb 33.8% then 32.8%.
+- Two rounds cannot show a trend in these; the exploit question is read in rounds 7–12 and at 2180.
