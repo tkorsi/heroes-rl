@@ -23752,3 +23752,129 @@ round takes about 20 minutes, faster than expected, so the training should end n
   after` is run again by hand, and the journal records it. Any other failure keeps the rule.
 - Why: such a game is replaced by another draw, so the update trains on 100 games, as specified. The error is the
   contract's strictness about one encounter, not a fault in the training.
+
+### 2026-12-13 — Correction: "no self-play game was decided" held for the `nk-` starts only
+
+- The training readout's "decided" share covers only the games whose start's name begins with `nk-` (its
+  `--starts nk-` option), about 70% of a round's games. Four statements read that share as all games:
+  - "tour1 read at 2144 …" (2026-12-12), on tour1-2's training: "Not one self-play game of either arm was decided";
+  - the same entry's evidence: "Under the walk alone no self-play game was decided in 12 rounds";
+  - "tour1-3 trained to 2156 …": "Still no self-play game was decided";
+  - "threat1-2 and tourstand1-4 trained …", on tourstand1-4: "No self-play game was decided in its 12 rounds".
+- Over all games, counting the game records with the status `completed`:
+
+| Stage | Arm | Games | Decided | From `nk-` starts | From the other starts |
+| --- | --- | --- | --- | --- | --- |
+| tour1-2 | Ta | 1,200 | 55 (4.6%) | 0 of 851 | 55 of 349 |
+| tour1-2 | Tb | 1,200 | 0 | 0 of 845 | 0 of 355 |
+| tour1-3 | Ta | 1,200 | 48 (4.0%) | 0 of 839 | 48 of 361 |
+| tour1-3 | Tb | 1,200 | 2 (0.2%) | 0 of 828 | 2 of 372 |
+| tourstand1-4 | STa | 1,200 | 34 (2.8%) | 0 of 834 | 34 of 366 |
+| tourstand1-4 | STb | 1,200 | 51 (4.2%) | 0 of 864 | 51 of 336 |
+
+- *What stands.* No game of these stages from the `nk-` starts was decided. From the ordinary and stage-2 layout
+  starts, 9% to 16% were, in every arm but the walk alone's Tb, which decided almost none anywhere.
+- Later entries give decided games with the starts they cover.
+
+### 2026-12-13 — exploit1: the walk with the standing trained against its frozen parent (registered before its first game)
+
+**The question.** Trained against its own parent at 2168, held frozen, instead of against itself, does the
+walk-with-the-standing policy come closer to Nullkiller than in self-play? It starts from the same parents, plays the
+same job draws and plays the same number of games.
+
+**Why this, and why now.**
+- *Self-play here rarely finishes games.*
+  - Of tourstand1-4's 2,400 training games, 85 (3.5%) were decided before the day limit, and none of the 1,698
+    from the `nk-` starts (correction below). targets1-1's TTa decided 103 of its first 455 (22.6%), 3 of them from
+    the `nk-` starts.
+  - The standing pays each seat its share of both armies at the limit. A seat that grows and avoids fights is
+    paid without ending the game.
+  - Nullkiller ends games: every policy read at 2156 lost 206 to 214 of its 236, 10 to 34 of them before day 14,
+    and won none.
+- *A frozen opponent does not answer.*
+  - In self-play, an attack that works meets the same policy's defence, learned at the same time from the same
+    games.
+  - Against a frozen copy, whatever beats it keeps working and keeps being paid.
+  - This is league training's exploiter (the "main exploiters" of Vinyals et al., 2019, AlphaStar). It finds the
+    main policy's weaknesses, and shows whether this policy can learn to win games at all.
+- *Its learning shows in training.* The opponent never changes, so the learner's results against it, round by
+  round, measure learning, which self-play's decided games cannot.
+- *No engine work.* The actor already plays two checkpoints against each other; the trainer gains an option (below).
+
+**The option** `--frozen-opponent CHECKPOINT` (`heroes/train.py`, `heroes/actor.py`, `heroes/__main__.py`).
+- The policy plays one seat, red and blue alternating by game, as against the built-in opponent. The other seat plays
+  the checkpoint's weights, loaded once by each actor; they never change.
+- Only the policy's seat is trained on, also in a game the day limit ends, where self-play trains both seats. The
+  option refuses `--both-seats` and `--opponent`, and a checkpoint file that does not exist.
+- The Python seats play such games.
+- *What the log records.* The start record names the checkpoint. Each game record carries `opponent_weights`, the
+  SHA-256 of the weights the opponent played with.
+- *What the readout checks.* It compares `frozen_opponent` among the settings of an arm's runs, and reports an arm
+  whose admitted games played more than one opponent's weights.
+
+**Tested.**
+- `tests/test_train.py`, on the fake engine:
+  - a 365-day draw against a frozen pair trains the learner's seat alone, with the learner on either colour; the
+    same pair in self-play trains both seats;
+  - a training run with the option alternates the learner's colour and logs the checkpoint and its weights as the
+    opponent's. It trains each game on the learner's seat alone and updates. The option refuses a missing file,
+    `--both-seats` and `--opponent`.
+- `tests/test_experiment_reports.py`: the readout reports an arm whose games played two opponents' weights, and the
+  specification test checks exploit1-1 (below).
+- `python -m pytest`: 280 passed in 314 s. After the last change to the specification, its 10 games a minibatch,
+  the specification tests were run again: 23 passed.
+
+**exploit1-1** (`experiments/exploit1-1.json`).
+- *Arms.* XSa and XSb are tourstand1's STa and STb, from tourstand1-4's states at 2168 (weights `778fd42e…`,
+  `0a8d53f4…`).
+  - Each plays its own parent there, through `--frozen-opponent` and tourstand1-4's checkpoint file at 2168.
+  - The shared settings are tourstand1's without `--both-seats`, and each arm adds `--games-per-minibatch 10`
+    (below). Everything else is tourstand1's.
+- *Controls.* tourstand1-5's STa and STb, which are also targets1-1's controls: the same parents, settings and seed
+  base (2026130572, offsets 0 and 200).
+  - Round 1's games should be the controls' round 1 games, since both seats play the parent's weights there. From
+    round 2 on they differ.
+- *Equal games and steps, not equal samples.* Each update has 100 games, as the controls' do. It trains on one seat
+  of each game where the controls train on both, so it has half the trajectories.
+  - A minibatch counts trajectories. With 20 a minibatch, as the controls have, an update would take 10 optimizer
+    steps instead of 20 and move the policy about half as far.
+  - With 10 a minibatch it takes the controls' 20 steps, each averaging half as many trajectories.
+- *Each stage:* 12 rounds (2169–2180) of 100 games, 12 game slots and one update at a time. The benchmark at 2180
+  runs on the fixed plan, under tourstand1's walk guard.
+- *The reading,* once both stages' evaluations at 2180 exist:
+  - `gates.py` over tourstand1-5's STa-2180 and STb-2180 and exploit1-1's XSa-2180 and XSb-2180, with
+    `--contrast exploit=XSa-2180:STa-2180,XSb-2180:STb-2180`;
+  - big1's primary measures, with helps and harms as registered for big1.
+- *The rule.*
+  - A validity problem or a stopped follow-up ends the stage. targets1-1's amendment for protocol failures does not
+    apply here.
+  - A primary measure that helps, with none harmed, makes training against a frozen self the way the walk with the
+    standing goes on.
+  - The same primary measure harmed at two consecutive readings stops the line.
+  - The opponent of a next segment is registered before that segment starts: the same parent, or the arm's own
+    state at the segment's start.
+- *Checks after round 2* (implementation):
+  - no failed game beyond the readout's allowance, and the readout passes;
+  - every admitted game's `opponent_weights` is its arm's parent's weights, and only the learner's seat has a
+    training reward;
+  - round 1's games are tourstand1-5's round 1 games, once those exist.
+- *Described, not decisive:*
+  - in training, per round: the learner's wins, losses and draws against the frozen parent, its standing at the day
+    limit, towns taken from the opponent, neutral battles and their losses, heroes lost, and each update's KL;
+  - in the benchmark: wins, losses and Nullkiller towns taken, "recruited anything" and "no hero at day 7".
+
+**When.** In kl2-1's slot, by a waiter, when kl2-1's training job ends (expected near 11:00). kl2-2, kl2's next
+segment, starts when exploit1-1's training job ends.
+- *Why kl2's slot.* exploit1 is the larger step. kl2 changes how far an update steps, a stabilizer, and its first
+  reading at 2144 is expected only near 12:30.
+- In this slot, exploit1-1's benchmark comes at about the time of its controls' (tourstand1-5 starts when
+  targets1-1 ends, near 13:00). Its reading is then ready with targets1's.
+- This delays kl2-2 by about four hours. Nothing in kl2's reading depends on when it ran.
+
+**Limits known before the start.**
+- The frozen parent is a passive player. What beats it may not beat Nullkiller.
+- Half the trajectories per update and per step, so each step's gradient is noisier.
+- The standing still pays the share at the day limit. Winning outright pays the outcome's settlement, as in
+  self-play.
+- The learner meets one opponent only, not a league of several.
+- One segment before the first reading.

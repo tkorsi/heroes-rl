@@ -126,6 +126,15 @@ def _config(arguments):
         changes["opponent"] = arguments.opponent
         # The built-in opponent can hang the engine: such a game fails after this silence and is played again.
         changes["limits"] = replace(changes.get("limits", config.limits), idle_seconds=OPPONENT_IDLE_SECONDS)
+    if getattr(arguments, "frozen_opponent", None) is not None:
+        if getattr(arguments, "opponent", None) is not None:
+            raise ValueError("--frozen-opponent and --opponent are two opponents: give one")
+        if getattr(arguments, "both_seats", False):
+            raise ValueError("--frozen-opponent trains the policy's seat alone, not --both-seats")
+        frozen = Path(arguments.frozen_opponent).expanduser()
+        if not frozen.is_file():
+            raise ValueError(f"--frozen-opponent: no checkpoint file {frozen}")
+        changes["frozen_opponent"] = frozen.resolve()
     if getattr(arguments, "teacher", False):
         if getattr(arguments, "opponent", None) is None:
             raise ValueError("--teacher records the built-in opponent of --opponent")
@@ -325,6 +334,10 @@ def main(argv=None):
                                       "policy plays one seat, alternating by game, and only that seat is trained on; "
                                       f"a game whose engine is silent for {OPPONENT_IDLE_SECONDS:.0f} s fails and its "
                                       "job is played once more")
+            command.add_argument("--frozen-opponent", metavar="CHECKPOINT",
+                                 help="play a frozen checkpoint instead of self-play: the policy plays one seat, "
+                                      "alternating by game, and only that seat is trained on, also in a 365-day "
+                                      "draw; the checkpoint's weights never change (Python seats)")
             command.add_argument("--teacher", action="store_true",
                                  help="with --opponent: record the opponent's army requests and add an imitation "
                                       "term on those the action interface can make (heroes/teacher.py)")

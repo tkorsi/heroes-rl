@@ -263,6 +263,57 @@ def test_the_targets_rule_trains_on_python_seats_and_reaches_the_log(config):
     assert any(record["event"] == "update" for record in records)
 
 
+def test_a_frozen_opponent_plays_the_other_seat_and_is_not_trained_on_in_a_draw(fake_engine, tmp_path, monkeypatch):
+    from heroes import actor
+    from heroes.engine.env import Env, Limits
+    from heroes.game import guard
+    learner = checkpoint.fresh(learning_rate=3e-4).model.eval()
+    frozen = checkpoint.fresh(learning_rate=3e-4).model.eval()
+    monkeypatch.setattr(actor, "TRAINING_DAY_LIMIT", 3)  # the training deadline, reached on a short scripted game
+
+    def draw(seat, learner_only):
+        env = Env(fake_engine(end="endless"), Limits(max_days=3))
+        try:
+            players = (learner, frozen) if seat == 0 else (frozen, learner)
+            return actor.play(env, players, Job(seat + 1, 7, seat, (1, 2)), tmp_path / f"draw-{seat}-{learner_only}",
+                              guard=guard.VERSION, learner_only=learner_only)
+        finally:
+            env.close()
+
+    for seat in (0, 1):  # the learner plays either colour; both seats decide
+        game = draw(seat, True)
+        assert (game.status, game.reason) == ("truncated", "game_day_limit") and all(game.choices)
+        assert game.trajectory is not None and game.other is None and len(game.trajectories) == 1
+    # The same pair as self-play: a 365-day draw trains both seats.
+    assert draw(0, False).other is not None
+
+
+def test_the_frozen_opponent_reaches_the_actors_and_the_log(config, tmp_path):
+    first = train(replace(config, state=tmp_path / "first"), 2, fresh=True, out=io.StringIO())
+    frozen = checkpoint.latest(tmp_path / "first")
+    base = ["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--state", str(config.state),
+            "--legacy", str(config.legacy), "--vcmi", str(config.vcmi), "--game-data", str(config.game_data),
+            "--backend", "torch"]
+    for wrong in (["--frozen-opponent", str(tmp_path / "missing.pt")],
+                  ["--frozen-opponent", str(frozen), "--both-seats"],
+                  ["--frozen-opponent", str(frozen), "--opponent", "nullkiller"]):
+        with pytest.raises(SystemExit):
+            main(base + wrong)
+    assert not (config.state / "log.jsonl").exists()
+    main(base + ["--frozen-opponent", str(frozen)])
+    records = _log(config)
+    assert records[0]["frozen_opponent"] == str(frozen.resolve())
+    games = [record for record in records if record["event"] == "game"]
+    assert len(games) == 2 and {game["learner"] for game in games} == {"red", "blue"}
+    expected = weights_sha256(checkpoint.load_model(frozen))
+    assert expected == weights_sha256(first.model)
+    for game in games:
+        assert game["opponent_weights"] == expected and set(game["training_rewards"]) == {game["learner"]}
+    assert any(record["event"] == "update" for record in records)
+    # Without the option the log names no frozen opponent and no game carries one.
+    assert Config().frozen_opponent is None
+
+
 def test_mirror_blue_reaches_the_engine_and_the_log(config):
     from pathlib import Path
     from heroes.engine import process

@@ -45,6 +45,7 @@ class Game:
     compile_seconds: float = 0.0  # time spent compiling the recipes
     other: Trajectory | None = None  # the opponent seat's trajectory, when both seats are trained on
     weights: str | None = None  # SHA-256 of the weights both seats played with, as the actor holds them
+    opponent_weights: str | None = None  # with a frozen opponent: SHA-256 of its weights, as the actor holds them
     gold_mine_captures: tuple[int, int] | None = None  # Red, Blue, when reported by the actors
     mechanics: tuple | None = None  # Red's and Blue's heroes.mechanics.tally, when the environment reports it
     teacher: tuple = ()  # the built-in opponent's army requests as imitation examples (heroes.teacher.Example)
@@ -287,7 +288,7 @@ def compact_recipe(trajectory):
 
 def play(env, model, job, directory, *, guard, on_progress=None, both_seats=False, record=False, parity=None,
          defeat_penalty=0.0, defeat_limit=4, growth=None, economy=None, gathering=0.0, gathering_limit=30,
-         standing=0.0):
+         standing=0.0, learner_only=False):
     """Play one game to its end and return it with the learner's trajectory (see ``_play`` for the rest).
 
     A job with a day limit of its own is played under that limit and the
@@ -314,7 +315,12 @@ def play(env, model, job, directory, *, guard, on_progress=None, both_seats=Fals
 
     With ``standing`` above 0 each trained seat's trajectory gets its payments for its share of the two whole armies
     (``heroes.standing``), when the engine records a line every day, and ``game.standing`` their summaries.
+
+    With ``learner_only`` only ``job.learner``'s seat is trained on, also in a game the day limit ends: ``model`` is
+    then a pair whose other policy is a frozen opponent. Only the Python seats play it.
     """
+    if learner_only and getattr(env, "raw", False):
+        raise ValueError("A game against a frozen opponent is played by the Python seats")
     limits = env.limits
     if job.max_days is not None:
         env.limits = replace(limits, max_days=job.max_days)
@@ -324,7 +330,7 @@ def play(env, model, job, directory, *, guard, on_progress=None, both_seats=Fals
                                 both_seats=both_seats, record=record)
         else:
             game = _play(env, model, job, directory, guard=guard, on_progress=on_progress, both_seats=both_seats,
-                         record=record)
+                         record=record, learner_only=learner_only)
     finally:
         env.limits = limits
     if parity is not None:
@@ -449,7 +455,7 @@ def _add_parity(game, directory, plan):
                                                 decay=plan.decay)
 
 
-def _play(env, model, job, directory, *, guard, on_progress=None, both_seats=False, record=False):
+def _play(env, model, job, directory, *, guard, on_progress=None, both_seats=False, record=False, learner_only=False):
     """Play one game to its end and return it with the learner's trajectory.
 
     A 365-day draw requires a usable trajectory from each seat. For other
@@ -470,7 +476,9 @@ def _play(env, model, job, directory, *, guard, on_progress=None, both_seats=Fal
 
     ``model`` may be a pair, red's policy and blue's: a match between two
     checkpoints. A job without a learner gives no trajectory and is not a
-    failed game for that; it ends as the engine ended it.
+    failed game for that; it ends as the engine ended it. With
+    ``learner_only`` the pair's other policy is a frozen opponent: only the
+    learner's seat gives a trajectory, also in a 365-day draw.
     """
     started = time.monotonic()
     models = tuple(model) if isinstance(model, (tuple, list)) else (model, model)
@@ -507,7 +515,7 @@ def _play(env, model, job, directory, *, guard, on_progress=None, both_seats=Fal
                     gold_mine_captures=env.gold_mine_captures, mechanics=_mechanics(env), tour=_tour_steps(seats))
     if status in ("completed", "truncated"):
         day_limit_draw = reason == "game_day_limit" and env.limits.max_days == TRAINING_DAY_LIMIT
-        collect_both = both_seats or day_limit_draw
+        collect_both = (both_seats or day_limit_draw) and not learner_only
         unusable = []
         for seat in (job.learner, 1 - job.learner) if collect_both else (job.learner,):
             try:

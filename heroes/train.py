@@ -139,7 +139,7 @@ def _keep_failed(directory, folder):
         pass  # nothing to keep (an actor error before the engine started), or it is removed as before
 
 
-def _play_job(env, model, job, config, report):
+def _play_job(env, model, job, config, report, frozen=None):
     directory = config.state / ("kept-games" if config.keep_game_files else "games") / f"game-{job.number:07d}"
     shutil.rmtree(directory, ignore_errors=True)
     started = time.monotonic()
@@ -154,8 +154,10 @@ def _play_job(env, model, job, config, report):
                 if config.teacher:
                     _teacher_examples(game, model, job, directory, config)
             else:
-                game = play(env, model, job, directory, guard=config.guard, on_progress=report,
-                            both_seats=config.both_seats, record=record,
+                # Against a frozen opponent the policy plays the learner's seat and the checkpoint the other.
+                players = model if frozen is None else (model, frozen) if job.learner == 0 else (frozen, model)
+                game = play(env, players, job, directory, guard=config.guard, on_progress=report,
+                            both_seats=config.both_seats, record=record, learner_only=frozen is not None,
                             parity=config.parity_plan(),
                             defeat_penalty=config.defeat_penalty, defeat_limit=config.defeat_limit,
                             gathering=config.gathering_bonus, gathering_limit=config.gathering_limit,
@@ -277,9 +279,14 @@ def worker(config, pipe, trainer):
     # Native seats play exactly as the Python ones do; they record only the arrays of the update by whole games.
     from .game import guard as interaction_guard
     native_seats = (config.backend == "mlx" and config.ppo.games_per_minibatch is not None and config.opponent is None
-                    and NativeEnv.usable(engine) and not interaction_guard.python_only(config.guard))  # tour, targets: Python only
+                    and config.frozen_opponent is None  # tour, targets and a frozen opponent: Python seats only
+                    and NativeEnv.usable(engine) and not interaction_guard.python_only(config.guard))
     env = (NativeEnv if native_seats else Env)(engine, config.limits)
     model = loaded = weights = None
+    frozen = frozen_weights = None
+    if config.frozen_opponent is not None:  # loaded once: its weights never change
+        frozen = checkpoint.load_model(config.frozen_opponent).freeze()
+        frozen_weights = weights_sha256(frozen)
 
     def send(kind, payload):
         # Plain pickle keeps tensors inside the message instead of in shared memory files.
@@ -303,8 +310,8 @@ def worker(config, pipe, trainer):
                     send("progress", (job.number, day, choices))
 
             with slot:
-                game = _play_job(env, model, job, config, report)
-            game.weights = weights
+                game = _play_job(env, model, job, config, report, frozen)
+            game.weights, game.opponent_weights = weights, frozen_weights
             send("game", game)
             del game
             gc.collect()
@@ -630,6 +637,7 @@ class Batch:
                                               for seat, t in seat_trajectories.items()}}),
                        gold_mine_captures=(dict(zip(COLORS, game.gold_mine_captures))
                                            if game.gold_mine_captures is not None else None),
+                       **({} if game.opponent_weights is None else {"opponent_weights": game.opponent_weights}),
                        **({} if game.mechanics is None else {"mechanics": dict(zip(COLORS, game.mechanics))}),
                        **({} if game.tour is None else {"tour_steps": dict(zip(COLORS, game.tour))}),
                        **({} if not self.config.defeat_penalty else {"defeats": game.defeats}),
@@ -807,6 +815,7 @@ def _train(config, games, update_policy, fresh, out, seed=None):
               both_seats=config.both_seats, weights=weights_sha256(state.model), seed=seed,
               new_optimizer=config.new_optimizer, mirror_blue=config.mirror_blue, seat_relative=config.seat_relative,
               opponent=config.opponent, teacher=config.teacher, imitation=list(config.imitation),
+              frozen_opponent=None if config.frozen_opponent is None else str(config.frozen_opponent),
               imitation_start=config.imitation_start, battle_record=config.battle_record,
               stack_sizes=config.stack_sizes, threat_levels=config.threat_levels,
               parity_bonus=config.parity_bonus, parity_scales=list(config.parity_scales),

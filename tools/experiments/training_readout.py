@@ -228,7 +228,7 @@ def settings(start):
              "parity_days", "parity_complete", "parity_measure", "parity_weights", "day_lines", "defeat_penalty",
              "defeat_limit", "growth_bonus", "growth_scale", "economy_bonus", "economy_scales",
              "starts_file", "games",
-             "games_per_update", "limits", "opponent", "backend")
+             "games_per_update", "limits", "opponent", "frozen_opponent", "backend")
     return {name: start.get(name) for name in names}
 
 
@@ -255,6 +255,11 @@ def check(arm, starts, games, updates, parent, expected_games, failed_allowed=0)
     kinds = {json.dumps(settings(start), sort_keys=True) for start in starts}
     if len(kinds) > 1:
         problems.append(f"{arm}: its runs had {len(kinds)} different settings")
+    # A frozen opponent never changes: every admitted game of the arm played the same weights against it, or none.
+    opponents = {game.get("opponent_weights") for number in numbers for game in games.get(number, [])
+                 if game.get("status") != "failed"}
+    if len(opponents) > 1:
+        problems.append(f"{arm}: its games played {len(opponents)} different opponents' weights")
     previous = None
     for number in numbers:
         update, batch = updates[number], games.get(number, [])

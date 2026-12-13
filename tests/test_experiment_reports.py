@@ -119,6 +119,31 @@ def test_the_training_readout_reports_an_update_that_is_not_valid(tmp_path, caps
     assert "A and C round 2: the same seed and other job draws" in printed
 
 
+def test_the_training_readout_wants_one_frozen_opponent_through_an_arm(tmp_path, capsys):
+    import training_readout
+
+    rounds = [[(0.2, 0.4), (0.6, 0.8)]] * 2
+    for arm in ("F", "G"):
+        write_arm(tmp_path, arm, 10, rounds)
+
+    def frozen(weights):
+        def change(record):
+            if record["event"] == "start":
+                record["frozen_opponent"] = "/x/frozen.pt"
+            if record["event"] == "game":
+                record["opponent_weights"] = weights(record)
+        return change
+
+    edit_log(tmp_path / "arms/F/log.jsonl", frozen(lambda record: "z"))  # the same opponent in every game
+    edit_log(tmp_path / "arms/G/log.jsonl", frozen(lambda record: "z" if record["update"] == 11 else "y"))
+    status = training_readout.main([str(tmp_path), "--parent-updates", "10", "--games", "2"])
+    printed = capsys.readouterr().out
+    assert status == 1
+    assert "G: its games played 2 different opponents' weights" in printed
+    assert "F: its games played" not in printed
+    assert training_readout.settings({"frozen_opponent": "/x/frozen.pt"})["frozen_opponent"] == "/x/frozen.pt"
+
+
 def test_only_the_window_memory_may_miss_adam_steps_and_only_when_no_window_was_reopened(tmp_path, capsys):
     import training_readout
 
@@ -852,10 +877,15 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     monkeypatch.setattr(heroes.train, "train", lambda config, games, **options: seen.append((config, games, options)))
     artifacts = tmp_path / "artifacts"
     plans, trunks, aparts, updates, growths, economies, gatherings, standings, guards = {}, {}, {}, {}, {}, {}, {}, {}, {}
-    bands, threats = {}, {}
+    bands, threats, frozens, seats = {}, {}, {}, {}
     for path in sorted((REPOSITORY / "experiments").glob("*.json")):
         spec = stage.read_spec(path, artifacts, artifacts / "claude-curriculum")
         for arm in spec["arms"]:
+            words = shlex.split(arm["settings"])
+            for index, word in enumerate(words):  # a frozen opponent's checkpoint must exist: a stand-in file
+                if word == "--frozen-opponent":
+                    Path(words[index + 1]).parent.mkdir(parents=True, exist_ok=True)
+                    Path(words[index + 1]).touch()
             main(["train", str(spec["games"]), "--games-per-update", str(spec["games"]), "--seed", "1", "--state",
                   str(tmp_path / "state"), *shlex.split(spec["common"]), *shlex.split(arm["settings"])])
             config = seen[-1][0]
@@ -870,6 +900,8 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
             guards[(spec["name"], arm["name"])] = config.guard
             bands[(spec["name"], arm["name"])] = (config.kl_band, config.kl_factor)
             threats[(spec["name"], arm["name"])] = (config.threat_levels, config.engine().threat_levels)
+            frozens[(spec["name"], arm["name"])] = config.frozen_opponent
+            seats[(spec["name"], arm["name"])] = config.both_seats
             assert config.battle_record and config.parity_plan().day_weights()
     later, field, base = plans[("growth1", "GLa")], plans[("growth1", "Fb")], plans[("signal1", "Ba")]
     assert (base.measure, base.days, base.day_weights(), base.complete, base.every_day) == (
@@ -892,7 +924,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     # on); A1's arms and growth1t's keep one norm.
     assert {name for (name, arm), apart in aparts.items() if apart and not name.startswith("plancheck")} == {
         "growth1", "growth1b", "step1", "gather1", "reuse1", "big1-1", "tourcheck", "tour1-1",
-        "tourstand1-1", "kl1-1", "kl2-1", "threat1-1", "stkl1-1", "targetcheck", "targets1-1"}
+        "tourstand1-1", "kl1-1", "kl2-1", "threat1-1", "stkl1-1", "targetcheck", "targets1-1", "exploit1-1"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "step1"} == {"SGa", "SGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "gather1"} == {"PGa", "PGb"}
     assert {arm for (name, arm), apart in aparts.items() if apart and name == "reuse1"} == {"RGa", "RGb"}
@@ -1068,7 +1100,8 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
         ("tourstand1-1", "STa"): (2.0, True), ("tourstand1-1", "STb"): (2.0, True),
         ("stkl1-1", "STKa"): (2.0, True), ("stkl1-1", "STKb"): (2.0, True),
         ("targetcheck", "MC"): (2.0, True), ("targetcheck", "SC"): (2.0, True),
-        ("targets1-1", "TTa"): (2.0, True), ("targets1-1", "TTb"): (2.0, True)}
+        ("targets1-1", "TTa"): (2.0, True), ("targets1-1", "TTb"): (2.0, True),
+        ("exploit1-1", "XSa"): (2.0, True), ("exploit1-1", "XSb"): (2.0, True)}
     # tourcheck's two arms are big1-1's Ga on twelve draws of their own, with and without the guard's tour rule.
     from heroes.game import guard as interaction_guard
     check = stage.read_spec(REPOSITORY / "experiments/tourcheck.json", artifacts, artifacts / "claude-curriculum")
@@ -1079,7 +1112,7 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
     assert {key for key, name in guards.items() if interaction_guard.tour(name)} == {
         ("tourcheck", "TC"), ("tour1-1", "Ta"), ("tour1-1", "Tb"), ("tourstand1-1", "STa"), ("tourstand1-1", "STb"),
         ("stkl1-1", "STKa"), ("stkl1-1", "STKb"), ("targetcheck", "MC"), ("targetcheck", "SC"),
-        ("targets1-1", "TTa"), ("targets1-1", "TTb")}
+        ("targets1-1", "TTa"), ("targets1-1", "TTb"), ("exploit1-1", "XSa"), ("exploit1-1", "XSb")}
     assert {key for key, name in guards.items() if interaction_guard.targets(name)} == {
         ("targetcheck", "MC"), ("targets1-1", "TTa"), ("targets1-1", "TTb")}
     assert guards[("tourcheck", "NC")] == guards[("big1-1", "Ga")] == interaction_guard.version(reorders=2,
@@ -1211,6 +1244,34 @@ def test_the_trainer_accepts_every_arm_of_the_tracked_specifications(tmp_path, m
                                                                          "seed_base", "evaluate")} == {
         key: value for key, value in both.items() if key not in ("name", "note", "arms", "parent", "seed_base",
                                                                  "evaluate")}
+    # exploit1-1's arms are tourstand1's STa and STb from tourstand1-4's states at 2168, each playing its own parent
+    # there, frozen, instead of itself, and trained on its own seat alone, on the job draws of tourstand1's next
+    # segment, whose STa and STb are their controls: everything else is tourstand1's, the benchmark's guard too.
+    import dataclasses
+    exploiting = stage.read_spec(REPOSITORY / "experiments/exploit1-1.json", artifacts, artifacts / "claude-curriculum")
+    assert [arm["name"] for arm in exploiting["arms"]] == ["XSa", "XSb"]
+    for name, control in (("XSa", "STa"), ("XSb", "STb")):
+        arm = next(arm for arm in exploiting["arms"] if arm["name"] == name)
+        parent = artifacts / "claude-curriculum" / f"stages/tourstand1-4/arms/{control}/checkpoints/update-002168.pt"
+        assert arm["settings"] == walked[control]["settings"] + f" --games-per-minibatch 10 --frozen-opponent {parent}"
+        assert arm["parent"] == {"state": f"stages/tourstand1-4/arms/{control}", "updates": 2168}
+        assert arm.get("seed_offset", 0) == walked[control].get("seed_offset", 0)
+        assert frozens[("exploit1-1", name)] == parent.resolve() and seats[("exploit1-1", name)] is False
+        # One trajectory a game where the controls have two: half the games a minibatch keeps 20 steps an update.
+        assert updates[("exploit1-1", name)] == dataclasses.replace(updates[("tourstand1-1", control)],
+                                                                    games_per_minibatch=10)
+        assert updates[("tourstand1-1", control)].games_per_minibatch == 20
+        assert plans[("exploit1-1", name)] == plans[("tourstand1-1", control)]
+        assert guards[("exploit1-1", name)] == guards[("tourstand1-1", control)]
+    assert {key for key, path in frozens.items() if path is not None} == {("exploit1-1", "XSa"), ("exploit1-1", "XSb")}
+    assert seats[("tourstand1-1", "STa")] is True and exploiting["common"] == both["common"].replace(" --both-seats", "")
+    assert (exploiting["seed_base"], exploiting["rounds"], exploiting["games"]) == (
+        both["seed_base"] + 48, both["rounds"], both["games"])
+    assert exploiting["evaluate"] == {**both["evaluate"], "updates": [2180]}
+    assert {key: value for key, value in exploiting.items() if key not in ("name", "note", "arms", "parent",
+                                                                           "seed_base", "evaluate", "common")} == {
+        key: value for key, value in both.items() if key not in ("name", "note", "arms", "parent", "seed_base",
+                                                                 "evaluate", "common")}
     # threat1-1's arms are big1-1's Ga and Gb at 2132, their threat inputs zeroed, shown the threat levels on the
     # runtime that can show them, on the job draws of big1-2's Ga and Gb: everything else is big1's.
     threat = stage.read_spec(REPOSITORY / "experiments/threat1-1.json", artifacts, artifacts / "claude-curriculum")

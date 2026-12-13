@@ -37,6 +37,7 @@ under the stage's name.
 | `stkl1-1.json` | kl2's update (`--kl-band 0.002,0.006 --kl-factor 1.25 --adam-update-limit 1 --step-kl-stop 0.03`) on the walk with the standing: tourstand1-3's STa and STb at 2156, on tourstand1-4's job draws, whose STa and STb are the controls in that stage | 2026-12-13, "stkl1: kl2's update on the walk with the standing ..." |
 | `targetcheck.json` | A check, not an experiment of the tree: tourstand1-4's STa at 2168 with tourstand1's STa settings, on twelve draws with and without the guard's targets rule (`--targets`), the targets arm's engine folders kept | 2026-12-13, "targets1: coarser moves ..." |
 | `targets1-1.json` | Coarser moves on the walk with the standing: tourstand1-4's STa and STb at 2168 with `--targets`, on the job draws of tourstand1's next segment (tourstand1-5), whose STa and STb are the controls in that stage; benchmarked with the rule | 2026-12-13, "targets1: coarser moves ..." |
+| `exploit1-1.json` | An exploiter on the walk with the standing: tourstand1-4's STa and STb at 2168, each trained against its own parent there held frozen (`--frozen-opponent`), on its own seat alone with 10 games a minibatch, on the job draws of tourstand1's next segment (tourstand1-5), whose STa and STb are the controls in that stage | 2026-12-13, "exploit1: the walk with the standing trained against its frozen parent ..." |
 
 `signal1` was prepared by hand before `stage.py` existed; its file records the same configuration.
 

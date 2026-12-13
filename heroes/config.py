@@ -86,6 +86,10 @@ class Config:
     # Against the engine's built-in opponent instead of self-play (journal, 2026-11-29): the policy plays one seat,
     # alternating by game, and the engine's Nullkiller at Pawn the other; only the policy's seat is trained on.
     opponent: str | None = None
+    # Against a frozen checkpoint instead of self-play (journal, 2026-12-13, "exploit1"): the policy plays one seat,
+    # alternating by game as against the built-in opponent; the other seat plays this checkpoint's weights, which never
+    # change, and is never trained on, also when the day limit ends the game. Played by the Python seats.
+    frozen_opponent: Path | None = None
     # With an opponent: the engine records its army requests (heroes.teacher), and the update adds an imitation
     # term on those our interface can make. ``imitation`` gives its weight, relative to the PPO gradient's norm,
     # for the first, second, ... update after ``imitation_start`` (the update the run's lineage started from);
