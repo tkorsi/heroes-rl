@@ -86,8 +86,9 @@ level against that very hero is L or more, nor onto the eight tiles around it,
 where the stack would attack it (VCMI's guard zone: a path stops at the first
 guarded tile, so these are the only moves that start such a fight). The levels
 are those of the popup, 1 "effortless" to 12 "impossible", which a player sees
-for the selected hero; the engine sends them for each hero of the seat on the
-map (``ObjectView.threats``, EXPLORER_RL_HERO_THREAT=1). The policy is not shown
+for the selected hero; the engine sends them with each decision, for each hero
+of the seat on the map, from the strengths at the decision
+(``Frame.hero_threats``, EXPLORER_RL_HERO_THREAT=1). The policy is not shown
 them. A hero with no other target counts as having none under the restless rule.
 """
 from collections import Counter
@@ -185,18 +186,17 @@ def fights(name):
     return 0 if name is None else _parsed(name)[5]
 
 
-def _hopeless(observation, hero, level):
+def _hopeless(decision, hero, level):
     """Under the fights rule at ``level``: the tiles of the level ``hero`` (an observed ``Hero``) stands on that it
-    may not be moved to, as a frozenset of ``(x, y)``: each visible neutral stack whose threat level against it is
-    ``level`` or more, and the eight tiles around it. A stack sent without levels refuses nothing."""
-    level_of_hero = hero.position[2]
+    may not be moved to at ``decision`` (a decision frame), as a frozenset of ``(x, y)``: each visible neutral stack
+    whose threat level against it is ``level`` or more, and the eight tiles around it. A decision sent without levels
+    refuses nothing, nor does a stack without one against the hero."""
+    stacks = {item.handle: item.position for item in decision.observation.objects if item.kind == MONSTER_OBJECT}
     refused = set()
-    for item in observation.objects:
-        if item.kind != MONSTER_OBJECT or not item.threats or item.position[2] != level_of_hero:
-            continue
-        threat = next((value for subject, value in item.threats if subject == hero.handle), 0)
-        if threat >= level:
-            x, y, _ = item.position
+    for stack, subject, threat in decision.hero_threats or ():
+        position = stacks.get(stack)
+        if subject == hero.handle and threat >= level and position is not None and position[2] == hero.position[2]:
+            x, y, _ = position
             refused.update((x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1))
     return frozenset(refused)
 
@@ -771,13 +771,13 @@ class Tracker:
         staying = _defenders(observation) if self.restless == 2 else frozenset()
         return tuple(subject for subject in movable if subject not in self.tried and subject not in staying)
 
-    def _hopeless_tiles(self, observation, movable):
-        """Under the fights rule: ``(hero, the tiles it may not be moved to)`` for each hero that may move
-        (``_hopeless``)."""
+    def _hopeless_tiles(self, decision, movable):
+        """Under the fights rule: ``(hero, the tiles it may not be moved to)`` for each hero that may move at
+        ``decision`` (``_hopeless``)."""
         if not self.fights:
             return ()
-        heroes = {hero.handle: hero for hero in observation.heroes}
-        return tuple((subject, _hopeless(observation, heroes[subject], self.fights)) for subject in movable)
+        heroes = {hero.handle: hero for hero in decision.observation.heroes}
+        return tuple((subject, _hopeless(decision, heroes[subject], self.fights)) for subject in movable)
 
     def _tour_step(self, frame):
         """The walk's next step at a decision (``_tour_key``), or None where the policy chooses."""
@@ -881,7 +881,7 @@ class Tracker:
                 tuple(sorted(subject for subject, count in self.reorders.items() if count >= self.reorder_limit)),
                 self.useful_windows, self.tour, step, self.targets,
                 self._restless_heroes(frame.observation, movable),
-                self._hopeless_tiles(frame.observation, movable))
+                self._hopeless_tiles(frame, movable))
         if frame.kind == "submitted":
             self.action = frame.action
         elif frame.kind == "consumed":

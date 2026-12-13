@@ -461,10 +461,8 @@ def _field_plan(cls):
                           or cls is c.NoticeComponent and name == "skill")
         if name in ("handle", "ref", "control_ref", "selected_offer_ref", "selected_upgrade_ref", "subject", "selection", "partner", "schema", "inspected_subject"):
             continue
-        if cls is c.ObjectView and name in ("quantity", "threat", "threats"):
-            # The band and the level are map features only (object_row): a window naming the object reads as it
-            # always did. The per-hero levels are the guard's alone (heroes.game.guard, the fights rule).
-            continue
+        if cls is c.ObjectView and name in ("quantity", "threat"):
+            continue  # map features only (object_row): a window naming the object reads as it always did
         if cls is c.CapabilityChoice and name == "destination":
             continue  # requires its displayed recipient binding, never handle bytes
         category = (name in ("creature", "terrain", "road", "kind", "subtype", "object_kind", "object_subtype", "faction", "portrait", "hero_class")

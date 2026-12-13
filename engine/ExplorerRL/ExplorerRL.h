@@ -148,10 +148,10 @@ private:
 	/// strongest hero, the "effortless" to "impossible" of VCMI's popup with its interface enhancements
 	/// (CGCreature::getPopupText), as "threat" 1 to 12. Off by default; set before the first pack.
 	bool threatLevels = false;
-	/// EXPLORER_RL_HERO_THREAT=1: each visible neutral stack's object carries its threat level against each of the
-	/// player's heroes on the map, as VCMI's popup names it with that hero selected (CGCreature::getPopupText), as
-	/// "threats": [[hero handle, 1 to 12], ...]. For the policy's guard (its fights rule), which refuses moves into
-	/// fights a hero cannot win; the policy is not shown them. Off by default; set before the first pack.
+	/// EXPLORER_RL_HERO_THREAT=1: each decision record carries each visible neutral stack's threat level against each
+	/// of the player's heroes on the map, as VCMI's popup names it with that hero selected (CGCreature::getPopupText)
+	/// (writeHeroThreats). For the policy's guard (its fights rule), which refuses moves into fights a hero cannot
+	/// win; the policy is not shown them. Off by default; set before the first pack.
 	bool heroThreats = false;
 	int64_t visibleCaptureMicros = 0; ///< since the last profiled message, protected by stateMutex
 	int64_t visibleCaptures = 0; ///< protected by stateMutex
@@ -261,6 +261,8 @@ private:
 	JsonNode contextualObservation(explorer_rl::VisibleMap & map, bool mapRead = false);
 	/// Stable game state and stateMutex held. The visible tiles and objects, taking the objects' handles.
 	void readVisibleMap(explorer_rl::VisibleMap & map);
+	/// Stable game state and stateMutex held, heroThreats on. A decision record's "hero_threats".
+	void writeHeroThreats(JsonNode & record);
 	/// Stable game state and stateMutex held, map context. Fills ``map``; empty when a stack is not one
 	/// contextualObservation accepts, which is then left to refuse it.
 	std::optional<explorer_rl::ViewPrint> mapViewPrint(explorer_rl::VisibleMap & map);
