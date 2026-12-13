@@ -24069,3 +24069,67 @@ the project goal"). The citadel, the tavern, the blacksmith, the marketplace and
   addresses through the heroes' moves. The decisions that spend the first wood and ore are the hall's.
 - Limits: 12 kept games of one policy; the benchmark figures are one policy's. Not traced: what the seats built
   first, and whether a dwelling was within reach when they built something else.
+
+### 2026-12-13 — restless: each hero tries a move every day; first at play time against Nullkiller, restplay (registered before the run)
+
+**Why.** Read from targetcheck's 12 kept games (tourstand1-4's STa at 2168 with `--targets`, 24 seats), with
+`analysis/move_choices.py` and `analysis/hall_choices.py` (private; read-only):
+- *The heroes idle.* Of 8,717 turn ends, 7,961 (91%) came with a hero on the map that had not moved that day. On
+  days 1 to 7 it was 131 of 168. The heroes made 33 moves in the first week, over 24 seats.
+- *So the economy never starts.* No seat owned a mine in weeks 1 to 8 (0.04 a seat at week 16). A mine the seat did
+  not own was in view at 123 of 1,840 moves. Building stops once the first 5 wood and 5 ore are spent: six seats
+  built two buildings in 365 days, and others went 100 to 300 days without one. When a dwelling could be built, the
+  seat opened one in 85 of 121 hall decisions. It recruits all it can (the entry above).
+- *Known, and not cured by a reward.* On 2026-12-04 the heroes moved less than once a day. econ1 then paid the
+  economy's growth every day, and in 12 updates the arms raised neither income nor growth.
+- *Self-play does not punish an idle hero; Nullkiller does.* The other seat idles too. Nullkiller holds a sawmill
+  and an ore pit by day 7 in 223 of 233 games, and takes the policy's town.
+- *The targets rule made each move coarser,* but left whether to move with the policy, which mostly ends its turn.
+
+**The rule** (`heroes/game/guard.py`, guard name suffix `+restless-1`, option `--restless`).
+- A seat may not end its turn while a hero on the map (not in a garrison) with movement left has not tried a move
+  that day and still has a permitted target.
+- Each such hero must try one move a day. Where it goes is the policy's choice, among the targets the other rules
+  leave. After one move, accepted or not, it may stay.
+- Past a daily decision budget the seat may still end its turn. Python seats only, as the walk; `native.seat`
+  refuses it.
+- This is X2: a restriction of what the policy may sample, not an action chosen for it. It does take away a choice
+  the seat now makes on nine days in ten, to leave every hero where it stands. That is a strong prior, so it is
+  measured first at play time.
+
+**Tested.**
+- `tests/test_guard.py`, three new tests:
+  - the name, its refused spellings and the native seats' refusal;
+  - over a day, the turn's end is refused until each hero has tried a move, a refused move included; each new day
+    again; without the rule the seat may end its turn at once;
+  - a hero with no permitted target, with no movement or in a garrison does not hold the seat, and past a decision
+    budget the seat may end its turn.
+- `tests/test_train.py`: a training run on the fake engine with `--tour --targets --restless` plays on the Python
+  seats, logs the guard and updates.
+- `python -m pytest`: 284 passed in 335 s. The rule, its tests and this entry are one commit, the source of
+  `src-restplay`.
+
+**restplay** (a check at play time, as the stack-move budget's on 2026-12-12).
+- *Design.* TTa-2180 and TTb-2180, targets1-1's states, play the fixed plan again: seed 2026130201, 118 maps, both
+  sides.
+  - The only change is the guard: targets1-1's with `+restless-1`.
+  - The commands are `stage.py`'s `benchmark_command` for targets1-1's spec, built in the frozen source
+    `src-restplay` (this commit). Only the guard, the policy's label (`TTa-2180-r`, `TTb-2180-r`) and the output
+    folder (`analysis/restplay/`) change. They run one after the other through `launchd_run.sh` once targets1-1's
+    benchmark has ended, each followed by its battle report.
+- *The reading.* `gates.py` over targets1-1's TTa-2180 and TTb-2180 and the two new evaluations, with
+  `--contrast restless=TTa-2180-r:TTa-2180,TTb-2180-r:TTb-2180`. The primary measures are big1's. A measure *helps*
+  at p < 0.017 when both pairs point the same way, and *harms* at p < 0.05 with both pairs.
+- *Described:* wins, losses and Nullkiller towns taken, "recruited anything", "no hero at day 7" and the median
+  decisions a game.
+- *What follows.*
+  - If no primary measure harms, a training line with the rule, restless1, is registered before its first game:
+    TTa and TTb from 2180 with `--restless`, read against targets1's next segment on the same draws.
+  - If one harms, no line starts from this check alone; its games are examined first.
+  - A line follows a reading of "nothing" too. The rule is meant to change what self-play explores, and so what the
+    policy can learn; a policy that never trained under it shows only the rule's immediate effect.
+- *Limits.*
+  - The policies never trained with the rule: a forced move is sampled from choices learned for other states.
+  - One plan of 236 games per policy: an agent comparison, not a measure of learning.
+  - The machine is shared, so no time here is a speed measurement. The check adds 24 game workers for about half
+    an hour to a machine that is already full.

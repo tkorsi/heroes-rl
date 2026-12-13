@@ -60,6 +60,15 @@ on the map) or to a frontier tile: an open, revealed tile next to a tile of the
 map not yet revealed, on the hero's kind of terrain (water from a boat, land
 otherwise). The engine still finds the route and the policy still chooses which
 target and when; the other rules on moves stay as they are.
+
+A fifth rule, ``restless``, keeps heroes from idling (journal, 2026-12-13,
+"restless1 ..."). Without it a seat may end its turn with every hero where it
+stood: in kept training games it did so on nine days in ten. With it the seat
+may not end its turn while a hero on the map, not in a garrison, with movement
+left has not tried a move that day and still has a permitted target. Each such
+hero must try one move a day; where it goes is the policy's choice, among the
+targets the other rules leave, and after one move, accepted or not, it may
+stay. Past a daily decision budget the seat may still end its turn.
 """
 from collections import Counter
 from dataclasses import dataclass
@@ -70,11 +79,11 @@ VERSION = "visible-interaction-budget-hero-relative-stack-cycle-v1"
 NAVIGATION_LIMIT = 2
 MANAGEMENT_LIMIT = 32
 _BUDGETS = ("stack-moves", "windows", "decisions")
-_RULES = ("reorders", "useful-windows", "tour", "targets")  # after the budgets in a name; the last three are on (1) or absent
+_RULES = ("reorders", "useful-windows", "tour", "targets", "restless")  # after the budgets in a name; all but the first are on (1) or absent
 
 
 def version(*, stack_moves=None, windows=None, decisions=None, reorders=None, useful_windows=False, tour=False,
-            targets=False):
+            targets=False, restless=False):
     """The guard's name with these daily budgets and rules: ``VERSION`` itself for the standard guard."""
     name = VERSION
     for label, value in zip(_BUDGETS, (stack_moves, windows, decisions)):
@@ -92,6 +101,8 @@ def version(*, stack_moves=None, windows=None, decisions=None, reorders=None, us
         name += "+tour-1"
     if targets:
         name += "+targets-1"
+    if restless:
+        name += "+restless-1"
     return name
 
 
@@ -103,13 +114,13 @@ def _parsed(name):
         values[label] = int(value) if value.isdigit() else None
     found = (values["stack-moves"] or MANAGEMENT_LIMIT, values["windows"], values["decisions"])
     rules = (values["reorders"], values["useful-windows"] == 1)
-    touring, targeting = values["tour"] == 1, values["targets"] == 1
+    touring, targeting, resting = values["tour"] == 1, values["targets"] == 1, values["restless"] == 1
     # Only the one spelling ``version`` gives is a name: the same guard never has two.
     if (base != VERSION or 0 in found or 0 in rules[:1] or version(
             stack_moves=found[0], windows=found[1], decisions=found[2], reorders=rules[0],
-            useful_windows=rules[1], tour=touring, targets=targeting) != name):
+            useful_windows=rules[1], tour=touring, targets=targeting, restless=resting) != name):
         raise ValueError(f"Unsupported interaction guard {name!r}; this code implements {VERSION}")
-    return found, rules, touring, targeting
+    return found, rules, touring, targeting, resting
 
 
 def budgets(name):
@@ -132,8 +143,13 @@ def targets(name):
     return name is not None and _parsed(name)[3]
 
 
+def restless(name):
+    """Whether a guard name has the restless rule (the module's description). Only the Python seats implement it."""
+    return name is not None and _parsed(name)[4]
+
+
 def python_only(name):
-    """Whether a guard name has a rule the native seats do not implement: the tour or the targets rule."""
+    """Whether a guard name has a rule the native seats do not implement: the tour, targets or restless rule."""
     return name is not None and any(_parsed(name)[2:])
 
 
@@ -386,6 +402,7 @@ class GuardSupport:
     tour: bool = False  # the tour rule (the module's description)
     tour_step: tuple[str, ...] | None = None  # the walk's next step, the one permitted action (``_tour_key``)
     targets: bool = False  # the targets rule (the module's description)
+    restless_heroes: tuple[str, ...] = ()  # under the restless rule: heroes on the map that have not tried a move today
 
     def permits(self, action, observation, offers):
         kind = action.kind if type(action) is c.Action else None
@@ -427,7 +444,7 @@ class GuardSupport:
         if self._repeats_command(action, observation, offers):
             return action.kind == "end_turn" and not self._map_has_alternative(observation, offers)
         if action.kind == "end_turn":
-            return True
+            return not self._restless(observation, offers)
         if action.kind == "move_to":
             return self._permits_movement(action.subject, action.x, action.y,
                                           self._revealed_coordinates(action.subject, observation))
@@ -472,6 +489,11 @@ class GuardSupport:
         allowed = {"hall": ("open_building", "back"), "recruitment": ("select_recruit", "recruit", "back"),
                    "tavern": ("select_hero", "hire_hero", "back"), "building": ("construct", "back")}
         return None if kind in allowed.get(panel, ("back",)) else False
+
+    def _restless(self, observation, offers):
+        """Under the restless rule: whether a hero that has not tried a move today still has a permitted target."""
+        return any(next(self.movement_coordinates(subject, observation, offers), None) is not None
+                   for subject in self.restless_heroes if subject in self.movable_heroes)
 
     def _repeats_command(self, action, observation, offers):
         return (self.previous_command is not None and self.previous_command[0] == action.kind
@@ -637,6 +659,8 @@ class Tracker:
         self.reorder_limit, self.useful_windows = (None, False) if version is None else rules(version)
         self.tour = tour(version)
         self.targets = targets(version)
+        self.restless = restless(version)
+        self.tried = set()  # heroes whose move the engine consumed today
         self.toured = {}  # town -> the heroes visiting it when its walk ended, for the towns walked today
         self.tours = Counter()  # walks started today, by town
         self.present = {}  # town -> the heroes visiting it at the seat's last decision on the map or the walk's end
@@ -731,6 +755,7 @@ class Tracker:
             self.toured.clear()
             self.tours.clear()
             self.tour_refused.clear()
+            self.tried.clear()
             self._progress()
         if frame.observation is not None:
             world = _world(frame.observation)
@@ -767,7 +792,8 @@ class Tracker:
                 self.decision_limit is not None and self.decisions >= self.decision_limit,
                 () if self.reorder_limit is None else
                 tuple(sorted(subject for subject, count in self.reorders.items() if count >= self.reorder_limit)),
-                self.useful_windows, self.tour, step, self.targets)
+                self.useful_windows, self.tour, step, self.targets,
+                tuple(subject for subject in movable if subject not in self.tried) if self.restless else ())
         if frame.kind == "submitted":
             self.action = frame.action
         elif frame.kind == "consumed":
@@ -779,6 +805,8 @@ class Tracker:
             self.previous_command = _command_key(self.action, obs, offers)
             self.previous_move = ((self.action.subject, self.action.x, self.action.y)
                                   if self.action.kind == "move_to" else None)
+            if self.action.kind == "move_to":
+                self.tried.add(self.action.subject)
             key = nav_key(self.action, obs, offers)
             self.navigated = key
             if self.tour and self.action.kind == "open_panel" and offers.context.kind == "town":

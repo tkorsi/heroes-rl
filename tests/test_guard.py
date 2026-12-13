@@ -483,3 +483,70 @@ def test_with_the_targets_rule_a_hero_in_a_boat_goes_to_the_frontier_of_the_wate
     revealed = c.Observation((8, 8, 1), tiles, (), observation.resources, (c.Hero("hero-1", (0, 0, 0), 1500, 1500, False),),
                              (), army_information=c.OWN_ARMY_INFORMATION, own_armies=(c.OwnArmy("hero-1", "hero", ()),))
     assert guard._targets(revealed, revealed.heroes[0]) == frozenset()  # all revealed, nothing visible: nowhere
+
+
+RESTLESS = guard.version(reorders=2, useful_windows=True, tour=True, targets=True, restless=True)
+
+
+def test_the_restless_rule_is_part_of_the_guards_name_and_only_python_seats_play_it():
+    assert RESTLESS == guard.VERSION + "+reorders-2+useful-windows-1+tour-1+targets-1+restless-1"
+    assert guard.restless(RESTLESS) and guard.targets(RESTLESS) and guard.tour(RESTLESS)
+    assert guard.version(restless=True) == guard.VERSION + "+restless-1"
+    assert guard.restless(guard.version(restless=True)) and not guard.targets(guard.version(restless=True))
+    assert not guard.restless(TARGETS) and not guard.restless(guard.VERSION) and not guard.restless(None)
+    assert guard.python_only(guard.version(restless=True)) and not guard.python_only(guard.VERSION)
+    assert guard.Tracker(RESTLESS).restless and not guard.Tracker(TARGETS).restless
+    for bad in (guard.VERSION + "+restless-0", guard.VERSION + "+restless-2", guard.VERSION + "+restless-1+targets-1"):
+        with pytest.raises(ValueError, match="Unsupported interaction guard"):
+            guard.Tracker(bad)
+    from heroes.model import native
+    for name in (RESTLESS, guard.version(restless=True)):
+        with pytest.raises(ValueError, match="restless rule"):
+            native.seat(None, None, None, 1, name, False)
+
+
+def test_with_the_restless_rule_a_seat_ends_its_turn_only_once_each_hero_tried_a_move_that_day():
+    observation, offers = _targets_map()
+    end = _do("end_turn")
+    seat = TownSeat(guard.version(targets=True, restless=True))
+    support = seat.decide_in(observation, offers)
+    assert support.restless_heroes == ("hero-1", "hero-2")
+    assert not support.permits(end, observation, offers)
+    assert support.permits(_do("move_to", "hero-1", x=3, y=2), observation, offers)
+    seat.answer(_do("move_to", "hero-1", x=3, y=2))
+    support = seat.decide_in(observation, offers)
+    assert support.restless_heroes == ("hero-2",) and not support.permits(end, observation, offers)
+    # A move counts once the engine consumed it, whatever its result: hero-2's is refused and the seat may stop.
+    seat.answer(_do("move_to", "hero-2", x=0, y=3))
+    seat.frame("result", result=c.Result("rejected", False), decision_seq=seat.frames - 3)
+    support = seat.decide_in(observation, offers)
+    assert support.restless_heroes == () and support.permits(end, observation, offers)
+    # Each new day every hero must try again.
+    seat.day = 2
+    support = seat.decide_in(observation, offers)
+    assert support.restless_heroes == ("hero-1", "hero-2") and not support.permits(end, observation, offers)
+    # Without the rule the seat may end its turn at once.
+    support = TownSeat(guard.version(targets=True)).decide_in(observation, offers)
+    assert support.restless_heroes == () and support.permits(end, observation, offers)
+
+
+def test_the_restless_rule_never_holds_a_seat_that_has_nowhere_to_send_a_hero_or_no_decision_left():
+    end = _do("end_turn")
+    # Everything revealed and nothing visible: under the targets rule hero-1 has no target, so it does not hold the
+    # seat. hero-2 has no movement left and hero-3 stands in a garrison: neither is restless.
+    tiles = tuple(c.Tile((x, y, 0), 2, 0, False, False) for y in range(8) for x in range(8))
+    heroes = (c.Hero("hero-1", (0, 0, 0), 1500, 1500, False), c.Hero("hero-2", (3, 3, 0), 0, 1500, False),
+              c.Hero("hero-3", (5, 5, 0), 1500, 1500, True))
+    nowhere = c.Observation((8, 8, 1), tiles, (), (5000, 10, 10, 5, 5, 5, 5), heroes, (),
+                            army_information=c.OWN_ARMY_INFORMATION,
+                            own_armies=tuple(c.OwnArmy(hero.handle, "hero", ()) for hero in heroes))
+    nowhere_offers = c.Offers.from_observation(nowhere, schema=SCHEMA.action_schema)
+    support = TownSeat(guard.version(targets=True, restless=True)).decide_in(nowhere, nowhere_offers)
+    assert support.restless_heroes == ("hero-1",) and support.permits(end, nowhere, nowhere_offers)
+    # Past the seat's daily decision budget it may end its turn although a hero has not tried a move.
+    observation, offers = _targets_map()
+    seat = TownSeat(guard.version(decisions=1, targets=True, restless=True))
+    seat.decide_in(observation, offers)
+    seat.answer(_do("move_to", "hero-1", x=3, y=2))
+    support = seat.decide_in(observation, offers)
+    assert support.exhausted and support.restless_heroes == ("hero-2",) and support.permits(end, observation, offers)

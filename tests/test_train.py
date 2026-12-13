@@ -263,6 +263,24 @@ def test_the_targets_rule_trains_on_python_seats_and_reaches_the_log(config):
     assert any(record["event"] == "update" for record in records)
 
 
+def test_the_restless_rule_trains_on_python_seats_and_reaches_the_log(config):
+    mx = pytest.importorskip("mlx.core")
+    if not mx.metal.is_available():
+        pytest.skip("the MLX update needs an Apple GPU")
+    from heroes.game import guard
+    # As the tour and the targets rule, the restless rule is played by the Python seats (native.seat refuses it).
+    main(["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--games-per-minibatch", "1",
+          "--legacy", str(config.legacy), "--vcmi", str(config.vcmi), "--game-data", str(config.game_data),
+          "--backend", "mlx", "--reorders", "2", "--useful-windows", "--tour", "--targets", "--restless",
+          "--state", str(config.state)])
+    records = _log(config)
+    assert records[0]["guard"] == guard.version(reorders=2, useful_windows=True, tour=True, targets=True,
+                                                restless=True)
+    games = [record for record in records if record["event"] == "game"]
+    assert len(games) == 2 and all(game["status"] != "failed" for game in games)
+    assert any(record["event"] == "update" for record in records)
+
+
 def test_a_frozen_opponent_plays_the_other_seat_and_is_not_trained_on_in_a_draw(fake_engine, tmp_path, monkeypatch):
     from heroes import actor
     from heroes.engine.env import Env, Limits

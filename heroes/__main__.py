@@ -149,9 +149,11 @@ def _config(arguments):
     useful_windows = bool(getattr(arguments, "useful_windows", False))
     touring = bool(getattr(arguments, "tour", False))
     targeting = bool(getattr(arguments, "targets", False))
-    if useful_windows or touring or targeting or any(value is not None for value in budgets.values()):
+    resting = bool(getattr(arguments, "restless", False))
+    if useful_windows or touring or targeting or resting or any(value is not None for value in budgets.values()):
         from .game import guard
-        changes["guard"] = guard.version(**budgets, useful_windows=useful_windows, tour=touring, targets=targeting)
+        changes["guard"] = guard.version(**budgets, useful_windows=useful_windows, tour=touring, targets=targeting,
+                                         restless=resting)
     ppo = {name: getattr(arguments, name) for name in ("windows_per_minibatch", "windows_per_game", "learning_rate",
                                                          "games_per_minibatch", "epochs", "target_kl", "step_kl_stop",
                                                          "adam_update_limit", "value_trunk", "momentum",
@@ -242,6 +244,10 @@ def main(argv=None):
             command.add_argument("--targets", action="store_true",
                                  help="coarser moves: a hero may be sent only to a visible object other than the "
                                       "seat's own heroes or to the frontier of what is revealed "
+                                      "(heroes.game.guard; Python seats only)")
+            command.add_argument("--restless", action="store_true",
+                                 help="no idle heroes: a seat may not end its turn while a hero on the map with "
+                                      "movement left has not tried a move today and has a permitted target "
                                       "(heroes.game.guard; Python seats only)")
             command.add_argument("--games-per-minibatch", type=int,
                                  help="trajectories per optimizer step, 0 for every one of the batch (default 10): "
