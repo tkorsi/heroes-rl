@@ -24820,3 +24820,16 @@ rule alone, with the fights rule and with both rules; 20 without any rule), TTa'
 fights2-1 is prepared (`experiments/fights2-1.json`: restless1-1's arms with `--fights 8 --towns 8`) and takes the
 first slot after targets1-2's, ahead of kl2-2 and stkl1-1. It is prepared from this entry's commit, which carries the
 contract's fix: a game that would have failed on the garrison window now completes (see that entry's scope).
+
+### 2026-12-13 — fights2-1 prepared and queued (under the instruction of 00:47)
+
+- `stage.py prepare experiments/fights2-1.json --commit 7fc8ed8` at 18:19: source `src-fights2-1` (`7fc8ed8`, 93
+  files: the towns rule and the contract's fix), seed base 2026130584 (targets1-2's and restless1-1's), runtime
+  `claude-nk-fights-v3`, 64 windows a segment, the benchmark at 2192 under the walk guard with `+restless-2+fights-8
+  +towns-8`. FWa's and FWb's parents are targets1-1's TTa and TTb at 2180, identical copies by SHA-256
+  (`f9385140…`, `9ac308db…`). A dry run of `stage.py resume` named its two jobs.
+- `local.heroes.fights2-1wait` (in `chain/active_jobs.txt`; log `stages/fights2-1/wait.log`) starts the stage when
+  both tourstand1-5's and threat1-3's training jobs have ended. targets1-2 takes the first of those two slots.
+- Its reading at 2192: `fights=FWa-2192:RTa-2192,FWb-2192:RTb-2192` (the two rules, each arm trained under its own
+  rules, against restless1-1) and `both=FWa-2192:TTa-2192,FWb-2192:TTb-2192` (against targets1-2), with the
+  campaign's primary measures and thresholds; each benchmark under its own stage's guard.
