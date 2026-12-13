@@ -23668,3 +23668,87 @@ unread if kl2's reading harms a primary measure), then targets1-1, then tourstan
 - `local.heroes.stkl1-1wait` was stopped by its exact label before it acted, with its log empty. It was removed from
   `chain/active_jobs.txt`.
 - `local.heroes.targets1-1wait` was replaced under the same label. It now waits for tour1-4's `job.log`.
+
+### 2026-12-13 — The readings at 2156; big1-4 started; targets1-1 started and passed its round-2 checks, one protocol failure
+
+**big1-3, read at 2156 by its chain** (09:56:55, `chain/big1chain.log`).
+- Re-run in the standard format: `gates.py` over big1-3's Ga, Gb, SGa and SGb at 2156 with
+  `--contrast standing=SGa-2156:Ga-2156,SGb-2156:Gb-2156` (`analysis/big1-reading-2156.txt`).
+- The standing helps nothing and harms day-28 parity: 43 map-sides with it only against 65 without, p 0.043, both
+  pairs. It is the first harm in big1's line. As at 2144, the chain's log prints Nullkiller's wins before day 14
+  reversed: 39/29, which is 29/39 in the standard format.
+- The chain extended big1-3 to big1-4 and started it at 09:56:55 (source `3d59ea5`, 90 files). 2168 is big1's last
+  segment. If day 28 is harmed there too, the line stops and cannot be adopted.
+
+**The registered readings at 2156** (`analysis/read-2156.sh`; `analysis/*-reading-2156.txt`).
+- As recorded on 2026-12-12, none of them can stop a line at 2156. A harm counts if the same measure is harmed at
+  2168.
+- No policy won a game: 0 of 236 for each of the ten.
+- Map-sides with the change only against without it, the p-value, and whether both pairs point the same way:
+
+| Contrast | Day 14 parity (+) | Day 28 parity (+) | Nullkiller won before day 14 (−) | By the rule |
+| --- | --- | --- | --- | --- |
+| tour1: the walk (Ta:Ga, Tb:Gb) | 56/74, p 0.14 | 39/70, p 0.004, both | 25/43, p 0.038, both | harms day 28 |
+| tourstand1: walk under the standing (STa:SGa, STb:SGb) | 72/51, p 0.071, both | 44/48, p 0.76 | 33/37, p 0.72 | neither |
+| threat1: the threat levels (TGa:Ga, TGb:Gb) | 70/60, p 0.43 | 44/54, p 0.36 | 26/41, p 0.086, both | neither |
+| big1: the standing (SGa:Ga, SGb:Gb) | 60/66, p 0.66 | 43/65, p 0.043, both | 29/39, p 0.28, both | harms day 28 |
+
+- *Described.*
+  - Under the standing, the walk took fewer of Nullkiller's towns: 5 against 17, p 0.017, both pairs. It also left
+    fewer games without a hero on day 7: 4 against 25, p < 0.001, both pairs.
+  - Under the walk, the standing (STa:Ta, STb:Tb) gave more games at parity on day 14 (83/50, p 0.005), with the
+    pairs split. It recruited anything in more games (73/28, both pairs). Tb is the passive arm: it recruited
+    anything in 64 games of 236.
+- *For each line.*
+  - big1 goes on to 2168, its last segment.
+  - tour1 harmed day 28 at 2132 and at 2156, which are not consecutive readings. With the same harm at 2168 it
+    stops. Its next segment is not queued.
+  - tourstand1 helped nothing at 2156, after helping at 2132 and 2144 (Nullkiller's early wins). It goes on with
+    tourstand1-5, queued.
+  - threat1 goes on with threat1-3, running.
+  - kl2's reading at 2156 waits for kl2-2.
+
+**targets1-1 started** at 08:47:10, by its waiter, when tour1-4's training job ended (08:47:09, exit 0). An arm's
+round takes about 20 minutes, faster than expected, so the training should end near 13:00.
+- *The checks after round 2,* as registered, passed:
+  - no failed game in rounds 1 and 2;
+  - the readout, run at 10:05 over rounds 1 to 3 with the stage's settings, passed every update, with only the
+    window memory's notes;
+  - the guard in the update records is the walk guard with `+targets-1`.
+- *A failed game in round 3* (TTb, update 2171, day 126) was a protocol error. After a move, the contract refused an
+  encounter: "Exchange encounter must bind the current native action and its visible participants"
+  (`heroes/game/contract.py`).
+  - The update still had its 100 games. The readout allows one failed game an update, as tourstand1's, and gives
+    a note.
+  - The record does not say which kind of encounter it was. The check covers exchanges between own heroes, neutral
+    stacks offering to join, and garrisons.
+  - Under the rule no exchange was requested, since the seat's own heroes are no targets. A candidate: a stack
+    hidden in the fog, met on the way to a frontier tile, offering to join. The check wants the partner visible
+    before the move. This is not established.
+  - Joins are rare. One finished game in each arm had one (TTa 2172, TTb 2170), and one of tourstand1-4's 2,400
+    games did.
+- *Described, rounds 1 to 3, per seat.* tourstand1-5, the control on the same draws, has not started yet.
+
+  | | TTa | TTb |
+  | --- | --- | --- |
+  | Piles and chests | 5.8–6.3 | 4.3–5.0 |
+  | A pile by day 7 | 52–57% | 46–53% |
+  | Mine visits | 0.13–0.20 | 0.37–0.39 |
+  | Neutral battles (lost) | 4.1–4.4 (71–74%) | 3.0–3.1 (71–77%) |
+  | Never recruited | 12.5–16.4% | 17.8–23.0% |
+  | KL of the update | 0.00029–0.00038 | 0.00038–0.00050 |
+
+  - Exchanges between own heroes requested in rounds 1 to 3: none. In tourstand1-4 there were 40,314 in STa's
+    1,200 games and 17,057 in STb's. The rule removes this way of moving armies between heroes on the map; armies
+    still move through the towns.
+
+**Amended before targets1-1's readout.** The follow-up loaded the stage's settings at its start, 08:47.
+- An update with two or more failed games is a problem for the readout. The readout then stops the follow-up
+  before the benchmark, and targets1's rule ends a stage on a validity problem.
+- At the rate seen so far, 1 failed game in 739, the chance that one of the 17 updates still to come has two is
+  about 13%.
+- The amendment: if every failed game of such an update is this protocol error, and the update still had its 100
+  games, the stage is not ended. The stage's `spec.json` gets `failed_allowed` raised to that count, `stage.py
+  after` is run again by hand, and the journal records it. Any other failure keeps the rule.
+- Why: such a game is replaced by another draw, so the update trains on 100 games, as specified. The error is the
+  contract's strictness about one encounter, not a fault in the training.
