@@ -23908,3 +23908,57 @@ segment, starts when exploit1-1's training job ends.
 
 **Running now:** big1-4 (round 1 ended at 10:24), threat1-3 (round 3), targets1-1 (round 5 ended at 10:33) and
 exploit1-1, with kl2-1's benchmark beside them.
+
+### 2026-12-13 — kl2 read at 2144: no primary measure moves; stkl1-1 queued by its rule; exploit1-1's first round
+
+**kl2's reading at 2144** (registered; `read-2144.sh kl2`, run from kl2-1's frozen source at 11:17;
+`analysis/kl2-reading-2144.txt`).
+- kl2-1's follow-up benchmarked CGa at 11:00 (1,244 s) and CGb at 11:16 (958 s), 236 games each with seed
+  2026130201. Neither won a game: CGa lost 213 and 23 were cut off, CGb lost 214 and 22.
+- The controls are big1-2's Ga and Gb at 2144, which also won none. Pooled over the two pairs (map-sides with the
+  cap only / without it only; pairs pointing each way):
+
+| Measure | CGa | Ga | CGb | Gb | Pooled | p | Pairs |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| At or above parity, day 14 (+) | 79 | 92 | 77 | 68 | 61/65 | 0.789 | 1/1 |
+| At or above parity, day 28 (+) | 51 | 47 | 53 | 49 | 58/50 | 0.501 | 2/0 |
+| Nullkiller won before day 14 (−) | 20 | 20 | 26 | 27 | 26/27 | 1.000 | 0/1 |
+| Took a Nullkiller town | 2 | 7 | 1 | 8 | 3/15 | 0.008 | 0/2 |
+
+- *By the rule,* no primary measure is helped or harmed. kl2 goes on: kl2-2 is queued (entry above).
+- Not a primary measure: kl2's policies took a Nullkiller town in 3 games, the controls in 15, fewer in both pairs.
+- *kl2 against kl1* (described, not a rule; `read-2144.sh kl2vskl1`). Against kl1-1's KGa and KGb at 2144, the band
+  without kl2's safeguards, kl2 is far ahead: parity at day 14 93/39, at day 28 82/16, Nullkiller's wins before
+  day 14 24/61, each p < 0.001 with both pairs one way. kl1's collapse did not happen under kl2's limit and stop.
+
+**stkl1-1, queued by its rule.**
+- Its rule (entry "The queue reordered …"): it starts only once kl2-1's reading at 2144 harms no primary measure,
+  in the first slot that frees after that reading. The reading harms none.
+- The next two slots to free are claimed: targets1-1's by tourstand1-5 and exploit1-1's by kl2-2. stkl1-1 takes
+  the first of the two after them. At 11:18 `local.heroes.stkl1-1wait` was started; it starts stkl1-1 when
+  tourstand1-5's or threat1-3's training job ends, whichever is first. By the current rates that is tourstand1-5's,
+  near 18:00.
+- Its prepared state is unchanged since 01:16. The source is `deebde6`, its registration. The parents are
+  tourstand1-3's STa and STb at 2156, identical copies by SHA-256 (`6fdb6ee0…`, `8c1fcebc…`). It plays tourstand1-4's
+  job draws (seed base 2026130560). A dry run of `stage.py resume` named its two jobs.
+
+**exploit1-1's first round** (update 2169; `analysis/exploit1_checks.py` and `exploit_report.py`, private). Its
+registered checks follow after round 2.
+
+| | XSa | XSb |
+| --- | --- | --- |
+| Games admitted / failed | 100 / 0 | 100 / 0 |
+| Learner red / blue | 50 / 50 | 50 / 50 |
+| Opponent's weights | `778fd42e…` in every game, the parent's | `0a8d53f4…` in every game, the parent's |
+| Rewards for the learner's seat alone | every game | every game |
+| Trajectories, optimizer steps | 100, 20 | 100, 20 |
+| Approximate KL | 0.00076 | 0.00055 |
+| Learner won / lost / day limit | 2 / 2 / 96 | 0 / 2 / 98 |
+| Enemy towns taken, learner / opponent | 9 / 9 | 0 / 2 |
+| Learner's share of both armies at the day limit | 0.511 | 0.543 |
+
+- tourstand1-4's STa had a KL of 0.00031 to 0.00074 an update, with 200 trajectories.
+- In round 1 both seats hold the same weights. After XSa's first 13 games on the generated maps, its learner held
+  0.70 of both armies at the limit. Over the round it held 0.518 there (73 games, SD 0.36). The early figure was
+  within chance; in those 13 games the learner had also started with the larger share (0.565 on day 1).
+- For comparison, in tourstand1-4's 1,698 self-play games on the generated maps the learner's seat ended with 0.504.
