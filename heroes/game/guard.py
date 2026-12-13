@@ -69,6 +69,13 @@ left has not tried a move that day and still has a permitted target. Each such
 hero must try one move a day; where it goes is the policy's choice, among the
 targets the other rules leave, and after one move, accepted or not, it may
 stay. Past a daily decision budget the seat may still end its turn.
+
+The rule has a second form, ``restless-2``, with a defender (journal,
+2026-12-13, "restless at play time ..."). Under the first, a hero in its own
+town has to leave it every day, and Nullkiller took towns left empty. Under the
+second, a hero standing in one of the seat's own towns while an enemy hero is in
+view need not move: the policy may hold the town or leave it. When no enemy
+hero is in view, every hero still tries a move a day.
 """
 from collections import Counter
 from dataclasses import dataclass
@@ -79,7 +86,8 @@ VERSION = "visible-interaction-budget-hero-relative-stack-cycle-v1"
 NAVIGATION_LIMIT = 2
 MANAGEMENT_LIMIT = 32
 _BUDGETS = ("stack-moves", "windows", "decisions")
-_RULES = ("reorders", "useful-windows", "tour", "targets", "restless")  # after the budgets in a name; all but the first are on (1) or absent
+_RULES = ("reorders", "useful-windows", "tour", "targets", "restless")  # after the budgets in a name
+HERO_OBJECT = 34  # VCMI's object id of a hero (heroes.mechanics.HERO)
 
 
 def version(*, stack_moves=None, windows=None, decisions=None, reorders=None, useful_windows=False, tour=False,
@@ -102,7 +110,9 @@ def version(*, stack_moves=None, windows=None, decisions=None, reorders=None, us
     if targets:
         name += "+targets-1"
     if restless:
-        name += "+restless-1"
+        if restless is not True and (type(restless) is not int or restless not in (1, 2)):
+            raise ValueError("The restless rule has the forms 1 and 2")
+        name += f"+restless-{int(restless)}"
     return name
 
 
@@ -114,7 +124,8 @@ def _parsed(name):
         values[label] = int(value) if value.isdigit() else None
     found = (values["stack-moves"] or MANAGEMENT_LIMIT, values["windows"], values["decisions"])
     rules = (values["reorders"], values["useful-windows"] == 1)
-    touring, targeting, resting = values["tour"] == 1, values["targets"] == 1, values["restless"] == 1
+    touring, targeting = values["tour"] == 1, values["targets"] == 1
+    resting = values["restless"] if values["restless"] in (1, 2) else 0
     # Only the one spelling ``version`` gives is a name: the same guard never has two.
     if (base != VERSION or 0 in found or 0 in rules[:1] or version(
             stack_moves=found[0], windows=found[1], decisions=found[2], reorders=rules[0],
@@ -144,8 +155,18 @@ def targets(name):
 
 
 def restless(name):
-    """Whether a guard name has the restless rule (the module's description). Only the Python seats implement it."""
-    return name is not None and _parsed(name)[4]
+    """The form of the restless rule a guard name has (the module's description): 1 or 2, or 0 without the rule.
+    Only the Python seats implement it."""
+    return 0 if name is None else _parsed(name)[4]
+
+
+def _defenders(observation):
+    """Under the restless rule's second form: the seat's heroes standing in one of its own towns while an enemy hero
+    is in view, as a frozenset of handles; none while no enemy hero is."""
+    if not any(item.kind == HERO_OBJECT and item.owner == "opponent" for item in observation.objects):
+        return frozenset()
+    towns = frozenset(town.position for town in observation.towns)
+    return frozenset(hero.handle for hero in observation.heroes if hero.position in towns)
 
 
 def python_only(name):
@@ -692,6 +713,14 @@ class Tracker:
         self.epoch = 0
         self.action_epoch = None
 
+    def _restless_heroes(self, observation, movable):
+        """Under the restless rule: the heroes on the map with movement left that have not tried a move today, but for
+        the defenders its second form lets stay (``_defenders``)."""
+        if not self.restless:
+            return ()
+        staying = _defenders(observation) if self.restless == 2 else frozenset()
+        return tuple(subject for subject in movable if subject not in self.tried and subject not in staying)
+
     def _tour_step(self, frame):
         """The walk's next step at a decision (``_tour_key``), or None where the policy chooses."""
         offers, observation = frame.offers, frame.observation
@@ -793,7 +822,7 @@ class Tracker:
                 () if self.reorder_limit is None else
                 tuple(sorted(subject for subject, count in self.reorders.items() if count >= self.reorder_limit)),
                 self.useful_windows, self.tour, step, self.targets,
-                tuple(subject for subject in movable if subject not in self.tried) if self.restless else ())
+                self._restless_heroes(frame.observation, movable))
         if frame.kind == "submitted":
             self.action = frame.action
         elif frame.kind == "consumed":

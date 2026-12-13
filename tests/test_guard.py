@@ -496,7 +496,7 @@ def test_the_restless_rule_is_part_of_the_guards_name_and_only_python_seats_play
     assert not guard.restless(TARGETS) and not guard.restless(guard.VERSION) and not guard.restless(None)
     assert guard.python_only(guard.version(restless=True)) and not guard.python_only(guard.VERSION)
     assert guard.Tracker(RESTLESS).restless and not guard.Tracker(TARGETS).restless
-    for bad in (guard.VERSION + "+restless-0", guard.VERSION + "+restless-2", guard.VERSION + "+restless-1+targets-1"):
+    for bad in (guard.VERSION + "+restless-0", guard.VERSION + "+restless-3", guard.VERSION + "+restless-1+targets-1"):
         with pytest.raises(ValueError, match="Unsupported interaction guard"):
             guard.Tracker(bad)
     from heroes.model import native
@@ -550,3 +550,55 @@ def test_the_restless_rule_never_holds_a_seat_that_has_nowhere_to_send_a_hero_or
     seat.answer(_do("move_to", "hero-1", x=3, y=2))
     support = seat.decide_in(observation, offers)
     assert support.exhausted and support.restless_heroes == ("hero-2",) and support.permits(end, observation, offers)
+
+
+def _defended_map(enemy=True):
+    """A 5 by 5 map, all revealed: hero-1 in the own town at (1, 1), hero-2 at (3, 3), a resource pile at (4, 0) and,
+    with ``enemy``, an enemy hero in view at (4, 4)."""
+    tiles = tuple(c.Tile((x, y, 0), 2, 0, False, False) for y in range(5) for x in range(5))
+    objects = (c.ObjectView("object-2", (1, 1, 0), 98, 0, "self"), c.ObjectView("object-3", (4, 0, 0), 79, 0, "neutral"))
+    if enemy:
+        objects += (c.ObjectView("object-4", (4, 4, 0), 34, 2, "opponent"),)
+    heroes = (c.Hero("hero-1", (1, 1, 0), 1500, 1500, False), c.Hero("hero-2", (3, 3, 0), 1500, 1500, False))
+    observation = c.Observation((5, 5, 1), tiles, objects, (5000, 10, 10, 5, 5, 5, 5), heroes,
+                                (c.Town("town-0", (1, 1, 0)),), army_information=c.OWN_ARMY_INFORMATION,
+                                own_armies=(c.OwnArmy("hero-1", "hero", ()), c.OwnArmy("hero-2", "hero", ()),
+                                            c.OwnArmy("town-0", "town_garrison", ())))
+    return observation, c.Offers.from_observation(observation, schema=SCHEMA.action_schema)
+
+
+def test_the_restless_rule_has_a_second_form_named_by_its_number():
+    name = guard.version(restless=2)
+    assert name == guard.VERSION + "+restless-2" and guard.restless(name) == 2 and guard.python_only(name)
+    assert guard.version(restless=True) == guard.version(restless=1) == guard.VERSION + "+restless-1"
+    assert guard.restless(RESTLESS) == 1 and guard.restless(guard.VERSION) == 0 and guard.restless(None) == 0
+    assert guard.Tracker(name).restless == 2
+    with pytest.raises(ValueError, match="Unsupported interaction guard"):
+        guard.Tracker(guard.VERSION + "+restless-3")
+    for bad in (3, 1.0, "2"):
+        with pytest.raises(ValueError, match="forms 1 and 2"):
+            guard.version(restless=bad)
+    import argparse
+    from heroes.__main__ import _config
+    for form in (1, 2):
+        assert _config(argparse.Namespace(restless=form)).guard == guard.version(restless=form)
+
+
+def test_in_the_second_form_a_hero_may_hold_its_town_while_an_enemy_hero_is_in_view():
+    end = _do("end_turn")
+    threatened, threatened_offers = _defended_map(enemy=True)
+    quiet, quiet_offers = _defended_map(enemy=False)
+    seat = TownSeat(guard.version(restless=2))
+    # hero-1 stands in its town with an enemy hero in view and need not move; hero-2, in the field, must.
+    support = seat.decide_in(threatened, threatened_offers)
+    assert support.restless_heroes == ("hero-2",) and not support.permits(end, threatened, threatened_offers)
+    assert support.permits(_do("move_to", "hero-1", x=4, y=0), threatened, threatened_offers)  # it still may go
+    seat.answer(_do("move_to", "hero-2", x=4, y=0))
+    support = seat.decide_in(threatened, threatened_offers)
+    assert support.restless_heroes == () and support.permits(end, threatened, threatened_offers)
+    # With no enemy hero in view the defender must try a move as well.
+    support = seat.decide_in(quiet, quiet_offers)
+    assert support.restless_heroes == ("hero-1",) and not support.permits(end, quiet, quiet_offers)
+    # In the first form an enemy hero in view changes nothing.
+    support = TownSeat(guard.version(restless=1)).decide_in(threatened, threatened_offers)
+    assert support.restless_heroes == ("hero-1", "hero-2") and not support.permits(end, threatened, threatened_offers)

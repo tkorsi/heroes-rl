@@ -149,7 +149,7 @@ def _config(arguments):
     useful_windows = bool(getattr(arguments, "useful_windows", False))
     touring = bool(getattr(arguments, "tour", False))
     targeting = bool(getattr(arguments, "targets", False))
-    resting = bool(getattr(arguments, "restless", False))
+    resting = getattr(arguments, "restless", None) or 0
     if useful_windows or touring or targeting or resting or any(value is not None for value in budgets.values()):
         from .game import guard
         changes["guard"] = guard.version(**budgets, useful_windows=useful_windows, tour=touring, targets=targeting,
@@ -245,10 +245,11 @@ def main(argv=None):
                                  help="coarser moves: a hero may be sent only to a visible object other than the "
                                       "seat's own heroes or to the frontier of what is revealed "
                                       "(heroes.game.guard; Python seats only)")
-            command.add_argument("--restless", action="store_true",
+            command.add_argument("--restless", nargs="?", const=1, type=int, choices=(1, 2),
                                  help="no idle heroes: a seat may not end its turn while a hero on the map with "
-                                      "movement left has not tried a move today and has a permitted target "
-                                      "(heroes.game.guard; Python seats only)")
+                                      "movement left has not tried a move today and has a permitted target; "
+                                      "with 2, a hero in one of the seat's towns while an enemy hero is in view may "
+                                      "stay (heroes.game.guard; Python seats only)")
             command.add_argument("--games-per-minibatch", type=int,
                                  help="trajectories per optimizer step, 0 for every one of the batch (default 10): "
                                       "a step uses all loss windows of its games; a game gives one trajectory, "

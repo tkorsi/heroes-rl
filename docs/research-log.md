@@ -24161,3 +24161,138 @@ read at 14:04 when tourstand1-5's STb round 1 was collected (`analysis/exploit1_
   be run again from its beginning: an evaluation with its summary is kept, and a folder without one stops it.
 - It runs in place of targets1-1's benchmarks, which ended as it began, so the machine carries no more work than
   before.
+
+### 2026-12-13 — restless at play time, read: two primary measures harmed; the heroes work, and lose towns and fights (observed)
+
+**What ran.** `local.heroes.restplay` from `src-restplay` (`701f728`): TTa-2180-r from 13:50:43 to 14:07:06, then
+TTb-2180-r to 14:20:00, then the reading. Each played 236 games with no failed game, and both battle reports are
+valid. Both plans carry targets1-1's walk guard with `+restless-1`. The reading is `analysis/restplay/reading.txt`
+(`reading.json`); the described figures are `analysis/restplay/describe.py` (`described.txt`).
+
+**The registered reading** (map-sides with the rule only / without it only, two pairs, pairs pointing each way):
+
+| Measure | With / without | p | Pairs | By the rule |
+| --- | --- | --- | --- | --- |
+| At or above parity, day 14 (+) | 56/90 | 0.006 | 0/2 | harms |
+| At or above parity, day 28 (+) | 48/51 | 0.841 | 1/1 | neither |
+| Nullkiller won before day 14 (−) | 58/20 | < 0.001 | 2/0 | harms |
+| Took a Nullkiller town | 62/15 | < 0.001 | 2/0 | not primary |
+| Recruited anything | 125/22 | < 0.001 | 2/0 | not primary |
+| No hero at day 7 | 42/3 | < 0.001 | 2/0 | not primary |
+
+Neither policy won a game with the rule or without it. By the registered rule no line starts from this check alone,
+and its games are examined first (below).
+
+**Described** (236 games each):
+
+| Measure | TTa-2180 | TTa-2180-r | TTb-2180 | TTb-2180-r |
+| --- | --- | --- | --- | --- |
+| Losses / cutoffs | 213 / 23 | 211 / 25 | 210 / 26 | 221 / 15 |
+| Median last day | 45.5 | 40 | 45.5 | 40 |
+| Games with a mine visited (by day 14) | 25 (7) | 63 (13) | 39 (19) | 103 (51) |
+| Mine visits | 28 | 227 | 47 | 240 |
+| Piles and chests taken (games with one by day 7) | 686 (124) | 1,370 (203) | 527 (116) | 1,226 (195) |
+| Neutral battles (lost) | 290 (174) | 1,081 (730) | 215 (134) | 855 (519) |
+| Heroes lost | 1,122 | 1,833 | 1,028 | 1,379 |
+| Buildings | 1,565 | 1,888 | 1,433 | 2,013 |
+| Games with a dwelling built | 138 | 185 | 122 | 174 |
+| Took a Nullkiller town | 16 | 50 | 6 | 19 |
+| Median decisions | 574 | 643 | 530 | 600 |
+
+**The games examined** (`analysis/restplay/early_losses.py`, from the evaluations' traces; private).
+- *The towns left empty.* TTa lost 28 games before day 14 with the rule that it did not lose that early without it;
+  TTb 30.
+  - In 24 of TTa's 28 and 25 of TTb's 30, no hero of the seat ended its last move before the fall in the town.
+  - On the same map-sides without the rule, one had in 23 of 28 and 23 of 30.
+  - An enemy hero had been seen before the day of the fall in 26 of 28 and 25 of 30.
+- *The fights.* In the first week the heroes fought neutral stacks 239 times with the rule against 29 without it
+  for TTa (lost 111 against 10), and 221 against 40 for TTb (lost 104 against 15). Most heroes lost by day 7 fell
+  in a battle they had started.
+- *Reading.* The rule did what it was meant to: the heroes moved, took twice the piles and five to eight times the
+  mine visits, and the seats built and recruited more. Policies that never trained under it also sent their heroes
+  into neutral stacks they lost to, and away from towns that Nullkiller then took. Neither is a choice the rule
+  makes: the targets are the policy's.
+- *Under the first form a town is held only by a patrol.* A hero in its own town has to leave it every day, so to
+  hold it at day's end it must go out and come back.
+
+### 2026-12-13 — The restless rule's second form, with a defender; restplay2 and restless1-1 (registered before their first game); the queue amended
+
+**Why a line after a check that harmed.** restplay harmed two primary measures (entry above), and by its rule its
+games were examined before any line. The examination separates what the rule does from what the untrained policy
+chose under it.
+- The rule made the heroes act: twice the piles, five to eight times the mine visits, more buildings, dwellings and
+  recruits, and three times the Nullkiller towns taken.
+- The harms came from two choices the policy makes, not the rule. It sent heroes into neutral stacks they lost to,
+  about eight times as often in the first week, and away from the town that Nullkiller then took.
+- These policies never trained under the rule. Idling avoids both mistakes, and in training it was what they did
+  on nine days in ten. They have had no experience with which targets to choose or when to go home.
+- Training under the rule is how they can get it. Both seats of a self-play game are under it, so a seat that
+  leaves its town empty or loses its heroes to neutral stacks loses standing to a seat that does not. The policy
+  sees the stacks' size bands (`--stack-sizes`) and can send a hero home, since its own town is a target.
+- One thing training could hardly learn under the first form: to hold a town. A hero in its own town must leave it
+  every day, so the town is held at day's end only by going out and coming back. Hence the second form.
+
+**The second form** (`heroes/game/guard.py`, guard name suffix `+restless-2`, option `--restless 2`).
+- As the first, but a hero standing in one of the seat's own towns while an enemy hero is in view need not move.
+- The policy still chooses: such a hero may also leave. When no enemy hero is in view, every hero on the map with
+  movement left tries a move a day, a hero in a town included.
+- In restplay an enemy hero had been seen before the fall in 26 of TTa's 28 early losses and 25 of TTb's 30: a
+  hero at home could have held. Over the whole game, of the heroes targetcheck's seats left unmoved at a turn's end,
+  16,477 stood in the field and 7,628 in a town (`analysis/idle_heroes.py`, private; days 1 to 7: 66 and 97). The
+  second form keeps all of them moving while nothing threatens.
+- `--restless` alone is the first form, as before.
+
+**Tested.**
+- `tests/test_guard.py`: the second form's name and its refused spellings (`+restless-3`; `version` refuses any
+  form but 1 and 2); the command line's `--restless 2`; and on one map, with and without an enemy hero in view: the
+  hero in its town is held only without one, the hero in the field in both, and the first form holds both.
+- `tests/test_train.py`: the fake-engine training run, once with each form.
+- `tests/test_experiment_reports.py`: restless1-1's specification is targets1-1's but for the parents, the seed
+  base, `--restless 2` and the benchmark's guard and update.
+- `python -m pytest`: 287 passed in 322 s.
+
+**restplay2** (a check at play time, as restplay).
+- TTa-2180 and TTb-2180 play the fixed plan again with targets1-1's guard plus `+restless-2`, from the frozen
+  source `src-restplay2` (this commit). Labels `TTa-2180-d` and `TTb-2180-d`; folder `analysis/restplay2/`;
+  script `analysis/restplay2/run.sh`, written by `make_run.py` as restplay's.
+- The reading: `gates.py` over targets1-1's two evaluations at 2180, restplay's two and the two new ones, with
+  `--contrast defender=TTa-2180-d:TTa-2180-r,TTb-2180-d:TTb-2180-r` (the second form against the first) and
+  `--contrast restless2=TTa-2180-d:TTa-2180,TTb-2180-d:TTb-2180` (against no rule). big1's primary measures and
+  thresholds.
+- *What it decides.* Nothing about restless1-1, which starts by its own rule below unless restplay2 finds a game
+  that failed or a battle report that is not valid. It is the reference for restless1-1's reading: the second
+  form's immediate effect on the same policies before they trained under it.
+- *Expected.* In restplay the heroes were rarely at home when an enemy hero appeared, and the second form does not
+  touch the fights. At play time it may change little.
+
+**restless1-1** (`experiments/restless1-1.json`).
+- *Question.* Does training under the restless rule's second form make the walk with the targets rule stronger
+  against Nullkiller than the same training without it?
+- *Arms.* RTa and RTb: targets1-1's TTa and TTb at 2180 with `--restless 2`, everything else targets1's.
+- *Draws and control.* The job draws of targets1's next segment, targets1-2 (seed base 2026130584, offsets 0 and
+  200). targets1-2 is targets1-1 extended by twelve rounds (`stage.py extend`, from targets1-1's frozen source); its
+  TTa and TTb at 2192 are the controls.
+- *Benchmark.* At 2192, each arm under the guard it trained with: targets1's walk guard with `+restless-2` for
+  restless1-1.
+- *Checks after round 2.* Every update passes the readout, and the log's guard is targets1's with `+restless-2`.
+- *The reading at 2192,* once both stages' evaluations exist: `gates.py` over targets1-2's TTa-2192 and TTb-2192
+  and restless1-1's RTa-2192 and RTb-2192, with `--contrast restless=RTa-2192:TTa-2192,RTb-2192:TTb-2192`; big1's
+  primary measures, helps and harms.
+- *The rule.*
+  - A validity problem or a stopped follow-up ends the stage.
+  - A primary measure that helps, with none harmed: restless1 goes on, and the second form is added to the guard of
+    the walk lines' next segments.
+  - Otherwise restless1 goes on as the other lines do: the same harm at two consecutive readings stops it.
+- *Described.* RTa-2192 and RTb-2192 against restplay2's TTa-2180-d and TTb-2180-d (the same rule before training
+  under it), the first week's neutral battles and the towns lost with no hero home among them; in training, per
+  round: decided games, piles and chests, mine visits, neutral battles and their losses, heroes lost, and each
+  update's KL, against targets1-2's.
+
+**The queue, amended before either stage starts.**
+- exploit1-1's slot (training ends about 15:30): restless1-1, in place of kl2-2.
+- The next slot, the first of tourstand1-5's and threat1-3's to free (about 17:45): targets1-2, in place of
+  stkl1-1.
+- kl2-2 and stkl1-1 stay prepared and unchanged. They are placed, with tourstand1-6 and exploit1-2, once the
+  readings at 2180 are in (about 18:15).
+- *Why.* The instruction of 00:47 asks for large steps. kl2 and stkl1 change the update's step size, and kl2's
+  reading at 2144 moved no primary measure. The restless rule changes what the seat does on nine days in ten.
