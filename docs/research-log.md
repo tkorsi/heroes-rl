@@ -24361,3 +24361,17 @@ targets1-1's walk guard with `+restless-2`.
   - Two wins in 236 games are not evidence by the registered thresholds (p 0.5): they show it can happen.
 - These policies never trained under either form. Under both, the fights in the first week and the towns left
   empty remain what the examination of restplay found.
+
+### 2026-12-13 — exploit1-1 trained to 2180; restless1-1 started in its slot (observed)
+
+- *exploit1-1.* `local.heroes.exploit1-1` trained from 10:40:35 to 16:01:17: 12 rounds an arm, every round exit 0.
+  The training readout (`stages/exploit1-1/analysis/training_readout.txt`): every update passed, no problems, and
+  24 notes, one an update, all the walk guard's known one (the window memory's weight had no gradient). The
+  follow-up started the benchmark of XSa-2180 at 16:01, then XSb-2180. The reading at 2180 waits for tourstand1-5's
+  benchmark at 2180, its control.
+- *restless1-1.* `local.heroes.restless1-1wait` saw exploit1-1's training job end (`LAUNCHD-RUN-EXIT 0`) and started
+  `local.heroes.restless1-1` and its follow-up at 16:01:18: RTa's round 1, update 2181, seed 2026130585 (the seed
+  base 2026130584 + 1); RTb plays with the seed offset 200. Both arms' commands end with
+  `--tour --stack-moves 4 --targets --restless 2`. The registered checks follow after round 2.
+- At 16:02 the load average was 241, with big1-4, threat1-3, tourstand1-5 and restless1-1 training and XSa-2180's
+  benchmark playing.
