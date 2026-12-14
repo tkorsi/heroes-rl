@@ -25950,3 +25950,83 @@ engine and one actor sampled under the same load for `base` and `v3`; then each 
 by `base` and by `v3` in alternation, twice, 24 at once, with the digests compared game for game and the base
 compared with the recorded series; the factor is complete valid games an hour, new over base. A failure the base
 does not have, or one differing game, disqualifies a version. No training, no publication.
+
+### 2026-12-15 — The user widens the means ("anything"); tracked test edits committed; saved samples read again; the staged program registered
+
+**Tracked tests.** Asked whether the edits of `tests/test_guard.py` and `tests/test_train.py` go in with the port,
+the user answered "Commit those edits" (01:38 EET). Both files were run on the scripted engine first
+(`68 passed in 157.50s`) and committed as `ebd8422`. The new local test files and the benchmark tooling stay
+out of commits, as before.
+
+**The user's instruction of 01:40 EET, verbatim:** "do everything you can to get 10x you can rewrite vcmi, use
+better language use more advanced alogs, anything work at your own pace". The assistant's reading: the means are
+free, a rewrite of engine parts and another language included. Not changed by it: no engine run, profile or
+benchmark before the queue's last evaluation; no training, no publication, no paid resources; the comparison
+stays on the same maps, seeds, model, rules, limits and checks, and the game is not simplified.
+
+**Saved samples read again** (read-only; `claude-g10/results/prof-ns11e9`, 2026-11-26, one engine and one native
+actor of the standing configuration of that day, before the kept text and the five savings of this week, so the
+shares have moved since and only their order of size is used).
+
+| Engine, 3,396 active samples | share |
+| --- | ---: |
+| the seat's own thread (requests, the captures after them, messages) | 66.8% |
+| the network thread | 29.1% |
+| of it: captures for both seats after every pack | 22.3% |
+| the server's thread (the rules deciding a request) | 4.1% |
+| `CGameState::apply` | 3.5% |
+| `captureContextualLocked`, both threads | 56.3% |
+| `sendRequest`, nearly all of it waking the server's thread (`write` 7.6%, mutex wake 5.8%) | 13.3% |
+| writing JSON (`appendJson`) | 7.8% |
+| the policy socket, send and receive | 8.7% |
+| `operator new` and `free` | 13.2% |
+
+| Native actor, 2,115 active samples | share |
+| --- | ---: |
+| following frames (`seat_frame`; the guard's `Tracker::observe` 10.0% within) | 43.5% |
+| reading messages (`ingest_message`) | 18.5% |
+| the socket (`recvfrom` 7.5%, `sendto` 6.3%) | 13.8% |
+| choosing (`Walk::run`) | 13.3% |
+| the network's arithmetic (matrix products, convolution, gates, tanh and exp) | about 12% |
+
+**What follows from them.** VCMI's own rules are a small part of a game: the server's thread and the applying of
+packs are under a tenth of the engine's time, about 1.5 to 2 processor-seconds of the 36 a game takes. Nearly
+all the rest is what stands between the rules and the policy: captures, JSON written and read again, two sockets,
+threads waking each other, frames followed, the guard. Rewriting the rules in another language would save little
+of that; removing the layers saves most of it. The floor with the rules as they are is what one decision needs
+whatever the layers: the rules' own work, the guard, the walk and the network's arithmetic, by these shares 100
+to 150 microseconds, against 580 now on the standing line (61-62 thousand decisions a game).
+
+**Estimate, before any measurement.** With every exact step below taken: about 3 times on the standing line and
+about 5 on the walk line. Ten times on the standing line would need less than 58 microseconds a decision, under
+the floor above: not reachable without changing what is computed at a decision, which the conditions of the
+comparison exclude. The measurement decides; this is recorded so that the result can be held against it.
+
+**The staged program (registered).** Every stage keeps the game identical: its acceptance is the registered one,
+each line's 300 recorded games played again with equal digests game for game, and no failure the base lacks.
+Each stage is measured against `base` and against the stage before it, on its own switch where one process
+can carry both.
+
+1. *Measure what is built* (`v3`: native seats under every rule, five engine savings): check mode on real games,
+   samples of both processes, counters, the comparison. Unchanged from the entry before this one.
+2. *No socket and no JSON between engine and seat.* The engine runs inside the worker's process (the host of
+   `engine/NativeSession`, an earlier experiment that links here but was validated on Linux only, for one
+   learner against the built-in opponent) and hands each record to the seat directly; then the record's values
+   without its text. Expected from the shares above: a fifth of a game's time. Open questions that only real
+   games answer: the host on macOS inside Python, both seats in one host, and whether a second game in the same
+   process is the game a fresh process plays.
+3. *What the samples of stage 1 still show* in captures, frames and the guard, each saving exact, on a switch and
+   under the check mode, as the five so far.
+4. *The build*: whole-program and profile-guided optimisation of engine and plugin, the allocator. No arithmetic
+   option that reorders floating-point sums.
+5. *VCMI's request path*: three thread wake-ups for every request the rules decide.
+
+A step that would make games differ from the base's game for game (a reordered sum, arithmetic on the GPU) is not
+among these. If one is ever proposed it is registered first with its own acceptance, since equal digests could
+then no longer be the proof.
+
+**Noted for the reading at 2240.** walk2-3's arm RTb has one failed game (number 60129, day 167, update 2237):
+`protocol_error`, "Exchange encounter must bind the current native action and its visible participants". The
+update took its 100 games besides it (16 won by red, 18 by blue, 66 at the day limit); the segment's validity is
+read when its follow-up writes it. It is a failure of the baseline source (`37a529f`, Python seats), to be
+counted with the series' failures and looked for in the comparison's games.
