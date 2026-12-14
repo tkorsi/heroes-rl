@@ -25480,3 +25480,39 @@ Nullkiller by 2240.
 **Not placed.** fights2-2 (no primary measure moved at 2192; the restless line goes on in walk2 without the fights
 rules), targets1-4 (the restless rule joined the walk line), and as before tourstand1-6, exploit1-2, kl2-2 and
 stkl1-1.
+
+### 2026-12-14 — stand2 and walk2 started; their first round checked; the chain's script tracked
+
+**What ran.**
+- `stage.py extend` prepared stand2-1 (`--arms SGa SGb`) and walk2-1 from the registration's commit `37a529f`
+  (93 files each). The copied parent checkpoints have the registered file hashes, and the specs have the registered
+  parents, seeds, slots, windows, guards and runtime. `stage.py resume --dry` named each stage's two jobs.
+- Started at 11:51:24: `local.heroes.stand2-1` and `local.heroes.walk2-1` with their follow-ups, and the chain jobs
+  `local.heroes.stand2chain` (`line_chain.sh stand2 6 37a529f…`) and `local.heroes.walk2chain` (`line_chain.sh
+  walk2 3 37a529f…`). The stages are in `chain/active.txt` and the chain labels in `chain/active_jobs.txt`, so the
+  resume agent brings them back after a restart; the chain is safe to run again from its beginning.
+- The chain's script was written for this placement and first lived only in the private chain folder, where it was
+  tried against fake stage folders and a fake interpreter before it started. It is now tracked as
+  `tools/experiments/line_chain.sh`, identical to the running copy (sha256 `48ab3370…`), with
+  `tests/test_line_chain.py` (4 tests, passed): a segment that trained and passed its readout brings the next one
+  from the commit; a training job that ended otherwise, or a readout with a problem, ends the chain; the stop file
+  ends it before the next segment; run again, it prepares and starts only what does not exist. The running copy is
+  not edited while it runs.
+
+**The first round** (stand2's update 2169 and walk2's 2205; 100 games an arm):
+
+| Arm | failed | ended before day 365 | approximate KL | initial check, largest log-probability difference | seconds |
+| --- | --- | --- | --- | --- | --- |
+| SGa | 0 | 9 | 0.00047 | 8.6e-06 | 790.9 |
+| SGb | 0 | 17 | 0.00227 | 2.0e-05 | 1222.8 |
+| RTa | 0 | 57 | 0.00295 | 2.7e-05 | 703.4 |
+
+- RTb's games were collected at 12:20:10 and its update had not ended when this was read.
+- Each arm is within its parent's last twelve updates: games ended before the limit 9–15 (SGa), 12–26 (SGb) and
+  44–58 (RTa) an update; approximate KL 0.0002–0.0045. The initial check compares, before the weights change, the
+  learner's recomputed log-probabilities and values with those recorded in play on every game of the first step;
+  its limits are 0.02 and 0.002.
+- *Timing, described.* The lines share the machine (load average about 65). A round of both arms took about 19
+  minutes in stand2 and 16 in walk2. At that pace walk2-3 ends near 21:30 and stand2-3 near 23:30, so walk2 reaches
+  2240 before stand2 reaches 2204, and stand2 then has the machine to itself until 2240. This changes no reading or
+  rule: the decisive readings use the benchmarks at 2204 and 2240, whenever each is ready.
