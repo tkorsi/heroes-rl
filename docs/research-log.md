@@ -25084,3 +25084,60 @@ restless1 reading (`analysis/read-2192.sh restless1`, and `restless1d`, describe
   decided.
 - This qualifies the 2180 entry's finding. Across stages, more decided games go with larger updates. Within the
   restless line the updates fell by one to two orders of magnitude in twelve rounds.
+
+### 2026-12-14 — restless1 read at 2192: it helps parity at day 28 and harms Nullkiller's early wins; restless1 goes on; targets1-3 placed (observed; placement as registered)
+
+**What ran.** restless1-1's follow-up played RTa-2192 (03:10 to 03:30:18) and RTb-2192 (to 03:46:32), and
+targets1-2's played TTa-2192 (03:14 to 03:28:44) and TTb-2192 (to 03:40:42), on the fixed plan (seed 2026130201,
+236 games), each policy under the guard it trained with. No game failed, and the four battle reports passed every
+check. `analysis/read-2192.sh restless1` and `restless1d` (private) ran from `src-restless1-1`:
+`analysis/restless1-reading-2192.txt` and `restless1d-described-2192.txt`.
+
+**The benchmark at 2192:**
+
+| Policy | won | lost | cut off | parity d7 | parity d14 | parity d28 | NK won before d14 | took a NK town | recruited | no hero d7 | no hero d14 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TTa-2192 | 0 | 211 | 25 | 85 | 101 | 61 | 28 | 14 | 140 | 2 | 1 |
+| TTb-2192 | 0 | 216 | 20 | 82 | 102 | 57 | 21 | 4 | 133 | 2 | 10 |
+| RTa-2192 | 2 | 208 | 26 | 96 | 114 | 85 | 30 | 49 | 204 | 16 | 30 |
+| RTb-2192 | 0 | 209 | 27 | 87 | 90 | 61 | 37 | 9 | 170 | 14 | 13 |
+
+**restless1** (`--contrast restless=RTa-2192:TTa-2192,RTb-2192:TTb-2192`; map-sides with it only / without it only):
+
+| Measure | count | p | pairs |
+| --- | --- | --- | --- |
+| parity d14 | 62/61 | 1.000 | 1/1 |
+| parity d28 | 77/49 | 0.016 | 2/0: helps |
+| Nullkiller won before d14 | 36/18 | 0.020 | 2/0: harms |
+
+- Secondary: won 2/0 (p 0.500); took a Nullkiller town 56/16 and recruited anything 116/15 (p < 0.001, 2/0);
+  parity d7 65/49 (p 0.160); no hero at day 7 29/3 and at day 14 39/6 (p < 0.001, 2/0).
+- *Decision, as registered.* A measure helps, but one is harmed, so restless1 goes on as the other lines do. The
+  restless rule does not join the walk lines' guard. restless1-2 continues the line (started at 03:10). If
+  Nullkiller's early wins are harmed again at 2204, the line stops.
+- *Placement, as registered* (the 2180 entry). The reading harms a primary measure, so targets1-3 runs in
+  targets1-2's slot: targets1-2's arms trained on for 12 rounds (2193–2204), the control of restless1's reading at
+  2204. It is extended from this entry's commit.
+
+**Described: what training under the rule changed.** `--contrast trained=RTa-2192:TTa-2180-d,RTb-2192:TTb-2180-d`
+sets the policies trained under the rule against their parents playing under it untrained (restplay2). Both ran from
+`790a899`, under the same guard. For comparison, `trained=TTa-2192:TTa-2180,TTb-2192:TTb-2180` sets targets1-2's
+policies against their parents (`analysis/targets1t-described-2192.txt`, from `src-targets1-2`).
+
+| Measure | restless line, 12 updates | p | pairs | targets1-2, 12 updates | p | pairs |
+| --- | --- | --- | --- | --- | --- | --- |
+| parity d7 | 71/44 | 0.015 | 2/0 | 36/33 | 0.810 | 1/0 |
+| parity d14 | 93/64 | 0.025 | 1/1 | 56/55 | 1.000 | 1/1 |
+| parity d28 | 72/36 | 0.001 | 2/0 | 57/52 | 0.702 | 2/0 |
+| Nullkiller won before d14 | 37/40 | 0.820 | 0/2 | 27/21 | 0.471 | 2/0 |
+| no hero at day 7 | 24/38 | 0.098 | 0/2 | 3/6 | 0.508 | 0/2 |
+| won | 2/2 | 1.000 | 0/0 | 0/0 | - | 0/0 |
+
+- Of the two lines whose training alone was set against its parents on the benchmark, only the restless line's moved
+  a measure by these thresholds: parity at days 7 and 28 rose beyond what the rule did at play time. targets1-2's
+  twelve updates moved no measure, as their KL of about 0.0003 suggested. No earlier line was read this way.
+- At play time (restplay2) the rule had harmed parity at day 14 and Nullkiller's early wins. After training, parity
+  at day 14 is no longer harmed and parity at day 28 helps; Nullkiller's early wins are still harmed, and training
+  did not change them.
+- Limits: two readings of 236 games each, described, not registered as a decision. The restless line's seats are
+  left without a hero early far more often (no hero at day 7 and 14), likely where the remaining harm comes from.
