@@ -699,13 +699,27 @@ class NativeEnv(Env):
         return self.seat_of[player].producer
 
     def mechanics(self):
+        """As ``Env.mechanics``: each seat's ``heroes.mechanics.tally`` and the ``army_tally`` of its army actions."""
+        from types import SimpleNamespace
         from .. import mechanics
         from ..model import native
         module, tallies = native.module(), []
         for side in self.sides:
             log, seen, captured = module.event_log(side.producer)
             won = side.producer.day if side.producer.terminal == "win" else None
-            tallies.append(mechanics.tally(log, None if seen < 0 else seen, captured, won))
+            tally = mechanics.tally(log, None if seen < 0 else seen, captured, won)
+            try:
+                armies = []  # protocol.Producer.army_log's entries: an army action, then its result when there is one
+                for day, action, window, accepted, status in module.army_log(side.producer):
+                    entry = mechanics.army_entry(day, action, SimpleNamespace(window=window))
+                    if entry is not None:
+                        if accepted is not None:
+                            entry["accepted"], entry["status"] = accepted, status
+                        armies.append(entry)
+                tally.update(mechanics.army_tally(armies))
+            except Exception:  # the seat's payments read the tally above: the army's report never takes it away
+                pass
+            tallies.append(tally)
         return tuple(tallies)
 
     def reset(self, directory, episode, seed, game_map=None, players=(0, 1)):

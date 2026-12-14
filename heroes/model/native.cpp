@@ -5876,6 +5876,49 @@ PyObject *py_event_log(PyObject *, PyObject *object) {
 }
 
 
+// army_log(producer): the seat's army actions with what the engine made of them, for evaluation reports
+// (heroes/mechanics.py: army_entry reads each, army_tally counts them), as protocol.Producer.army_log keeps them:
+// [[day, Action, the window of the decision it answered, accepted, status]] for each recruit, split, merge and swap
+// it submitted at a decision that showed a window, in the order of its frames. ``accepted`` and ``status`` are its
+// result's, None while the engine sent none.
+PyObject *py_army_log(PyObject *, PyObject *object) {
+    if (Py_TYPE(object) != &ProducerType) { PyErr_SetString(PyExc_TypeError, "a Producer"); return nullptr; }
+    try {
+        prepare_guard();
+        const std::vector<NFrame> &frames = *((Producer *)object)->frames;
+        Ref out(PyList_New(0));
+        std::unordered_map<int32_t, Py_ssize_t> placed;  // a decision's frame -> the place of its action's entry
+        for (const NFrame &frame : frames) {
+            if (frame.decision_seq < 0) continue;
+            if (frame.kind == F_SUBMITTED && frame.action >= 0) {
+                const int32_t kind = field(frame.action, G.action_kind);
+                if (!str_is(kind, "recruit") && !str_is(kind, "split_stack") && !str_is(kind, "merge_stacks") && !str_is(kind, "swap_stacks"))
+                    continue;  // mechanics.ARMY_ACTIONS
+                const int32_t observation = frames[(size_t)frame.decision_seq].observation;
+                const int32_t window = observation < 0 ? -1 : field(observation, T.o_window);
+                if (window < 0 || V(window).kind != V_RECORD) continue;
+                Ref entry(Py_BuildValue("[lOOOO]", (long)frame.day, python_value(frame.action), python_value(window), Py_None, Py_None));
+                if (!entry.get() || PyList_Append(out.get(), entry.get())) throw Fail();
+                placed[frame.decision_seq] = PyList_GET_SIZE(out.get()) - 1;
+            } else if (frame.kind == F_RESULT && frame.result >= 0) {
+                const auto found = placed.find(frame.decision_seq);
+                if (found == placed.end()) continue;
+                PyObject *entry = PyList_GET_ITEM(out.get(), found->second);  // borrowed
+                PyObject *accepted = V(field(frame.result, G.result_accepted)).number ? Py_True : Py_False;
+                PyObject *status = python_value(field(frame.result, G.result_status));
+                Py_INCREF(accepted);
+                Py_INCREF(status);
+                if (PyList_SetItem(entry, 3, accepted) | PyList_SetItem(entry, 4, status)) throw Fail();  // each takes its reference
+            }
+        }
+        Py_INCREF(out.get());
+        return out.get();
+    } catch (Fail &) {
+        return nullptr;
+    }
+}
+
+
 struct MapFeatures { long summary; std::vector<float> cells; };
 
 struct Choice { int32_t action; double log_prob; };
@@ -6652,6 +6695,7 @@ PyMethodDef methods[] = {
     {"sample_frames", py_sample_frames, METH_O, "the frames actor.learner_samples reads, as (kind, seq, decision_seq, reason)"},
     {"decision_days", py_decision_days, METH_O, "decision_days(producer): {decision frame: its game day}"},
     {"event_log", py_event_log, METH_O, "event_log(producer): ([(day, event or action, town panel)], first day an opponent's town was seen or -1, [days a seen enemy town was first shown as own])"},
+    {"army_log", py_army_log, METH_O, "army_log(producer): [[day, army action, the window it was chosen in, accepted or None, status or None]]"},
     {"reset_values", py_reset_values, METH_NOARGS, "drop the values and nodes of the games so far, when nothing holds them"},
     {"loop", py_loop, METH_VARARGS, "the game loop of NativeEnv with native seats (see env.py)"},
     {"walk_times", py_walk_times, METH_O, "walk_times(producer): seconds following frames and walking (tests)"},
