@@ -16,4 +16,8 @@ bool appendMerged(std::string & out, const JsonNode & first, const JsonNode & se
 /// ``node`` as one line of JSON, appended to ``out`` as the policy socket writes it; false (``out`` unusable) for a
 /// float, which the writer leaves to VCMI.
 bool appendLine(std::string & out, const JsonNode & node);
+/// The object ``observation`` as appendMerged writes it alone, up to the value of its last member, which must be
+/// "window": every other member, then that member's name and colon. The window's JSON and a closing brace complete
+/// it. False (``out`` unusable) for a float, or when "window" is not the last member.
+bool appendBeforeWindow(std::string & out, const JsonNode & observation);
 }
