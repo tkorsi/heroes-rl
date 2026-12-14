@@ -25892,3 +25892,61 @@ before any publication of this branch.
 line) and 1.4 s (222 decisions, walk line) of wall time under the series' load, the engine's start included. A
 game's fixed cost is therefore about a second of some 36 processor-seconds: an engine kept alive between games
 could save three percent at most and is not pursued.
+
+### 2026-12-14 — Engine: an enemy hero's move a seat is told nothing of is no change for it (compiled, not run); capture counters; runtime `claude-games10x-v3`
+
+**Question.** A capture runs for both seats after every pack. While one seat moves a hero, each step is a
+`TryMoveHero` pack, and the waiting seat's capture reads all 1,296 tiles again to find its view unchanged. Can
+the waiting seat know, without reading, that such a step changed nothing it sees?
+
+**The argument, from the engine's source** (pinned VCMI, read today).
+- What the pack changes (`GameStatePackVisitor::visitTryMoveHero`): the hero's movement points and direction; a
+  boat boarded or left; the hero, and that boat, taken off the tile it stands on and put on another; the fog of
+  the mover's own team; the hero's bonus node when the terrain changes.
+- A hero and a boat each have one visitable and blocking tile (mask `VVV`, `VAV` in `config/objects`), so only
+  the two tiles the hero left and reached have their lists of objects changed.
+- Whom the client tells (`ApplyClientNetPackVisitor::visitTryMoveHero`), after the state changed and before
+  `packApplied`: `tileRevealed` goes to every interface that is not the mover's enemy; `heroMoved` goes to every
+  interface whose player has a hero or a town and sees the tile the hero left or the one it reached.
+- What a seat's observation is built from (`contextualObservation`, `readVisibleMap`): the map's size, the seat's
+  own heroes, towns, armies and resources, the tiles its team's fog shows with the objects listed on them that it
+  sees, and the open window.
+- So for a seat that has a hero or a town and was told of no move and of no tile within the pack: its fog is as
+  it was, both changed tiles are outside it, no tile it sees has another list or flag, and nothing of its own
+  changed. Its observation is the one before the pack.
+
+**Implemented** (commit `4620e1b`). The plugin now overrides `heroMoved`, `tileRevealed` and `tileHidden` only
+to note the pack within which it was told (nothing of them is forwarded to a policy, as before). In
+`packApplied`, a `TryMoveHero` that is the only pack since the last notification, within which the seat was
+told nothing, while it has a hero or a town, counts as a pack that changes no game state for this seat: the
+generation stays, the kept map stays, and the capture that follows is skipped by its signature like the one after
+an acknowledgement. `HEROES_UNSEEN_MOVES=0` counts every move as a change, as before. A capture between the
+pack's application and its notification still sees a change, since the seat cannot know yet what it will be told.
+
+**How it will be checked.** `HEROES_CAPTURE_CHECK=1` already builds the whole view at every skipped capture and
+fails the game when it differs; a failure right after such a move now says so ("a hero's move this player was
+not told of changed its view"). Acceptance on real games of both lines after the queue: no check fails, and the
+games have the digests the baseline gives.
+
+**Counters for the analysis** (same commit). With `HEROES_CAPTURE_COUNTS=FILE` each seat appends cumulative
+counts every 8,192 packs and at its end: packs notified, those that change nothing, unseen moves, those that
+keep the map, the types of those after which the map is read again, and how its captures went (skipped, window
+only, map kept or read, found equal by print or by building, recorded as a view). Without the variable nothing
+is counted or written. They are for choosing the next saving by evidence, with the profiles.
+
+**Built and frozen.** `prepare_vcmi.py --check` verifies the checkout; the build at lowest priority linked all
+targets without error. Runtime `~/Projects/Heroes-artifacts/runtime/claude-games10x-v3` was frozen at 23:40 EET:
+`vcmiclient` and `libvcmi.dylib` byte for byte the baseline's, every other program's code the baseline's, `config`
+and `Mods` equal, plugin `c0e04bd3…`. Not run.
+
+**Versions pinned for the comparison** (private storage, `games-10x/versions`): `base` (source `37a529f`, runtime
+`claude-nk-econ-v1`, what the running series use); `port` (source `4620e1b`, the baseline runtime: the native
+seats alone); `e3` (the baseline source with runtime v3: the engine alone); `v3` (source `4620e1b` with runtime
+v3: everything). The new tree differs from the baseline's in the seven files of the port only, and both trees'
+native modules are already built in the cache.
+
+**Order after the queue's end** (registered): the capture check on real games of both lines with `v3`; one
+engine and one actor sampled under the same load for `base` and `v3`; then each line's 300 recorded games played
+by `base` and by `v3` in alternation, twice, 24 at once, with the digests compared game for game and the base
+compared with the recorded series; the factor is complete valid games an hour, new over base. A failure the base
+does not have, or one differing game, disqualifies a version. No training, no publication.
