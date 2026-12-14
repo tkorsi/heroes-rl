@@ -25542,3 +25542,77 @@ stkl1-1.
 **State when this was written** (15:48): stand2-1 had ended ten of twelve rounds for SGa and nine for SGb, walk2-1
 ten for RTa and nine for RTb; every round ended with status 0. A round of both arms takes about 22 minutes in
 stand2 and 23 in walk2 while the lines share the machine (the first round's 19 and 16 minutes were not typical).
+
+### 2026-12-14 — Game generation ten times faster: the measure, where a game's processor time goes (saved data only), what follows for the goal, and the plan (registered before any change)
+
+**The question.** Can this machine produce complete games usable for training ten times faster than the current
+version does, with the same maps, seeds, model, rules, limits and checks and a comparable load, the game itself
+unchanged? Nothing was started, profiled or measured for this entry: it reads the journal, the running stages'
+logs and process records, and `sample` reports saved on 2026-11-30 and 2026-12-01.
+
+**The measure and its acceptance (before any change).**
+- *Unit:* games an hour that end with a trajectory the update can use (decided, or stopped at the day limit),
+  failed games counted separately and never as games.
+- *Baseline:* the code of commit `37a529f` (the running stages' source) on the runtime `claude-nk-econ-v1`, each
+  line with its own settings. The standing line: native seats, guard `reorders-2 + useful-windows`. The walk line:
+  Python seats, guard `stack-moves-4 + reorders-2 + useful-windows + tour + targets + restless-2`.
+- *Comparison:* the same list of games (engine seed, sampling seeds, learner seat and start of games in the arms'
+  logs), the same checkpoint, limits (365 days) and settings, the same number of games running at once, base and
+  new alternating in one sitting, on the machine in the same state. Per run: games, failures, days and decisions a
+  game, wall seconds, and the processor seconds of actor and engine a game and a decision.
+- *The same games:* each game's digest of what the update reads (both seats' decisions, log-probabilities, values,
+  rewards and arrays) must be the base's, but for the engine's known end-of-game race (one seat of a naturally
+  ended game; `tools/perf/README.md`). A change that alters a game is not a speed-up of that game.
+- *The factor* is new games an hour over base games an hour, from at least two alternating pairs; the goal is 10.
+  A failure in the new version that the base does not have disqualifies the run. The assistant starts none of
+  this: the commands are prepared for the user.
+
+**Where a game's processor time goes now** (existing records).
+- *The machine is the limit.* At 15:50 `top` showed no idle processor (about 80% user, 20% system; load 50–65).
+  The stages' process records over 12,599 s (13:40 minus 10:10 UTC) sum to 133,092 processor seconds, 10.6 of 16
+  cores; other programs of the user hold about 4 more. Games an hour are therefore processor seconds a game.
+
+| Arm | seats | actor, processor s | engine, processor s | trainer, processor s |
+| --- | --- | --- | --- | --- |
+| SGa | native | 15,461 | 16,715 | 1,493–3,303 an arm |
+| SGb | native | 13,945 | 14,744 | |
+| RTa | Python | 25,368 | 7,807 | |
+| RTb | Python | 22,674 | 7,339 | |
+
+- *A game.* About 36 processor seconds on either line. Standing: 61,000 decisions a game, actor 17.2 s and engine
+  18.6 s. Walk: 19,500 decisions a game, the Python actor about three quarters and the engine one quarter. Played
+  alone on 2026-12-01 a standing game cost 134–137 µs of actor and 178–185 µs of engine a decision; the 24 games
+  of a batch cost 1.9 times that for each (slower cores, and games crowding each other's memory).
+- *Wall time,* by regression over the arms' recorded games after the first round: 3.0–4.0 ms a decision, and on
+  the walk line 0.26–0.48 s a battle (13–24% of a game); R² 0.65–0.84. A game is on a processor a fifth of its
+  time.
+- *The engine* (`sample` of one engine among 24 games, 2026-12-01, 3,267 ms active): building and comparing this
+  player's observation is 67.5% (`captureContextualLocked`), 32.0% of it after every applied pack and the rest
+  with each action's result. Inside: `contextualObservation` 33.1%, reading the visible map 11.5%, writing JSON
+  text 11.2%, own-army details 10.0%, bonus queries 7.6%, memory release 7.2%, `memcmp` 6.4%, sending 4.8%.
+  The game itself is small: the server's handling of requests 5.1% and applying packs 5.0%. Engine start-up is
+  0.2–0.5 s a game.
+- *The native actor* (`sample` of the same batch and of a game alone): no single hot spot. Walking the choices and
+  the guard about a sixth, following frames (recorder, tracker, trees) a third, reading messages a seventh, the
+  network's arithmetic an eighth; allocation, hashing and string comparison lead the self times.
+- *Caveat.* Both samples are of the standard guard, before `reorders-2` and `useful-windows` changed the mix of
+  decisions, and none exists of the walk line. They rank costs; they do not measure today's games.
+
+**What follows for the goal.**
+- A tenfold game on the standing line is 3.6 processor seconds. What no exact change removes is about 2.8 s of
+  game logic and engine machinery (15% of the engine) and about 2 s of network arithmetic (an eighth of the
+  actor): 4.8 s. *Ten times is not expected from exact optimisation of this design on the standing line*; the
+  bound read from these samples is seven to eight times with everything else free, and a realistic part of it is
+  much less. The walk line's bound is similar: its engine does more per decision (battles) and its games are short.
+- The largest exact step is on the walk line: its Python seats are three quarters of its cost and a native seat
+  costs about a fifth of a Python seat a decision, so native seats alone promise about 2.4 times there.
+- The engine's observation work is next, on both lines: most decisions of the standing line open, close or select
+  something and apply no pack, yet every one rebuilds heroes, towns, armies, resources and the visible map.
+
+**The plan** (each step exact: the same games; each with tests on the scripted engine; real games only by the user).
+1. Native seats play the guard's tour, targets, restless, fights and towns rules (now Python only), shown equal to
+   the Python seats on scripted games and by a frame-level differential test. Started in a worktree of its own.
+2. The engine builds an observation's game-derived parts once per applied pack, not once per capture, with the
+   existing capture check extended to prove each reuse; then cheaper text for unchanged parts.
+3. The native actor's per-frame work, once the port has landed (the same file).
+4. A comparison tool that plays the same games with two versions under the same load and reports the measure.
