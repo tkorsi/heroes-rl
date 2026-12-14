@@ -284,7 +284,7 @@ def _do(kind, subject=None, **values):
     return c.Action(kind, subject, schema=SCHEMA.action_schema, **values)
 
 
-def test_the_tour_is_a_rule_of_the_guards_name_and_only_python_seats_play_it():
+def test_the_tour_is_a_rule_of_the_guards_name_and_both_kinds_of_seat_play_it():
     assert TOUR == guard.VERSION + "+reorders-2+useful-windows-1+tour-1"
     assert guard.tour(TOUR) and not guard.tour(guard.VERSION) and not guard.tour(None)
     assert guard.rules(TOUR) == (2, True) and guard.budgets(TOUR) == (32, None, None)
@@ -293,8 +293,13 @@ def test_the_tour_is_a_rule_of_the_guards_name_and_only_python_seats_play_it():
         with pytest.raises(ValueError, match="Unsupported interaction guard"):
             guard.Tracker(bad)
     from heroes.model import native
-    with pytest.raises(ValueError, match="tour rule"):
-        native.seat(None, None, None, 1, TOUR, False)
+    # The native seats' tracker is given the rule with the budgets: (stack moves, windows, decisions, reorders,
+    # useful windows, tour, targets, restless, fights, towns).
+    assert native.guard_settings(TOUR) == (32, -1, -1, 2, True, True, False, 0, 0, 0)
+    assert native.guard_settings(guard.VERSION) == (32, -1, -1, -1, False, False, False, 0, 0, 0)
+    assert native.guard_settings(None) is None
+    with pytest.raises(ValueError, match="Unsupported interaction guard"):
+        native.seat(None, None, None, 1, guard.VERSION + "+tour-2", False)
 
 
 def test_the_tour_walks_each_town_once_a_day_and_leaves_the_policy_what_the_windows_offer():
@@ -426,22 +431,20 @@ def _targets_map(boat=False):
     return observation, c.Offers.from_observation(observation, schema=SCHEMA.action_schema)
 
 
-def test_the_targets_rule_is_part_of_the_guards_name_and_only_python_seats_play_it():
+def test_the_targets_rule_is_part_of_the_guards_name_and_both_kinds_of_seat_play_it():
     assert TARGETS == guard.VERSION + "+reorders-2+useful-windows-1+tour-1+targets-1"
     assert guard.targets(TARGETS) and guard.tour(TARGETS) and guard.rules(TARGETS) == (2, True)
     assert guard.version(targets=True) == guard.VERSION + "+targets-1"
     assert guard.targets(guard.version(targets=True)) and not guard.tour(guard.version(targets=True))
     assert not guard.targets(TOUR) and not guard.targets(guard.VERSION) and not guard.targets(None)
-    assert guard.python_only(TARGETS) and guard.python_only(TOUR) and guard.python_only(guard.version(targets=True))
-    assert not guard.python_only(guard.VERSION) and not guard.python_only(None)
+    assert not hasattr(guard, "python_only")  # no rule is the Python seats' alone any more
     assert guard.Tracker(TARGETS).targets and not guard.Tracker(TOUR).targets
     for bad in (guard.VERSION + "+targets-0", guard.VERSION + "+targets-2", guard.VERSION + "+targets-1+tour-1"):
         with pytest.raises(ValueError, match="Unsupported interaction guard"):
             guard.Tracker(bad)
     from heroes.model import native
-    for name in (TARGETS, guard.version(targets=True)):
-        with pytest.raises(ValueError, match="targets rule"):
-            native.seat(None, None, None, 1, name, False)
+    assert native.guard_settings(TARGETS) == (32, -1, -1, 2, True, True, True, 0, 0, 0)
+    assert native.guard_settings(guard.version(targets=True)) == (32, -1, -1, -1, False, False, True, 0, 0, 0)
 
 
 def test_with_the_targets_rule_a_hero_goes_only_to_visible_objects_and_the_frontier():
@@ -489,21 +492,19 @@ def test_with_the_targets_rule_a_hero_in_a_boat_goes_to_the_frontier_of_the_wate
 RESTLESS = guard.version(reorders=2, useful_windows=True, tour=True, targets=True, restless=True)
 
 
-def test_the_restless_rule_is_part_of_the_guards_name_and_only_python_seats_play_it():
+def test_the_restless_rule_is_part_of_the_guards_name_and_both_kinds_of_seat_play_it():
     assert RESTLESS == guard.VERSION + "+reorders-2+useful-windows-1+tour-1+targets-1+restless-1"
     assert guard.restless(RESTLESS) and guard.targets(RESTLESS) and guard.tour(RESTLESS)
     assert guard.version(restless=True) == guard.VERSION + "+restless-1"
     assert guard.restless(guard.version(restless=True)) and not guard.targets(guard.version(restless=True))
     assert not guard.restless(TARGETS) and not guard.restless(guard.VERSION) and not guard.restless(None)
-    assert guard.python_only(guard.version(restless=True)) and not guard.python_only(guard.VERSION)
     assert guard.Tracker(RESTLESS).restless and not guard.Tracker(TARGETS).restless
     for bad in (guard.VERSION + "+restless-0", guard.VERSION + "+restless-3", guard.VERSION + "+restless-1+targets-1"):
         with pytest.raises(ValueError, match="Unsupported interaction guard"):
             guard.Tracker(bad)
     from heroes.model import native
-    for name in (RESTLESS, guard.version(restless=True)):
-        with pytest.raises(ValueError, match="restless rule"):
-            native.seat(None, None, None, 1, name, False)
+    assert native.guard_settings(RESTLESS) == (32, -1, -1, 2, True, True, True, 1, 0, 0)
+    assert native.guard_settings(guard.version(restless=True)) == (32, -1, -1, -1, False, False, False, 1, 0, 0)
 
 
 def test_with_the_restless_rule_a_seat_ends_its_turn_only_once_each_hero_tried_a_move_that_day():
@@ -570,7 +571,9 @@ def _defended_map(enemy=True):
 
 def test_the_restless_rule_has_a_second_form_named_by_its_number():
     name = guard.version(restless=2)
-    assert name == guard.VERSION + "+restless-2" and guard.restless(name) == 2 and guard.python_only(name)
+    assert name == guard.VERSION + "+restless-2" and guard.restless(name) == 2
+    from heroes.model import native
+    assert native.guard_settings(name) == (32, -1, -1, -1, False, False, False, 2, 0, 0)  # the form, for the native seats too
     assert guard.version(restless=True) == guard.version(restless=1) == guard.VERSION + "+restless-1"
     assert guard.restless(RESTLESS) == 1 and guard.restless(guard.VERSION) == 0 and guard.restless(None) == 0
     assert guard.Tracker(name).restless == 2
@@ -638,11 +641,11 @@ def _allowed(support, observation, offers, hero):
             if support.permits(_do("move_to", hero, x=x, y=y), observation, offers)}
 
 
-def test_the_fights_rule_is_part_of_the_guards_name_with_its_level_and_only_python_seats_play_it():
+def test_the_fights_rule_is_part_of_the_guards_name_with_its_level_and_both_kinds_of_seat_play_it():
     assert FIGHTS == guard.VERSION + "+reorders-2+useful-windows-1+tour-1+targets-1+restless-2+fights-8"
     assert guard.fights(FIGHTS) == 8 and guard.restless(FIGHTS) == 2 and guard.targets(FIGHTS)
     name = guard.version(fights=12)
-    assert name == guard.VERSION + "+fights-12" and guard.fights(name) == 12 and guard.python_only(name)
+    assert name == guard.VERSION + "+fights-12" and guard.fights(name) == 12
     assert not guard.targets(name) and not guard.restless(name)
     assert guard.fights(RESTLESS) == 0 and guard.fights(guard.VERSION) == 0 and guard.fights(None) == 0
     assert guard.Tracker(FIGHTS).fights == 8 and guard.Tracker(RESTLESS).fights == 0
@@ -654,9 +657,8 @@ def test_the_fights_rule_is_part_of_the_guards_name_with_its_level_and_only_pyth
         with pytest.raises(ValueError, match="threat level from 2 to 12"):
             guard.version(fights=bad)
     from heroes.model import native
-    for name in (FIGHTS, guard.version(fights=8)):
-        with pytest.raises(ValueError, match="fights rule"):
-            native.seat(None, None, None, 1, name, False)
+    assert native.guard_settings(FIGHTS) == (32, -1, -1, 2, True, True, True, 2, 8, 0)
+    assert native.guard_settings(guard.version(fights=8)) == (32, -1, -1, -1, False, False, False, 0, 8, 0)
     import argparse
     from heroes.__main__ import _config
     configured = _config(argparse.Namespace(fights=8))
@@ -711,12 +713,12 @@ def _towns_map():
     return observation, c.Offers.from_observation(observation, schema=SCHEMA.action_schema)
 
 
-def test_the_towns_rule_is_part_of_the_guards_name_with_its_level_and_only_python_seats_play_it():
+def test_the_towns_rule_is_part_of_the_guards_name_with_its_level_and_both_kinds_of_seat_play_it():
     assert TOWNS == FIGHTS + "+towns-8"
     assert guard.towns(TOWNS) == 8 and guard.fights(TOWNS) == 8 and guard.restless(TOWNS) == 2
     assert guard.towns(FIGHTS) == 0 and guard.towns(guard.VERSION) == 0 and guard.towns(None) == 0
     name = guard.version(towns=9)
-    assert name == guard.VERSION + "+towns-9" and guard.towns(name) == 9 and guard.python_only(name)
+    assert name == guard.VERSION + "+towns-9" and guard.towns(name) == 9
     assert guard.fights(name) == 0
     assert guard.Tracker(TOWNS).towns == 8 and guard.Tracker(FIGHTS).towns == 0
     for bad in (guard.VERSION + "+towns-1", guard.VERSION + "+towns-13", guard.VERSION + "+towns-8+fights-8"):
@@ -726,8 +728,8 @@ def test_the_towns_rule_is_part_of_the_guards_name_with_its_level_and_only_pytho
         with pytest.raises(ValueError, match="towns rule takes a threat level from 2 to 12"):
             guard.version(towns=bad)
     from heroes.model import native
-    with pytest.raises(ValueError, match="towns rule"):
-        native.seat(None, None, None, 1, name, False)
+    assert native.guard_settings(name) == (32, -1, -1, -1, False, False, False, 0, 0, 9)
+    assert native.guard_settings(TOWNS) == (32, -1, -1, 2, True, True, True, 2, 8, 8)
     import argparse
     from heroes.__main__ import _config
     configured = _config(argparse.Namespace(towns=8))
