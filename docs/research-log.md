@@ -25001,3 +25001,43 @@ and threat1-3's training jobs have ended.
 **restless1-2.** Its waiter (`local.heroes.restless1-2wait`) is started again, with this entry's commit for the
 extension and a condition that a restart cannot satisfy early: both arms' runs of round 12 (update 2192) exited
 with 0 in `job.log`, and the readout passed every update in `after.log`.
+
+### 2026-12-14 — fights2-1 started and passed its checks after round 2 (observed)
+
+**What ran.** fights2-1 started at 00:10:32, when threat1-3's training had ended (its waiter's condition), from
+`src-fights2-1` (`db1471a`) with seed base 2026130584. FWa's round 1 drew seed 2026130585 and FWb's 2026130785,
+the seeds of restless1-1's RTa and RTb in their round 1. FWb's round 2 ended at 02:00:33. A run took 1968–2761 s
+from its start to its update's end, while four other stages and threat1-3's benchmark shared the machine.
+
+**The checks after round 2,** as registered, passed:
+- *Readout.* The training readout, run by hand with the stage's settings over updates 2181–2182, passed every
+  update. Its four notes are the walk's known exception: the window memory's weight had no gradient. No game failed.
+- *Guard.* The records' guard is targets1's walk guard with `+restless-2+fights-8+towns-8`; it ends
+  `…+useful-windows-1+tour-1+targets-1+restless-2+fights-8+towns-8`.
+- *Runtime.* The driver's arguments, which every run shares, give `--vcmi` in `runtime/claude-nk-fights-v3`, and
+  the running engines were that folder's.
+- *Windows.* `spec.json` sets `HEROES_SEGMENT_WINDOWS=64`, and the trainers of FWa's rounds 1 and 3 ran with it
+  (their environment).
+
+**Described** (self-play in training, the readout's columns on the `nk-` starts; not a reading of strength). Round
+1 plays the same parents' weights on the same seeds as restless1-1's round 1, so its differences come from the
+fights and towns rules and from what they change later in each game. From round 2 the weights differ as well. Heroes
+lost and neutral battles are means per seat, "lost" the share of those battles the seat lost; a town seen or taken
+is the enemy's; the army is the seat's own at the start of day 28.
+
+| Arm | Round | Decided | Heroes lost | Neutral battles | Lost | Saw a town | Took a town | Army d28 | KL | Steps |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| RTa | 1 | 32.9% | 20.7 | 13.2 | 75.0% | 65.0% | 44.3% | 10454 | 0.0575 | 10 |
+| FWa | 1 | 61.4% | 12.7 | 6.1 | 32.2% | 86.4% | 61.4% | 12310 | 0.0314 | 10 |
+| RTb | 1 | 19.7% | 11.8 | 10.9 | 71.5% | 59.2% | 17.6% | 11399 | 0.0449 | 10 |
+| FWb | 1 | 20.8% | 9.1 | 7.1 | 37.0% | 87.5% | 29.9% | 12765 | 0.0526 | 10 |
+| RTa | 2 | 15.7% | 12.4 | 11.2 | 64.0% | 61.4% | 28.6% | 10502 | 0.0096 | 20 |
+| FWa | 2 | 32.9% | 9.7 | 6.5 | 26.8% | 87.9% | 50.7% | 12560 | 0.0111 | 20 |
+| RTb | 2 | 20.3% | 10.3 | 7.6 | 69.2% | 45.3% | 18.8% | 10738 | 0.0435 | 10 |
+| FWb | 2 | 12.5% | 7.9 | 7.5 | 34.9% | 85.9% | 15.6% | 11850 | 0.0179 | 10 |
+
+- In round 1 the two rules halved the neutral battles fought and cut the share lost from about three quarters to
+  about a third. Fewer heroes were lost; more seats saw and took the enemy's town; the armies at day 28 were larger.
+  FWa decided more games than RTa (61.4% against 32.9%); FWb about as many as RTb.
+- Two rounds of 70 games per arm on these starts show no trend. The rule is read on the benchmark at 2192; these
+  per-round figures are described, as registered.
