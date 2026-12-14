@@ -25796,3 +25796,47 @@ second runtime frozen from this commit, and its capture check on real games is t
 line's guard rules to native seats (a subagent's worktree, stopped unfinished, not reviewed, not merged); the
 runner for the comparison in private storage (`games-10x/run.sh`, never started); the read-only watcher for the
 end of the queue. Nothing was launched, profiled, benchmarked, pushed or merged; stand2-2 and walk2-2 train.
+
+### 2026-12-14 — stand2 and walk2 at their second readings (2180, 2192; 2216, 2228: described, as registered); third segments checked; second runtime frozen
+
+**Resumed** at 22:50 EET, after the usage limit reset; the series ran on by themselves meanwhile.
+
+**The series, read only.** Every training job ended with exit 0 and every update valid (the walk line's 24 notes
+a segment are the known one: under the walk no game reopens an empty window, so that weight has no gradient).
+stand2-2 trained to 2192 by 21:56:34 and walk2-2 to 2228 by 21:57:54; their chains started stand2-3 (21:56:35)
+and walk2-3 (21:58:35), after which walk2's chain ended as written, its last segment started. Checked against the
+segments before them: only the name, note, parents (each arm's own state at 2192 and 2228), seed base (twelve
+more: 2026130596 and 2026130632), the update evaluated (2204 and 2240) and paths differ; commit, settings,
+environment, pipeline and runtime are identical; both frozen sources verify. No stop file exists.
+
+**The benchmark so far** (236 games a policy on the fixed plan; described only: the registered contrasts between
+the lines are at 2204 and 2240). The reference is B5-2096-x: 1 win, 213 losses, at or above parity on 41, 40
+and 26 map-sides at days 7, 14 and 28, a Nullkiller win before day 14 on 50.
+
+| Policy | wins | losses | cut off | took a town | recruited | parity d7 | d14 | d28 | NK won before d14 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| SGa-2180 | 0 | 205 | 31 | 2 | 104 | 63 | 77 | 39 | 8 |
+| SGb-2180 | 0 | 210 | 26 | 4 | 114 | 62 | 79 | 41 | 23 |
+| SGa-2192 | 0 | 206 | 30 | 2 | 113 | 63 | 88 | 51 | 10 |
+| SGb-2192 | 0 | 210 | 26 | 10 | 116 | 74 | 80 | 43 | 20 |
+| RTa-2216 | 0 | 206 | 30 | 35 | 200 | 101 | 104 | 70 | 30 |
+| RTb-2216 | 0 | 202 | 34 | 7 | 175 | 82 | 95 | 56 | 40 |
+| RTa-2228 | 1 | 210 | 25 | 32 | 204 | 97 | 108 | 68 | 39 |
+| RTb-2228 | 0 | 210 | 26 | 18 | 177 | 87 | 90 | 52 | 35 |
+
+No policy won more than one game. No game failed. Between a line's two readings the measures moved by amounts
+that twelve updates have not been able to tell from chance before (the entry on restless1 at 2204), and nothing
+is concluded from them here; the lines are compared at equal training when stand2 reaches 2204 and at 2240.
+
+**Timing.** The segments took longer than estimated: 5 h 9 min for stand2-2 beside the walk line. With walk2-3
+ending near 02:50 and stand2 alone after it, the last benchmark is now expected about 12:30 EET on 2026-12-15
+(±1.5 h), not 11:00.
+
+**The second runtime**, frozen at 22:52 EET from commit 9ffca20 (all four savings):
+`~/Projects/Heroes-artifacts/runtime/claude-games10x-v2`. `vcmiclient` and `libvcmi.dylib` are again byte for
+byte the baseline's (`05b5d4a3…`, `02f098b2…`), the other programs have the baseline's code, `config` and `Mods`
+compare equal, and the plugin is `e96bb084…`. The comparison's new version is this one; `claude-games10x-v1`
+stays as the version with the first three savings only.
+
+**The port of the walk line's rules to native seats** was resumed in its worktree (the subagent that began it);
+it is unfinished and nothing of it is taken yet.
