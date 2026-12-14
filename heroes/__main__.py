@@ -243,26 +243,26 @@ def main(argv=None):
             command.add_argument("--tour", action="store_true",
                                  help="coarser actions: the guard walks each town's windows once a day and when a "
                                       "hero arrives, and the policy only answers what they offer, moves heroes and "
-                                      "ends its turn (heroes.game.guard; Python seats only)")
+                                      "ends its turn (heroes.game.guard)")
             command.add_argument("--targets", action="store_true",
                                  help="coarser moves: a hero may be sent only to a visible object other than the "
                                       "seat's own heroes or to the frontier of what is revealed "
-                                      "(heroes.game.guard; Python seats only)")
+                                      "(heroes.game.guard)")
             command.add_argument("--restless", nargs="?", const=1, type=int, choices=(1, 2),
                                  help="no idle heroes: a seat may not end its turn while a hero on the map with "
                                       "movement left has not tried a move today and has a permitted target; "
                                       "with 2, a hero in one of the seat's towns while an enemy hero is in view may "
-                                      "stay (heroes.game.guard; Python seats only)")
+                                      "stay (heroes.game.guard)")
             command.add_argument("--fights", type=int, choices=range(2, 13), metavar="LEVEL",
                                  help="no hopeless fights: a hero may not be moved onto a visible neutral stack whose "
                                       "threat level against it, as VCMI's popup names it (2 'very weak' to 12 "
                                       "'impossible'), is LEVEL or more, nor next to one; needs an engine that sends "
-                                      "each hero's levels (heroes.game.guard; Python seats only)")
+                                      "each hero's levels (heroes.game.guard)")
             command.add_argument("--towns", type=int, choices=range(2, 13), metavar="LEVEL",
                                  help="no hopeless sieges: a hero may not be moved onto a visible neutral town whose "
                                       "level against it, that of a neutral stack as strong as its garrison, is LEVEL "
                                       "or more; needs an engine that sends each hero's levels against neutral towns "
-                                      "(heroes.game.guard; Python seats only)")
+                                      "(heroes.game.guard)")
             command.add_argument("--games-per-minibatch", type=int,
                                  help="trajectories per optimizer step, 0 for every one of the batch (default 10): "
                                       "a step uses all loss windows of its games; a game gives one trajectory, "

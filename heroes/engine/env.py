@@ -677,11 +677,15 @@ class NativeEnv(Env):
 
     @staticmethod
     def usable(engine):
-        """Whether native seats can play this engine's games here (``HEROES_NATIVE_SEAT=0`` keeps the Python ones)."""
+        """Whether native seats play this engine's games here: where the extension can be had and the engine speaks
+        the interface it reads, under any guard. ``HEROES_PYTHON_SEATS=1`` keeps the Python seats, the reference
+        the native ones are held to, for training (``heroes.train``), matches (``tools/experiments/match.py``)
+        and the benchmark (``tools/perf/one_game.py``) alike; so does the older ``HEROES_NATIVE_SEAT=0``."""
         from ..game import contract
         from ..model import native
-        return (os.environ.get("HEROES_NATIVE_SEAT", "1") != "0" and native.module() is not None
-                and engine.interface == contract.EXPANDED_ENVIRONMENT
+        if os.environ.get("HEROES_PYTHON_SEATS", "0") not in ("", "0") or os.environ.get("HEROES_NATIVE_SEAT", "1") == "0":
+            return False
+        return (native.module() is not None and engine.interface == contract.EXPANDED_ENVIRONMENT
                 and engine.army_information == contract.OWN_ARMY_INFORMATION)
 
     def _producer(self, episode, player):
