@@ -227,13 +227,13 @@ def test_the_step_kl_stop_and_the_adam_update_limit_reach_the_update_and_the_log
         assert refused.value.code == 2
 
 
-def test_the_tour_rule_trains_on_python_seats_and_reaches_the_log(config):
+def test_the_tour_rule_trains_on_native_seats_and_reaches_the_log(config):
     mx = pytest.importorskip("mlx.core")
     if not mx.metal.is_available():
         pytest.skip("the MLX update needs an Apple GPU")
     from heroes.game import guard
-    # The MLX update by whole games would play on native seats; with the tour the Python seats play (native.seat
-    # refuses the rule, so a game played on them would fail).
+    # The MLX update by whole games plays on native seats, which play the tour as the Python seats do (where the
+    # native ones are not to be had, or with HEROES_PYTHON_SEATS=1, the Python seats play).
     main(["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--games-per-minibatch", "1",
           "--legacy", str(config.legacy), "--vcmi", str(config.vcmi), "--game-data", str(config.game_data),
           "--backend", "mlx", "--reorders", "2", "--useful-windows", "--tour", "--state", str(config.state)])
@@ -246,12 +246,12 @@ def test_the_tour_rule_trains_on_python_seats_and_reaches_the_log(config):
     assert any(record["event"] == "update" for record in records)
 
 
-def test_the_targets_rule_trains_on_python_seats_and_reaches_the_log(config):
+def test_the_targets_rule_trains_on_native_seats_and_reaches_the_log(config):
     mx = pytest.importorskip("mlx.core")
     if not mx.metal.is_available():
         pytest.skip("the MLX update needs an Apple GPU")
     from heroes.game import guard
-    # As the tour, the targets rule is played by the Python seats (native.seat refuses it).
+    # As the tour, the targets rule is played by the native seats.
     main(["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--games-per-minibatch", "1",
           "--legacy", str(config.legacy), "--vcmi", str(config.vcmi), "--game-data", str(config.game_data),
           "--backend", "mlx", "--reorders", "2", "--useful-windows", "--tour", "--targets",
@@ -264,12 +264,12 @@ def test_the_targets_rule_trains_on_python_seats_and_reaches_the_log(config):
 
 
 @pytest.mark.parametrize("option, form", [(["--restless"], 1), (["--restless", "2"], 2)])
-def test_the_restless_rule_trains_on_python_seats_and_reaches_the_log(config, option, form):
+def test_the_restless_rule_trains_on_native_seats_and_reaches_the_log(config, option, form):
     mx = pytest.importorskip("mlx.core")
     if not mx.metal.is_available():
         pytest.skip("the MLX update needs an Apple GPU")
     from heroes.game import guard
-    # As the tour and the targets rule, the restless rule is played by the Python seats (native.seat refuses it).
+    # As the tour and the targets rule, the restless rule is played by the native seats, in both its forms.
     main(["train", "2", "--fresh", "--games-per-update", "2", "--workers", "2", "--games-per-minibatch", "1",
           "--legacy", str(config.legacy), "--vcmi", str(config.vcmi), "--game-data", str(config.game_data),
           "--backend", "mlx", "--reorders", "2", "--useful-windows", "--tour", "--targets", *option,
