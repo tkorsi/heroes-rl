@@ -25041,3 +25041,46 @@ is the enemy's; the army is the seat's own at the start of day 28.
   FWa decided more games than RTa (61.4% against 32.9%); FWb about as many as RTb.
 - Two rounds of 70 games per arm on these starts show no trend. The rule is read on the benchmark at 2192; these
   per-round figures are described, as registered.
+
+### 2026-12-14 — restless1-1 and targets1-2 trained to 2192; their benchmarks started; restless1-2 started (observed)
+
+**restless1-1** ended its training at 03:10:06 with exit 0: 12 rounds of each arm (2181–2192), from its start at
+16:01:18 the day before, through its two restarts (17:15:04 with 64 windows a segment, 20:59:38 after the Metal
+abort).
+- The follow-up's training readout passed every update. Of its 28 notes, 24 are the walk's known exception (the
+  window memory's weight had no gradient) and one is RTb's failed game in update 2181, replaced by another draw.
+- Three note rounds played again: RTb's 2181 and RTa's 2182, whose updates had failed at 256 windows, and RTa's
+  2185, which the GPU aborted. In each, all 100 draws that both runs finished ended the same. The restarts did not
+  change the games the stage trained on.
+
+**targets1-2** ended its training at 03:14:12 with exit 0 (2181–2192, from 20:11:26). The readout passed every
+update. Of its 25 notes, 24 are the known exception; one is TTa's failed game in update 2185, replaced by another
+draw.
+
+**Benchmarks at 2192.** RTa-2192 started at 03:10 and TTa-2192 at 03:14, each to be followed by its arm b. The
+restless1 reading (`analysis/read-2192.sh restless1`, and `restless1d`, described) waits for all four.
+
+**restless1-2** was started at 03:10:35 by its waiter, whose condition held at 03:10:34: both arms' runs of round
+12 had exited with 0 and the readout had passed every update.
+- Source `src-restless1-2` from `db1471a` (the pipeline that starts a run the GPU failed again), seed base
+  2026130596. Its arms' checkpoints at 2192 are restless1-1's, byte for byte (SHA-256 `a5c9acc4…`, `5f5b3244…`).
+- RTa's round 1 (update 2193) drew seed 2026130597 and runs on `claude-nk-econ-v1` with `--tour --targets
+  --restless 2` and 64 windows a segment (the trainer's arguments and environment). The benchmark is at 2204 under
+  the walk guard with `+restless-2`.
+
+**Described** (the readouts; decided games on the `nk-` starts; not a reading of strength).
+
+| Stage | Arm | Decided, rounds 1–12 | KL, rounds 1–3 | KL, rounds 4–12 | Q, rounds 1–2 → 7–12 |
+| --- | --- | --- | --- | --- | --- |
+| restless1-1 | RTa | 15.7–40.5% (32.9, 15.7 … 32.9, 39.7) | 0.0575, 0.0096, 0.0098 | 0.0012–0.0089 | 1.106 → 1.144 |
+| restless1-1 | RTb | 5.5–20.3% (19.7, 20.3 … 5.5, 13.7) | 0.0449, 0.0435, 0.0134 | 0.0005–0.0111 | 1.175 → 1.150 |
+| targets1-2 | TTa | 0–1.5% | 0.00029–0.00037 | 0.00026–0.00038 | 1.112 → 1.093 |
+| targets1-2 | TTb | 0–1.4% | 0.00035–0.00048 | 0.00026–0.00039 | 1.110 → 1.147 |
+
+- Under the restless rule the updates shrank as the stage went on. The first ones (RTa's first, RTb's first two)
+  moved the policy 0.04–0.06 and were stopped at the KL target. RTa's last nine moved it 0.0012–0.0089 (median
+  0.0033) while RTa still decided 18–41% of its games on these starts; RTb's fell to 0.0007 and 0.0005 in rounds
+  11–12. targets1-2's updates moved the policy about 0.0003 every time, as targets1-1's had, with almost no game
+  decided.
+- This qualifies the 2180 entry's finding. Across stages, more decided games go with larger updates. Within the
+  restless line the updates fell by one to two orders of magnitude in twelve rounds.
