@@ -25840,3 +25840,55 @@ stays as the version with the first three savings only.
 
 **The port of the walk line's rules to native seats** was resumed in its worktree (the subagent that began it);
 it is unfinished and nothing of it is taken yet.
+
+### 2026-12-14 — Native seats play every guard rule: the port taken into the branch (scripted engine only; no real game yet)
+
+**Question.** The walk line's games are played by Python seats, because the native seats implemented none of the
+tour, targets, restless, fights and towns rules; its actor is about three quarters of a game's processor time
+(the entry on the feasibility of ten times). Can the native seats play those rules and give the same games?
+
+**Acceptance, registered before any real game.** (1) On the scripted engine the two kinds of seat give the same
+game under every rule, field by field, and the comparison fails when a rule is taken away. (2) On the real
+engine, after the queue: the walk line's 300 recorded games replayed by the baseline tree (Python seats) and by
+this tree (native seats) have the same digests, game for game; one game that differs disqualifies the port.
+
+**Implemented** (a subagent in its own worktree, reviewed by me line by line against `heroes/game/guard.py`):
+`304b1a5` the rules in `heroes/model/native.cpp` (the tracker's tour walk, the visitors of a town, restless
+heroes and their defenders, the tiles refused by the fights and towns rules, the targets and the frontier, the
+tour's verdict in the walk's permit check, a decision's hero threats read from the record) with `native.py` and
+`actor.py`; `97f8ca6` training and matches choose native seats under every guard, `HEROES_PYTHON_SEATS=1` keeps
+the Python seats, `guard.python_only` is gone; `d1a5588` native seats report their army actions for the log
+(`recruited_accepted`, `delivered_to_heroes`, `army_actions`), which the benchmark's gates read. Still on
+Python seats: a built-in or a frozen opponent, the Torch backend, an update not by whole games.
+
+**The review.** Read against the reference: the order of the tour's steps and its bookkeeping at consumption and
+at the result, the refusal of a step the engine did not accept, the walk's end at an accepted close, the limit
+of four walks a day; the defenders (an enemy hero in view, a hero on a town's tile); the hazards by the last
+object of a handle, the level compared with the hero's; the targets (objects of the hero's level but the own
+heroes' tiles, the frontier of land or of water, the map's size from the observation and the row width from the
+offers); the permit order (offers, then the tour, then the ways out, the budget, the repeat, restless at the end
+of a turn, movement). Values are interned in `native.cpp`, so the comparisons by value id it relies on are
+comparisons by content. Nothing was found to differ. Two theoretical differences the subagent named remain and
+give the same answers: the targets' memo is keyed by content and not by identity, and a hero threat's names are
+checked for ASCII white space only.
+
+**Tested** (scripted engine, lowest priority, beside the running series): the whole suite on this branch with
+the port, `353 passed in 485.16s`, none failed. Among them, local and uncommitted: eleven games identical between
+the two kinds of seat under the tour, the targets, both restless forms, fights, towns, the walk line's guard, that
+guard with fights and towns, and the guard without the tour; five games cut at a limit; about 12,500 decisions of
+random play where both guards answer alike on every candidate action and every hero's coordinates; nine mutations
+of the native guard, each of which the comparison catches.
+
+**Not tested.** No real game. The scripted world opens no hero or stack window and sends no real threat levels;
+those parts rest on the reading. Acceptance (2) waits for the end of the queue.
+
+**Tests and tooling stay out of commits** (the user's instruction of 2026-12-14). Held in the working tree and
+copied to private notes: the edits to `tests/test_guard.py` and `tests/test_train.py`, without which five of
+their tests assert the old behaviour and fail at this commit; two new local test files; the change of
+`tools/perf/one_game.py`. Whether the edits of the two tracked test files are committed is the user's decision
+before any publication of this branch.
+
+**A lever ruled out, from saved logs only.** The shortest recorded games took 1.3 s (357 decisions, standing
+line) and 1.4 s (222 decisions, walk line) of wall time under the series' load, the engine's start included. A
+game's fixed cost is therefore about a second of some 36 processor-seconds: an engine kept alive between games
+could save three percent at most and is not pursued.
