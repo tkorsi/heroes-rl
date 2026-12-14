@@ -25677,3 +25677,68 @@ by copying; nothing was run.
   training's games or the comparison says how it differs.
 - The goal stays ten; the entry above says why exact changes are not expected to reach it, and the measurement
   decides.
+
+### 2026-12-14 — Engine: three exact savings in the capture path, implemented and compiled; not yet run on a real game
+
+**Question.** The cost breakdown above puts two thirds of the engine's processor time in the capture of what a
+seat sees. Which of that work repeats something already known, so that it can be left out without changing one
+byte the actor receives? Three places were found by reading the code; no engine was started.
+
+**What a capture did, and what is changed** (`engine/ExplorerRL/`, the plugin only).
+1. *A capture at an unchanged game state builds only the window.* Opening or closing a window, choosing a stack
+   or a panel changes what the seat looks at and nothing in the game; three fifths of the standing line's
+   decisions are of this kind. The capture after such an action found another context than the capture before it
+   and built everything again: heroes, towns, armies, resources, all 1,296 tiles and every visible object, then
+   compared it with the latest view. Now, when the capture's name of the game state (the count of applied packs
+   that can change it, and the index of a pack applied but not yet notified) and the day are those of the capture
+   before, only the window is built (`captureAtSameState`, `contextualWindow`). A changed window makes a view as
+   before: the same records in the same order, the same JSON. The JSON of everything before the window is kept
+   from the latest view (`lastBaseText`, `appendBeforeWindow`) and not written again.
+2. *An owned army is kept as the JSON it was written as.* Every full capture copied each stack's entry into a new
+   list, sorted it, compared the lists and wrote them again. Now an army's text is kept under the keys the
+   per-stack entries already have (the stack object, its bonus tree version, slot, creature and count) and
+   `own_armies` is their concatenation in the order of the subjects (`ownArmyText`). Comparing two observations
+   compares these texts. A recorder that keeps messages, the teacher's recorder and a decision that repeats its
+   observation get the values as before (`ownArmiesAsText`, `armiesAsValues`).
+3. *A decision's hero threats are kept while the game state and the latest view's map stand* (`threatsText`,
+   keyed by the same name of the game state and a count of the maps the latest view has held). Only the walk
+   line asks for them (`--targets`); they were read again at each of its decisions.
+
+**Why each is exact** (by argument; the check below is what will test it).
+- The first leans on the assumption the existing skip already makes for the whole observation: an equal
+  signature means an unchanged game. It uses less of it (only for the part outside the window) but in more
+  captures, so a wrong name would live longer. Everything outside the window is read from the game state and from
+  handle tables that only grow; the window's own side effects (an invalidated subject, a superseded decision)
+  happen in the order they had. It is not taken when an action's read may have marked the kept observation.
+- The second reuses a text exactly when every per-stack entry would have been reused, and equal texts are equal
+  values (integers, booleans and strings only).
+- The third returns what the same reads of the same map and the same game state returned.
+
+**Switches and the check.** `HEROES_SAME_STATE_CAPTURE=0` and `HEROES_KEPT_TEXT=0` restore the former paths.
+`HEROES_CAPTURE_CHECK=1` now also, at every capture that took the first path, builds the observation in full and
+stops the game unless it equals the kept one, no record and no handle more was made, and the view's JSON equals
+the one written whole; builds every kept army anew without any kept entry and compares the texts; and reads the
+hero threats again at every decision that reused them.
+
+**Status.** Implemented. Compiled at the lowest priority (`ninja -j3 bin/AI/libExplorerRL.dylib`, 14 of 14
+steps, the one known deprecation warning); `tools/prepare_vcmi.py --check` verifies the checkout against the
+tracked sources. Not run: the build folder's plugin is in no frozen runtime, and the running series use
+`claude-nk-econ-v1` untouched. Not observed: that the bytes are the same, and how much time is saved; the profile
+of 2026-12-01 gives the functions concerned (`contextualObservation` 33%, of which `readVisibleMap` 11.5% and
+`ownArmyDetails` 10%; `appendJson` 11%) but not their split between captures at a changed and an unchanged state.
+Both wait for the capture check on real games and the comparison registered above, after the queue.
+
+**Limitations.** The Python tests play a scripted engine and never run this code. The in-process transport
+(`engine/NativeSession`, not used by training) receives kept text as strings, as it already receives a view's
+observation. The network thread's capture after every pack, for both seats (32% of the engine's time in that
+profile), is not touched by these three.
+
+**The comparison tool** (local, not committed) gained a test that plays the preserved baseline tree and this tree
+through `--source`, under each line's settings, to the same scripted games (2 passed): the harness can hold the
+two versions apart.
+
+**The series, read only.** stand2-1 ended at 16:47:28 EET (exit 0, every update passed; SGa and SGb at 2180); its
+chain started stand2-2 one second later. Checked against stand2-1: the specification differs in its name, note,
+parents (stand2-1's arms at 2180), seed base (2026130584, twelve more), the update evaluated (2192) and its
+paths; commit, settings, environment, pipeline and runtime are identical, and the frozen source verifies against
+its hashes. walk2-1 was in its last round at 17:01.

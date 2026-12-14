@@ -81,6 +81,19 @@ public:
 	uint64_t notifiedPacks = 0; ///< the pack index at the latest packApplied (stateMutex)
 	uint64_t stateGeneration = 0; ///< notified packs that may have changed the game state (stateMutex)
 	bool captureCheck = false; ///< HEROES_CAPTURE_CHECK=1: every skipped capture is built anyway and compared
+	/// A capture at the game state of the latest one builds only the window (captureAtSameState);
+	/// HEROES_SAME_STATE_CAPTURE=0 builds everything, as before.
+	bool sameStateCapture = true;
+	/// The player's own armies and a decision's hero threats are kept as the JSON text they were last written as
+	/// (OwnArmyText, ContextualState::threatsText); HEROES_KEPT_TEXT=0 builds and writes them every time, as before.
+	bool keptText = true;
+	bool ownArmiesAsText() const; ///< whether a policy capture's "own_armies" is kept text: never for a recorder
+	/// Stable game state and stateMutex held. ``observation``, built now, as JSON values throughout, for a record
+	/// that is not written as text where it is made: an "own_armies" kept as text becomes the list it is the JSON of.
+	void armiesAsValues(JsonNode & observation);
+	/// The game state's name, as a signature's generation holds it: the notified packs that may have changed it,
+	/// doubled, plus one while a pack waits for its notification, and then that pack's index (else 0). stateMutex held.
+	std::pair<uint64_t, uint64_t> stateName() const;
 	explorer_rl::CaptureSignature captureSignature(int day) const;
 	bool signatureMatches(const explorer_rl::CaptureSignature & last, int day) const; ///< captureSignature(day) == last, built for nothing
 	void checkSkippedCapture(int day);
@@ -263,7 +276,14 @@ private:
 	void captureContextualLocked(); ///< stable game state and stateMutex held
 	/// Stable game state and stateMutex held. Everything but the tiles and objects, which go to ``map``
 	/// unless ``mapRead`` says that readVisibleMap has filled it for this capture already.
-	JsonNode contextualObservation(explorer_rl::VisibleMap & map, bool mapRead = false);
+	/// With ``armiesAsText`` its "own_armies" is the JSON already written (a string the policy's writer copies).
+	JsonNode contextualObservation(explorer_rl::VisibleMap & map, bool mapRead = false, bool armiesAsText = false);
+	/// Stable game state and stateMutex held. An observation's "window", null in the map context, for the open hero
+	/// or town found among the player's own; a context whose subject is gone is invalidated here.
+	JsonNode contextualWindow(const CGHeroInstance * openHero, const CGTownInstance * openTown);
+	/// Stable game state and stateMutex held. The capture of a game state that the latest capture read already,
+	/// which only the context can show differently: true when it was made here, with ``signature`` kept as its own.
+	bool captureAtSameState(int day, explorer_rl::CaptureSignature & signature);
 	/// Stable game state and stateMutex held. The visible tiles and objects, taking the objects' handles.
 	void readVisibleMap(explorer_rl::VisibleMap & map);
 	/// Stable game state and stateMutex held, heroThreats or townThreats on. A decision record's "hero_threats".

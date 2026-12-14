@@ -141,6 +141,25 @@ bool explorer_rl_json::appendLine(std::string & out, const JsonNode & node)
 	return appendJson(out, node);
 }
 
+bool explorer_rl_json::appendBeforeWindow(std::string & out, const JsonNode & observation)
+{
+	if(observation.getType() != JsonNode::JsonType::DATA_STRUCT)
+		return false;
+	const auto & members = observation.Struct();
+	if(members.empty() || std::prev(members.end())->first != "window")
+		return false;
+	out += '{';
+	for(auto entry = members.begin(); std::next(entry) != members.end(); ++entry)
+	{
+		appendString(out, entry->first);
+		out += ':';
+		if(!appendJson(out, entry->second)) return false;
+		out += ',';
+	}
+	out += "\"window\":";
+	return true;
+}
+
 bool explorer_rl_json::appendMerged(std::string & out, const JsonNode & first, const JsonNode & second)
 {
 	if(first.getType() != JsonNode::JsonType::DATA_STRUCT || (second.getType() != JsonNode::JsonType::DATA_STRUCT && !second.isNull()))

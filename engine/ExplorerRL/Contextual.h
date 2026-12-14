@@ -58,6 +58,17 @@ struct OwnStackDetail
 	JsonNode item; ///< null until built
 };
 using OwnStackDetails = std::unordered_map<const void *, OwnStackDetail>; ///< by the stack's address
+/// One "own_armies" army as JSON text, kept for as long as its stacks are the ones it was written from: the same
+/// stack objects in the same slots with the same creatures, counts and bonus tree versions. Each entry of it is
+/// then the one OwnStackDetail keeps, so the army is written as it was.
+struct OwnArmyText
+{
+	std::vector<const void *> stacks; ///< the stacks' addresses, in slot order
+	std::vector<int64_t> numbers; ///< per stack: slot, bonus tree version (read before anything was built), creature, count
+	std::string subject, role;
+	std::string text; ///< empty until written
+};
+using OwnArmyTexts = std::unordered_map<int, OwnArmyText>; ///< by the army object's id
 /// A hero's movement limit with what VCMI computes it from: its bonus tree version (TurnInfo's own caches,
 /// the lowest creature speed among them, are keyed by it) and whether it stands in a boat.
 struct MovementLimit
@@ -112,6 +123,13 @@ struct ContextualState
 	JsonNode lastObservation; ///< of the latest view, without its tiles and objects
 	VisibleMap lastMap; ///< the tiles and objects of the latest view
 	OwnStackDetails ownStackDetails; ///< entries of the "own_armies" stacks seen last; a miss only builds one again
+	OwnArmyTexts ownArmyTexts; ///< the "own_armies" armies as last written; a miss only writes one again
+	uint64_t mapVersion = 0; ///< counts the maps lastMap has held
+	/// A decision's "hero_threats" as JSON, with the game state (ExplorerRL::stateName) and the map it was read
+	/// from: the next decision at that state with that map carries the same.
+	std::string threatsText;
+	std::pair<uint64_t, uint64_t> threatsState{0, 0};
+	uint64_t threatsMap = 0;
 	MovementLimits movementLimits; ///< heroes' movement limits as last computed (movementLimit)
 	/// The print of lastObservation while that was captured in the map context
 	/// and no action has run since (an action reads the latest view and may
@@ -127,6 +145,10 @@ struct ContextualState
 	/// Whether lastObservation was read through touchObservation since a capture last knew it as built; lastShape
 	/// is then its shape before that read. A capture needs to compare shapes only after such a read.
 	bool observationTouched = false;
+	/// lastObservation's JSON up to its window (explorer_rl_json::appendBeforeWindow), for as long as its members
+	/// outside "window" stand; empty when not written. A view of the same game state in another context is this
+	/// text and its window (ExplorerRL::captureAtSameState).
+	std::string lastBaseText;
 	int lastDay = 0;
 	std::string context = "map";
 	std::string subject;

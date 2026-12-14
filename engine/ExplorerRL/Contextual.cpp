@@ -134,6 +134,65 @@ JsonNode ownArmyDetails(const CArmedInstance & object, PlayerColor player, const
 	return result;
 }
 
+/// An "own_armies" army as ownArmyDetails gives it, as the JSON the policy's writer makes of it, written again only
+/// when a stack of it is not the one it was written from (see OwnArmyText). ``check`` also builds it anew, without
+/// any kept entry, and compares.
+const std::string & ownArmyText(const CArmedInstance & object, PlayerColor player, const std::string & subject, const char * role,
+	explorer_rl::OwnStackDetails & known, explorer_rl::OwnArmyTexts & texts, bool check)
+{
+	auto & kept = texts[object.id.getNum()];
+	// What ownArmyDetails keys each entry by, read before anything is built. An army it refuses is left to it.
+	thread_local std::vector<const void *> stacks;
+	thread_local std::vector<int64_t> numbers;
+	stacks.clear();
+	numbers.clear();
+	bool accepted = object.getOwner() == player;
+	for(const auto & [slot, stack] : object.Slots())
+	{
+		if(!slot.validSlot() || !stack || !stack->getCreature() || stack->getCount() <= 0
+			|| stack->getCount() > std::numeric_limits<int32_t>::max())
+		{
+			accepted = false;
+			break;
+		}
+		stacks.push_back(&*stack);
+		for(const int64_t value : {int64_t(slot.getNum()), int64_t(stack->getTreeVersion()),
+			int64_t(stack->getCreatureID().getNum()), int64_t(stack->getCount())})
+			numbers.push_back(value);
+	}
+	if(!accepted || kept.text.empty() || kept.subject != subject || kept.role != role || kept.stacks != stacks || kept.numbers != numbers)
+	{
+		kept.text.clear(); // nothing of an older text survives a failure below
+		const auto army = ownArmyDetails(object, player, subject, role, known);
+		if(!explorer_rl_json::appendLine(kept.text, army))
+		{
+			kept.text.clear();
+			throw std::runtime_error("An owned army holds a value the policy's JSON cannot carry");
+		}
+		kept.subject = subject;
+		kept.role = role;
+		kept.stacks = stacks;
+		kept.numbers = numbers;
+	}
+	if(check)
+	{
+		JsonNode fresh;
+		fresh["subject"].String() = subject;
+		fresh["role"].String() = role;
+		fresh["slots"].Vector();
+		for(const auto & [slot, stack] : object.Slots())
+			fresh["slots"].Vector().push_back(ownStackDetail(slot, *stack));
+		std::sort(fresh["slots"].Vector().begin(), fresh["slots"].Vector().end(), [](const JsonNode & first, const JsonNode & second)
+		{
+			return first["slot"].Integer() < second["slot"].Integer();
+		});
+		std::string text;
+		if(!explorer_rl_json::appendLine(text, fresh) || text != kept.text)
+			throw std::runtime_error("Capture check: a kept own army differs from the one built now");
+	}
+	return kept.text;
+}
+
 void fields(const JsonNode & value, const std::set<std::string> & allowed, const std::set<std::string> & required)
 {
 	if(!value.isStruct())
@@ -503,7 +562,38 @@ std::optional<explorer_rl::ViewPrint> ExplorerRL::mapViewPrint(explorer_rl::Visi
 	return print;
 }
 
-JsonNode ExplorerRL::contextualObservation(explorer_rl::VisibleMap & map, bool mapRead)
+bool ExplorerRL::ownArmiesAsText() const
+{
+	return keptText && ownArmyInformation && !explorer_rl::ContextualEvidence::recordsMessages();
+}
+
+void ExplorerRL::armiesAsValues(JsonNode & observation)
+{
+	if(!std::as_const(observation)["own_armies"].isString())
+		return;
+	JsonNode armies;
+	armies.Vector();
+	for(const auto * hero : callback->getHeroesInfo())
+		if(hero->getOwner() == playerID)
+			armies.Vector().push_back(ownArmyDetails(*hero, playerID, contextState.handle(hero->id.getNum()), "hero", contextState.ownStackDetails));
+	for(const auto * town : callback->getTownsInfo())
+		if(town->getOwner() == playerID)
+			armies.Vector().push_back(ownArmyDetails(*town, playerID, contextState.handle(town->id.getNum()), "town_garrison", contextState.ownStackDetails));
+	std::sort(armies.Vector().begin(), armies.Vector().end(), [](const JsonNode & first, const JsonNode & second)
+	{
+		return first["subject"].String() < second["subject"].String();
+	});
+	observation["own_armies"] = std::move(armies);
+}
+
+std::pair<uint64_t, uint64_t> ExplorerRL::stateName() const
+{
+	const auto position = experimentPackPosition();
+	const bool unnotified = position.index != notifiedPacks;
+	return {stateGeneration * 2 + (unnotified ? 1 : 0), unnotified ? position.index : 0};
+}
+
+JsonNode ExplorerRL::contextualObservation(explorer_rl::VisibleMap & map, bool mapRead, bool armiesAsText)
 {
 	// Caller holds a stable engine view and stateMutex. Historical observations
 	// still require opened windows for armies; only the explicit owned-army
@@ -517,12 +607,18 @@ JsonNode ExplorerRL::contextualObservation(explorer_rl::VisibleMap & map, bool m
 	observation["size"] = coordinates(size);
 	for(const char * key : {"resources", "heroes", "towns"})
 		observation[key].Vector();
-	observation["window"] = JsonNode();
+	armiesAsText = armiesAsText && ownArmyInformation;
 	if(ownArmyInformation)
 	{
 		observation["army_information"].String() = explorer_rl::ContextualEvidence::OWN_ARMY_INFORMATION;
-		observation["own_armies"].Vector();
+		if(!armiesAsText)
+			observation["own_armies"].Vector();
 	}
+	// As text, each army is its kept JSON (ownArmyText) and "own_armies" their list in the order of their subjects,
+	// as the list of values is sorted: the JSON a writer makes of that list, without building it.
+	std::vector<std::pair<std::string, const std::string *>> armyTexts;
+	if(armiesAsText && contextState.ownArmyTexts.size() > 256)
+		contextState.ownArmyTexts.clear(); // armies that no longer exist; never while a capture holds their texts
 	const CGHeroInstance * openHero = nullptr;
 	const CGTownInstance * openTown = nullptr;
 	for(const auto * hero : callback->getHeroesInfo())
@@ -537,7 +633,10 @@ JsonNode ExplorerRL::contextualObservation(explorer_rl::VisibleMap & map, bool m
 		item["movement_max"].Integer() = movementLimit(*hero);
 		if(armyManagement) item["in_garrison"].Bool() = hero->isGarrisoned();
 		observation["heroes"].Vector().push_back(std::move(item));
-		if(ownArmyInformation)
+		if(armiesAsText)
+			armyTexts.emplace_back(handle, &ownArmyText(*hero, playerID, handle, "hero", contextState.ownStackDetails,
+				contextState.ownArmyTexts, captureCheck));
+		else if(ownArmyInformation)
 			observation["own_armies"].Vector().push_back(ownArmyDetails(*hero, playerID, handle, "hero", contextState.ownStackDetails));
 		if(contextState.context == "hero" && contextState.subject == handle)
 			openHero = hero;
@@ -553,12 +652,29 @@ JsonNode ExplorerRL::contextualObservation(explorer_rl::VisibleMap & map, bool m
 		observation["towns"].Vector().push_back(std::move(item));
 		// A garrison hero was already emitted with the owned heroes. Reading
 		// the town itself, rather than getUpperArmy(), avoids duplicating it.
-		if(ownArmyInformation)
+		if(armiesAsText)
+			armyTexts.emplace_back(handle, &ownArmyText(*town, playerID, handle, "town_garrison", contextState.ownStackDetails,
+				contextState.ownArmyTexts, captureCheck));
+		else if(ownArmyInformation)
 			observation["own_armies"].Vector().push_back(ownArmyDetails(*town, playerID, handle, "town_garrison", contextState.ownStackDetails));
 		if(contextState.context == "town" && contextState.subject == handle)
 			openTown = town;
 	}
-	if(ownArmyInformation)
+	if(armiesAsText)
+	{
+		std::sort(armyTexts.begin(), armyTexts.end(), [](const auto & first, const auto & second) { return first.first < second.first; });
+		std::string text(explorer_rl_json::RAW_JSON_MARK);
+		text += '[';
+		for(size_t index = 0; index < armyTexts.size(); ++index)
+		{
+			if(index)
+				text += ',';
+			text += *armyTexts[index].second;
+		}
+		text += ']';
+		observation["own_armies"].String() = std::move(text);
+	}
+	else if(ownArmyInformation)
 		std::sort(observation["own_armies"].Vector().begin(), observation["own_armies"].Vector().end(), [](const JsonNode & first, const JsonNode & second)
 		{
 			return first["subject"].String() < second["subject"].String();
@@ -567,6 +683,15 @@ JsonNode ExplorerRL::contextualObservation(explorer_rl::VisibleMap & map, bool m
 		observation["resources"].Vector().emplace_back(callback->getResourceAmount(GameResID(resource)));
 	if(!mapRead)
 		readVisibleMap(map);
+	observation["window"] = contextualWindow(openHero, openTown);
+	return observation;
+}
+
+JsonNode ExplorerRL::contextualWindow(const CGHeroInstance * openHero, const CGTownInstance * openTown)
+{
+	// An observation's "window", null in the map context: everything of a view that the context decides. The rest
+	// of an observation is read from the game state alone (see captureAtSameState). Caller holds a stable engine
+	// view and stateMutex, and has found the open hero or town among the player's own, as contextualObservation does.
 	const bool dialogModal = adventureDialogs && contextState.context == "dialog";
 	const bool capabilityModal = expandedInterface && contextState.context == "capability";
 	const bool armyModal = armyManagement && (contextState.context == "exchange" || contextState.context == "stack");
@@ -584,6 +709,7 @@ JsonNode ExplorerRL::contextualObservation(explorer_rl::VisibleMap & map, bool m
 		record["reason"].String() = "subject_unavailable";
 		contextState.records.push_back(std::move(record));
 	}
+	JsonNode shown; // null without a window
 	if(openHero || openTown || armyModal || dialogModal || capabilityModal)
 	{
 		JsonNode window;
@@ -635,16 +761,16 @@ JsonNode ExplorerRL::contextualObservation(explorer_rl::VisibleMap & map, bool m
 			window["stack_panel"] = contextState.context == "stack" ? stackPanel() : JsonNode();
 		}
 		if(adventureDialogs) window["dialog_panel"] = dialogModal ? adventureDialogPanel() : JsonNode();
-		observation["window"] = std::move(window);
+		shown = std::move(window);
 	}
-	if(expandedInterface && !observation["window"].isNull())
+	if(expandedInterface && !shown.isNull())
 	{
-		observation["window"]["capability_controls"] = capabilityControls();
-		observation["window"]["capability_panel"] = capabilityModal ? capabilityPanel() : JsonNode();
+		shown["capability_controls"] = capabilityControls();
+		shown["capability_panel"] = capabilityModal ? capabilityPanel() : JsonNode();
 		if(capabilityModal && contextState.panel == "spellbook")
-			observation["window"]["mana"].Integer() = callback->getHero(ObjectInstanceID(contextState.subjects.at(contextState.subject)))->mana;
+			shown["mana"].Integer() = callback->getHero(ObjectInstanceID(contextState.subjects.at(contextState.subject)))->mana;
 	}
-	return observation;
+	return shown;
 }
 
 JsonNode ExplorerRL::teacherObservation()
@@ -805,7 +931,7 @@ void ExplorerRL::checkSkippedCapture(int day)
 	const bool mapRead = contextState.context == "map";
 	if(mapRead)
 		mapViewPrint(map);
-	const auto observation = contextualObservation(map, mapRead);
+	const auto observation = contextualObservation(map, mapRead, ownArmiesAsText());
 	if(contextState.records.size() != records || contextState.lastObservation.isNull() || !(map == contextState.lastMap)
 		|| observation != contextState.lastObservation || day != contextState.lastDay)
 		throw std::runtime_error("A skipped capture would have found a changed view");
@@ -819,6 +945,111 @@ JsonNode & explorer_rl::touchObservation(explorer_rl::ContextualState & state)
 		state.observationTouched = true;
 	}
 	return state.lastObservation;
+}
+
+bool ExplorerRL::captureAtSameState(int day, explorer_rl::CaptureSignature & signature)
+{
+	// A signature's generation names the game state: the packs applied that can change it and, while one waits for
+	// its notification, that pack's index (captureSignature). With the generation of the latest capture, on its
+	// day, the game state is the one that capture read. Everything of an observation outside "window" is read from
+	// the game state and from routing tables that only grow, and so are the tiles and objects: they are what that
+	// capture left in lastObservation and lastMap. Only the window is built, then, and a view, when the window
+	// differs, is the latest one with this window. An observation that an action's read may have marked is left
+	// to the capture that builds everything, as before.
+	auto & state = contextState;
+	if(!sameStateCapture || !state.lastSignature || state.lastObservation.isNull() || day != state.lastDay)
+		return false;
+	const auto & last = *state.lastSignature;
+	if(last.generation != signature.generation)
+		return false;
+	if((signature.generation & 1) && (last.sizes.empty() || signature.sizes.empty() || last.sizes.front() != signature.sizes.front()))
+		return false;
+	if(state.observationTouched && !(state.lastShape && shapeOf(state.lastObservation) == *state.lastShape))
+		return false;
+	// The open subject as contextualObservation finds it among the player's own, their handles taken in its order.
+	const CGHeroInstance * openHero = nullptr;
+	const CGTownInstance * openTown = nullptr;
+	for(const auto * hero : callback->getHeroesInfo())
+		if(hero->getOwner() == playerID && state.handle(hero->id.getNum()) == state.subject && state.context == "hero")
+			openHero = hero;
+	for(const auto * town : callback->getTownsInfo())
+		if(town->getOwner() == playerID && state.handle(town->id.getNum()) == state.subject && state.context == "town")
+			openTown = town;
+	auto window = contextualWindow(openHero, openTown);
+	const bool changed = window != std::as_const(state.lastObservation)["window"];
+	if(changed)
+	{
+		if(!state.executing)
+			state.supersede(day, "visible_state_changed");
+		// No hero is lost: the heroes are those of the latest view. Its map is this view's too, written as a view
+		// with an unchanged map carries it.
+		auto record = state.record("view", day);
+		JsonNode mapFields;
+		if(repeatedMap)
+			writeVisibleMap(mapFields, state.lastMap, state);
+		JsonNode & shown = state.lastObservation["window"];
+		shown = std::move(window);
+		std::string written(explorer_rl_json::RAW_JSON_MARK);
+		bool raw = !explorer_rl::ContextualEvidence::recordsMessages();
+		if(raw && mapFields.isNull())
+		{
+			// The latest view's JSON up to its window, written once for as long as that part stands.
+			if(state.lastBaseText.empty() && !explorer_rl_json::appendBeforeWindow(state.lastBaseText, std::as_const(state.lastObservation)))
+			{
+				state.lastBaseText.clear();
+				raw = explorer_rl_json::appendMerged(written, std::as_const(state.lastObservation), mapFields);
+			}
+			else
+			{
+				written += state.lastBaseText;
+				raw = explorer_rl_json::appendLine(written, std::as_const(shown));
+				written += '}';
+			}
+		}
+		else if(raw)
+			raw = explorer_rl_json::appendMerged(written, std::as_const(state.lastObservation), mapFields);
+		if(raw)
+			record["observation"].String() = std::move(written);
+		else
+		{
+			record["observation"] = std::as_const(state.lastObservation);
+			armiesAsValues(record["observation"]);
+			if(mapFields.getType() == JsonNode::JsonType::DATA_STRUCT)
+				for(auto & [key, value] : mapFields.Struct())
+					record["observation"][key] = std::move(value);
+		}
+		state.records.push_back(std::move(record));
+		state.lastShape.reset();
+		// A print is of a view captured in the map context after a comparison in full: the next one makes it again.
+		state.lastPrint.reset();
+	}
+	// As the capture that builds everything leaves them: known as built, with this capture's signature. A print
+	// that stood still stands: the view is the one it was made of, and no action has run.
+	state.lastSignature = std::move(signature);
+	state.observationTouched = false;
+	if(captureCheck)
+	{
+		// Built in full, as a capture without this path builds it: the same map and observation, no record more,
+		// no handle that this path had not taken, and the same JSON for a view.
+		const auto count = state.records.size();
+		const auto handles = state.handles.size();
+		explorer_rl::VisibleMap map;
+		const auto full = contextualObservation(map, false, ownArmiesAsText());
+		if(state.records.size() != count || state.handles.size() != handles || !(map == state.lastMap)
+			|| full != std::as_const(state.lastObservation))
+			throw std::runtime_error("A capture at an unchanged game state differs from the one built in full");
+		if(changed)
+		{
+			JsonNode fields;
+			if(repeatedMap)
+				writeVisibleMap(fields, map, state);
+			const auto & sent = std::as_const(state.records.back())["observation"];
+			std::string expected(explorer_rl_json::RAW_JSON_MARK);
+			if(sent.isString() && !(explorer_rl_json::appendMerged(expected, full, fields) && sent.String() == expected))
+				throw std::runtime_error("A view at an unchanged game state was written differently from the one built in full");
+		}
+	}
+	return true;
 }
 
 void ExplorerRL::captureContextualLocked()
@@ -843,6 +1074,8 @@ void ExplorerRL::captureContextualLocked()
 		return;
 	}
 	auto signature = captureSignature(day);
+	if(captureAtSameState(day, signature))
+		return;
 	explorer_rl::VisibleMap map;
 	// A view is captured after every pack, and most packs change nothing this player sees. In the map
 	// context the view is a function of its print and its map (see ViewPrint): finding both as the
@@ -861,7 +1094,7 @@ void ExplorerRL::captureContextualLocked()
 			return;
 		}
 	}
-	auto observation = contextualObservation(map, mapRead);
+	auto observation = contextualObservation(map, mapRead, ownArmiesAsText());
 	// No view was sent yet while lastObservation is null: the first one always carries its map.
 	const bool sameMap = !contextState.lastObservation.isNull() && map == contextState.lastMap;
 	if(sameMap && observation == contextState.lastObservation && day == contextState.lastDay)
@@ -898,12 +1131,36 @@ void ExplorerRL::captureContextualLocked()
 		writeVisibleMap(mapFields, map, contextState);
 	// The record carries the observation as the JSON its message will hold, written now, so the observation
 	// itself is kept as lastObservation without a copy; a recorder that keeps messages gets the JSON values.
+	// Without a map it is written in two parts, the second its window: the first is kept, and is the first part of
+	// every view of this game state in another context (captureAtSameState).
 	std::string written(explorer_rl_json::RAW_JSON_MARK);
-	if(!explorer_rl::ContextualEvidence::recordsMessages() && explorer_rl_json::appendMerged(written, observation, mapFields))
+	contextState.lastBaseText.clear();
+	bool raw = !explorer_rl::ContextualEvidence::recordsMessages();
+	if(raw && mapFields.isNull() && explorer_rl_json::appendBeforeWindow(contextState.lastBaseText, observation))
+	{
+		written += contextState.lastBaseText;
+		raw = explorer_rl_json::appendLine(written, std::as_const(observation)["window"]);
+		written += '}';
+		if(captureCheck && raw)
+		{
+			std::string whole(explorer_rl_json::RAW_JSON_MARK);
+			if(!explorer_rl_json::appendMerged(whole, observation, mapFields) || whole != written)
+				throw std::runtime_error("A view written in two parts differs from the one written whole");
+		}
+	}
+	else if(raw)
+	{
+		contextState.lastBaseText.clear();
+		written.assign(explorer_rl_json::RAW_JSON_MARK);
+		raw = explorer_rl_json::appendMerged(written, observation, mapFields);
+	}
+	if(raw)
 		record["observation"].String() = std::move(written);
 	else
 	{
+		contextState.lastBaseText.clear();
 		record["observation"] = observation;
+		armiesAsValues(record["observation"]);
 		if(mapFields.getType() == JsonNode::JsonType::DATA_STRUCT)
 			for(auto & [key, value] : mapFields.Struct())
 				record["observation"][key] = std::move(value);
@@ -911,6 +1168,7 @@ void ExplorerRL::captureContextualLocked()
 	contextState.records.push_back(std::move(record));
 	contextState.lastObservation = std::move(observation);
 	contextState.lastMap = std::move(map);
+	++contextState.mapVersion;
 	contextState.lastDay = day;
 	contextState.lastPrint = std::move(print);
 	contextState.lastSignature = std::move(signature);
@@ -1044,10 +1302,36 @@ void ExplorerRL::runContextualTurn(QueryID queryID, bool modalOnly)
 				if(decisionObservation)
 				{
 					record["observation"] = contextState.lastObservation;
+					armiesAsValues(record["observation"]);
 					writeVisibleMap(record["observation"], contextState.lastMap, contextState);
 				}
 				if(heroThreats || townThreats)
-					writeHeroThreats(record);
+				{
+					// The levels are read from the latest view's map and the game state: at the state and with the
+					// map of the decision before, they are that decision's, and its JSON is carried again.
+					const auto name = stateName();
+					const bool asText = keptText && !explorer_rl::ContextualEvidence::recordsMessages();
+					const bool known = asText && !contextState.threatsText.empty() && contextState.threatsState == name
+						&& contextState.threatsMap == contextState.mapVersion;
+					if(!known || captureCheck)
+					{
+						writeHeroThreats(record);
+						std::string text(explorer_rl_json::RAW_JSON_MARK);
+						const bool written = asText && explorer_rl_json::appendLine(text, std::as_const(record)["hero_threats"]);
+						if(known && !(written && text == contextState.threatsText))
+							throw std::runtime_error("Capture check: the kept hero threats differ from the ones read now");
+						if(written)
+						{
+							contextState.threatsText = std::move(text);
+							contextState.threatsState = name;
+							contextState.threatsMap = contextState.mapVersion;
+						}
+						else
+							contextState.threatsText.clear();
+					}
+					if(asText && !contextState.threatsText.empty())
+						record["hero_threats"].String() = contextState.threatsText;
+				}
 				contextState.records.push_back(std::move(record));
 			}
 			return takeContextualRecords();

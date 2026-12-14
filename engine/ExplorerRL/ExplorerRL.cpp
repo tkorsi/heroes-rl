@@ -198,6 +198,10 @@ void ExplorerRL::initGameInterface(std::shared_ptr<Environment> ENV, std::shared
 		neutralPackTypes = {types.getTypeID(&applied), types.getTypeID(&received), types.getTypeID(&blocked)};
 		const char * check = std::getenv("HEROES_CAPTURE_CHECK");
 		captureCheck = check && std::string(check) == "1";
+		const char * sameState = std::getenv("HEROES_SAME_STATE_CAPTURE");
+		sameStateCapture = !(sameState && std::string(sameState) == "0");
+		const char * kept = std::getenv("HEROES_KEPT_TEXT");
+		keptText = !(kept && std::string(kept) == "0");
 	}
 	readInterfaceProfile();
 	if(contextual && playerID != PlayerColor(0) && playerID != PlayerColor(1))
