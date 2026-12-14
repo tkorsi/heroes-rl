@@ -196,6 +196,29 @@ void ExplorerRL::initGameInterface(std::shared_ptr<Environment> ENV, std::shared
 		PlayerBlocked blocked;
 		auto & types = CTypeList::getInstance();
 		neutralPackTypes = {types.getTypeID(&applied), types.getTypeID(&received), types.getTypeID(&blocked)};
+		const auto keeping = [&](auto pack)
+		{
+			if(const uint16_t type = types.getTypeID(&pack)) // 0 is a type the list does not know
+				mapKeepingPackTypes.push_back(type);
+		};
+		mapKeepingPackTypes.clear();
+		keeping(ChangeStackCount());
+		keeping(SetStackType());
+		keeping(EraseStack());
+		keeping(SwapStacks());
+		keeping(InsertNewStack());
+		keeping(RebalanceStacks());
+		keeping(BulkRebalanceStacks());
+		keeping(SetResources());
+		keeping(SetAvailableCreatures());
+		keeping(SetMovePoints());
+		keeping(HeroVisit());
+		keeping(PlayerStartsTurn());
+		keeping(PlayerEndsTurn());
+		keeping(DaysWithoutTown());
+		keeping(TurnTimeUpdate());
+		const char * map = std::getenv("HEROES_KEPT_MAP");
+		keptMap = !(map && std::string(map) == "0");
 		const char * check = std::getenv("HEROES_CAPTURE_CHECK");
 		captureCheck = check && std::string(check) == "1";
 		const char * sameState = std::getenv("HEROES_SAME_STATE_CAPTURE");
@@ -1413,6 +1436,9 @@ void ExplorerRL::packApplied()
 		std::lock_guard lock(stateMutex);
 		const bool neutral = position.index == notifiedPacks + 1
 			&& std::find(neutralPackTypes.begin(), neutralPackTypes.end(), position.type) != neutralPackTypes.end();
+		// A pack between two notifications has no known type: it and anything of another kind may have changed the map.
+		if(!(position.index == notifiedPacks + 1 && keepsMap(position.type)))
+			mapSpoiledAt = position.index;
 		stateGeneration += neutral ? 0 : position.index - notifiedPacks;
 		notifiedPacks = position.index;
 	}

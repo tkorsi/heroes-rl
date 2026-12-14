@@ -25773,3 +25773,26 @@ starts nothing): `~/Projects/Heroes-artifacts/runtime/claude-games10x-v1`, from 
   the plugin's sources gained the threat levels (12-12) and the fights and towns rules' levels (12-13) since.
   Each is behind a switch that neither line sets. If the comparison shows a difference, the new runtime played
   with `HEROES_SAME_STATE_CAPTURE=0 HEROES_KEPT_TEXT=0` separates today's savings from those additions.
+
+### 2026-12-14 — Engine: the visible map is kept through packs that change no tile or object (compiled, not run); work paused at the usage limit
+
+**A fourth exact saving.** After every applied pack each seat's capture read all 1,296 tiles and every visible
+object again. Fifteen pack types cannot change a tile, the fog, or an object's place, kind or owner
+(`GameStatePackVisitor`, read for each): the seven that change armies (`ChangeStackCount`, `SetStackType`,
+`EraseStack`, `SwapStacks`, `InsertNewStack`, `RebalanceStacks`, `BulkRebalanceStacks`) and `SetResources`,
+`SetAvailableCreatures`, `SetMovePoints`, `HeroVisit`, `PlayerStartsTurn`, `PlayerEndsTurn`, `DaysWithoutTown`,
+`TurnTimeUpdate`. The only map fields an army decides are a neutral stack's size band and threat level. When every
+pack applied since the map was last read is of these kinds or changes nothing (`mapStands`: the notified packs
+by `mapSpoiledAt`, the one applied but not yet notified by its type; a pack between two notifications counts as
+unknown), the capture takes the latest view's map and reads those two fields again (`rereadArmyFields`, sharing
+`armyFields` with the full read). `HEROES_KEPT_MAP=0` reads the map as before. `HEROES_CAPTURE_CHECK=1` reads it
+in full at every such capture, where the full read stood, and stops the game on a difference or a new handle.
+
+**Status.** Implemented and compiled (all targets, lowest priority; `prepare_vcmi.py --check` verifies). Not run.
+*Runtime `claude-games10x-v1` was frozen before this change and does not contain it*: the comparison needs a
+second runtime frozen from this commit, and its capture check on real games is the first test of the pack list.
+
+**Paused.** The session's usage limit was reached at about 17:20 EET. Left as it stands: the port of the walk
+line's guard rules to native seats (a subagent's worktree, stopped unfinished, not reviewed, not merged); the
+runner for the comparison in private storage (`games-10x/run.sh`, never started); the read-only watcher for the
+end of the queue. Nothing was launched, profiled, benchmarked, pushed or merged; stand2-2 and walk2-2 train.

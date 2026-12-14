@@ -39,6 +39,24 @@ int threatLevel(uint64_t armyStrength, uint64_t heroStrength)
 	return choice + 1;
 }
 
+/// A visible object's two fields that an army decides: a neutral stack's size band, as its hover text names it to
+/// any player (CGCreature::getHoverText), and its threat level against a hero of strength ``strongestHero``, as
+/// VCMI's popup names it (CGCreature::getPopupText). Each is 0 when it is not told, and for any other object.
+std::pair<int, int> armyFields(const CGObjectInstance & object, bool sizes, bool threats, uint64_t strongestHero)
+{
+	int quantity = 0;
+	int threat = 0;
+	if(object.ID == Obj::MONSTER && (sizes || (threats && strongestHero > 0)))
+		if(const auto * monster = dynamic_cast<const CGCreature *>(&object); monster && !monster->stacks.empty())
+		{
+			if(sizes)
+				quantity = static_cast<int>(monster->stacks.begin()->second->getQuantityID());
+			if(threats && strongestHero > 0)
+				threat = threatLevel(monster->getArmyStrength(), strongestHero);
+		}
+	return {quantity, threat};
+}
+
 JsonNode coordinates(const int3 & position)
 {
 	JsonNode node;
@@ -350,12 +368,7 @@ void ExplorerRL::readVisibleMap(explorer_rl::VisibleMap & map)
 	std::vector<char> asked;
 	std::map<int, const CGObjectInstance *> negativeAnswers;  // ids below zero, which no tile should list
 	std::set<int> negativeSeen;
-	// The hero a neutral stack's threat level is told against (EXPLORER_RL_THREAT=1): the player's strongest, by
-	// the total strength VCMI's popup compares (CGHeroInstance::getTotalStrength). Without a hero there is none.
-	uint64_t strongestHero = 0;
-	if(threatLevels)
-		for(const auto * hero : callback->getHeroesInfo())
-			strongestHero = std::max<uint64_t>(strongestHero, hero->getTotalStrength());
+	const uint64_t strongestHero = strongestHeroStrength();
 	const auto visibleObject = [&](ObjectInstanceID id)
 	{
 		if(id.getNum() < 0)
@@ -416,21 +429,57 @@ void ExplorerRL::readVisibleMap(explorer_rl::VisibleMap & map)
 				// each one is taken here, not when the JSON is written.
 				contextState.handle(id.getNum());
 				const auto owner = object->getOwner();
-				// A neutral stack's size band, as its hover text names it to any player (CGCreature::getHoverText).
-				int quantity = 0;
-				if(stackSizes && object->ID == Obj::MONSTER)
-					if(const auto * monster = dynamic_cast<const CGCreature *>(object); monster && !monster->stacks.empty())
-						quantity = static_cast<int>(monster->stacks.begin()->second->getQuantityID());
-				// Its threat level against the strongest hero, as VCMI's popup names it (CGCreature::getPopupText).
-				int threat = 0;
-				if(threatLevels && strongestHero > 0 && object->ID == Obj::MONSTER)
-					if(const auto * monster = dynamic_cast<const CGCreature *>(object); monster && !monster->stacks.empty())
-						threat = threatLevel(monster->getArmyStrength(), strongestHero);
+				const auto [quantity, threat] = armyFields(*object, stackSizes, threatLevels, strongestHero);
 				// This is a visible visitable tile, never an unseen footprint anchor.
 				map.objects.push_back({id.getNum(), x, y, object->ID.getNum(), object->subID.getNum(),
 					owner == playerID ? 0 : owner.isValidPlayer() ? 1 : 2, quantity, threat});
 			}
 		}
+}
+
+uint64_t ExplorerRL::strongestHeroStrength() const
+{
+	// The hero a neutral stack's threat level is told against (EXPLORER_RL_THREAT=1): the player's strongest, by
+	// the total strength VCMI's popup compares (CGHeroInstance::getTotalStrength). Without a hero there is none.
+	uint64_t strongest = 0;
+	if(threatLevels)
+		for(const auto * hero : callback->getHeroesInfo())
+			strongest = std::max<uint64_t>(strongest, hero->getTotalStrength());
+	return strongest;
+}
+
+bool ExplorerRL::keepsMap(uint16_t type) const
+{
+	return type != 0 && (std::find(neutralPackTypes.begin(), neutralPackTypes.end(), type) != neutralPackTypes.end()
+		|| std::find(mapKeepingPackTypes.begin(), mapKeepingPackTypes.end(), type) != mapKeepingPackTypes.end());
+}
+
+bool ExplorerRL::mapStands() const
+{
+	// lastMap was read from the game when mapKnownAt packs had been applied. The game changes by packs alone, and
+	// each is notified in turn (packApplied): the map stands when none notified since may have changed it and
+	// the one applied but not yet notified, if any, is of a kind that does not.
+	if(!keptMap || contextState.mapVersion == 0 || mapSpoiledAt > mapKnownAt)
+		return false;
+	const auto position = experimentPackPosition();
+	return position.index == notifiedPacks || (position.index == notifiedPacks + 1 && keepsMap(position.type));
+}
+
+bool ExplorerRL::rereadArmyFields(explorer_rl::VisibleMap & map)
+{
+	if(!stackSizes && !threatLevels)
+		return true;
+	const uint64_t strongestHero = strongestHeroStrength();
+	for(auto & object : map.objects)
+	{
+		if(object.kind != Obj::MONSTER)
+			continue;
+		const auto * seen = explorer_rl::playerVisibleObject(*callback, ObjectInstanceID(object.id));
+		if(!seen)
+			return false;
+		std::tie(object.quantity, object.threat) = armyFields(*seen, stackSizes, threatLevels, strongestHero);
+	}
+	return true;
 }
 
 /// "hero_threats": each neutral stack of the latest view against each of the player's heroes on the map there, as
@@ -501,7 +550,7 @@ int ExplorerRL::movementLimit(const CGHeroInstance & hero)
 	return known.value;
 }
 
-std::optional<explorer_rl::ViewPrint> ExplorerRL::mapViewPrint(explorer_rl::VisibleMap & map)
+std::optional<explorer_rl::ViewPrint> ExplorerRL::mapViewPrint(explorer_rl::VisibleMap & map, bool mapRead)
 {
 	// Everything contextualObservation reads in the map context, in its order,
 	// so that handles are taken in the order it takes them: the player's
@@ -556,7 +605,8 @@ std::optional<explorer_rl::ViewPrint> ExplorerRL::mapViewPrint(explorer_rl::Visi
 	print.numbers.push_back(-1); // the towns end here
 	for(int resource = 0; resource < 7; ++resource)
 		print.numbers.push_back(callback->getResourceAmount(GameResID(resource)));
-	readVisibleMap(map);
+	if(!mapRead)
+		readVisibleMap(map);
 	if(!accepted)
 		return std::nullopt;
 	return print;
@@ -1077,26 +1127,56 @@ void ExplorerRL::captureContextualLocked()
 	if(captureAtSameState(day, signature))
 		return;
 	explorer_rl::VisibleMap map;
+	// Most packs change armies, resources or movement points and no tile or object: after only such packs the
+	// map is the latest view's, with the two fields an army decides read again (mapStands), and its 1,296 tiles
+	// are not read. The capture goes on as with a map read now.
+	const uint64_t applied = experimentPackPosition().index; // stands while the capture holds the game state
+	bool mapKept = false;
+	if(mapStands())
+	{
+		map = contextState.lastMap;
+		mapKept = rereadArmyFields(map);
+		if(!mapKept)
+			map = explorer_rl::VisibleMap();
+	}
+	const auto checkKeptMap = [&]
+	{
+		// Where the map would have been read: the same tiles and objects, and no handle that reading takes.
+		if(!mapKept || !captureCheck)
+			return;
+		const auto handles = contextState.handles.size();
+		explorer_rl::VisibleMap read;
+		readVisibleMap(read);
+		if(!(read == map) || contextState.handles.size() != handles)
+			throw std::runtime_error("Capture check: a map kept through packs that change no tile differs from the one read now");
+	};
 	// A view is captured after every pack, and most packs change nothing this player sees. In the map
 	// context the view is a function of its print and its map (see ViewPrint): finding both as the
 	// latest view had them, on its day, is finding the observation equal, without building it.
 	std::optional<explorer_rl::ViewPrint> print;
-	const bool mapRead = contextState.context == "map";
-	if(mapRead)
+	const bool mapContext = contextState.context == "map";
+	if(mapContext)
 	{
-		print = mapViewPrint(map);
+		print = mapViewPrint(map, mapKept);
+		checkKeptMap();
 		if(print && contextState.lastPrint && *print == *contextState.lastPrint && !contextState.lastObservation.isNull()
 			&& map == contextState.lastMap && day == contextState.lastDay)
 		{
 			// lastPrint is kept only while no action has run since the full comparison that set it: unmarked.
 			contextState.observationTouched = false;
 			contextState.lastSignature = std::move(signature);
+			if(!mapKept)
+				mapKnownAt = applied;
 			return;
 		}
 	}
-	auto observation = contextualObservation(map, mapRead, ownArmiesAsText());
+	auto observation = contextualObservation(map, mapContext || mapKept, ownArmiesAsText());
+	if(!mapContext)
+		checkKeptMap();
 	// No view was sent yet while lastObservation is null: the first one always carries its map.
 	const bool sameMap = !contextState.lastObservation.isNull() && map == contextState.lastMap;
+	if(sameMap && !mapKept)
+		mapKnownAt = applied;
 	if(sameMap && observation == contextState.lastObservation && day == contextState.lastDay)
 	{
 		// Equal to a view built just now: whatever reads left in it changed nothing.
@@ -1169,6 +1249,8 @@ void ExplorerRL::captureContextualLocked()
 	contextState.lastObservation = std::move(observation);
 	contextState.lastMap = std::move(map);
 	++contextState.mapVersion;
+	if(!mapKept)
+		mapKnownAt = applied;
 	contextState.lastDay = day;
 	contextState.lastPrint = std::move(print);
 	contextState.lastSignature = std::move(signature);
