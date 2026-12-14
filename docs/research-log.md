@@ -25742,3 +25742,34 @@ chain started stand2-2 one second later. Checked against stand2-1: the specifica
 parents (stand2-1's arms at 2180), seed base (2026130584, twelve more), the update evaluated (2192) and its
 paths; commit, settings, environment, pipeline and runtime are identical, and the frozen source verifies against
 its hashes. walk2-1 was in its last round at 17:01.
+
+### 2026-12-14 — Correction (hero threats are not asked for by either line); the replay tool links again; the new runtime frozen as `claude-games10x-v1`
+
+**Correction to the entry above.** It says that the walk line asks for a decision's hero threats through
+`--targets`. That is wrong. The engine sends them only for the fights and towns rules (`--fights`, `--towns`;
+`heroes/config.py`), and neither stand2 nor walk2 uses those. The third saving is therefore exact but idle in
+both lines of the comparison; it bears only on runs under those two rules. The first two savings are the ones
+the comparison can show.
+
+**A build break that predates this work, found and repaired.** To freeze a runtime the whole build must be
+current, so the remaining targets were built (lowest priority, nothing started). `vcmireplay` failed to link:
+`ExplorerRL::openBattleRecord`, `recordBattleStart`, `recordBattleEnd` and `playerStartsTurn` undefined. The
+replay tool compiles the plugin's sources into itself from its own list
+(`engine/ExperimentReplay/CMakeLists.txt`), and `BattleRecord.cpp`, added with the battle record on 2026-11-30,
+was never put on it. Since then only single targets were built, and every runtime frozen later carries the
+replay tool as it was linked before (the same 12,754,208 bytes in `claude-nk-econ-v1` of 12-04 and
+`claude-nk-fights-v3` of 12-13). Training, the benchmark and the comparison do not use the replay tool. The
+failed link removed that older binary from the build folder, so a freeze would have stopped on the missing file.
+Repair: `BattleRecord.cpp` added to the list; `vcmireplay` links (12,908,088 bytes); `ninja` reports nothing
+left to do; `tools/prepare_vcmi.py --check` verifies. The replay tool itself was not run.
+
+**The new runtime, frozen** at 17:05 EET with `tools/freeze_runtime.py` (copies, edits library paths, signs;
+starts nothing): `~/Projects/Heroes-artifacts/runtime/claude-games10x-v1`, from commit 901c66b's plugin sources.
+- `vcmiclient` (sha256 `05b5d4a3…`) and `libvcmi.dylib` (`02f098b2…`) are byte for byte the baseline runtime's;
+  `vcmiserver`, Nullkiller, BattleAI, EmptyAI and StupidAI have the baseline's code sections; `config` and
+  `Mods` compare equal. The plugin differs, as intended: `libExplorerRL.dylib` sha256 `093ff3a9…` (the
+  baseline's is `783ceece…`).
+- What differs in the plugin besides today's three savings: the baseline's plugin was built on 2026-12-04, and
+  the plugin's sources gained the threat levels (12-12) and the fights and towns rules' levels (12-13) since.
+  Each is behind a switch that neither line sets. If the comparison shows a difference, the new runtime played
+  with `HEROES_SAME_STATE_CAPTURE=0 HEROES_KEPT_TEXT=0` separates today's savings from those additions.
