@@ -44,6 +44,13 @@ public:
 	void battleEnd(const BattleID & battleID, const BattleResult * result, QueryID queryID) override;
 	void battleEnded() override;
 	void heroVisit(const CGHeroInstance *, const CGObjectInstance *, bool) override;
+	/// A hero's move this player is told of, and tiles its side has had revealed or hidden: on the network thread,
+	/// within the pack that did it and before packApplied. The client tells a player of a move when the player sees
+	/// the tile the hero left or the one it reached, and tells the mover's side of the tiles the move revealed
+	/// (ApplyClientNetPackVisitor). Nothing of them is forwarded: they only mark the pack as seen (sightAt).
+	void heroMoved(const TryMoveHero & details, bool verbose = true) override;
+	void tileRevealed(const FowTilesType & tiles) override;
+	void tileHidden(const FowTilesType & tiles) override;
 	void gameOver(PlayerColor player, const EVictoryLossCheckResult & result) override;
 	void heroGotLevel(const CGHeroInstance *, PrimarySkill, std::vector<SecondarySkill> &, QueryID) override;
 	void commanderGotLevel(const CCommanderInstance *, std::vector<ui32>, QueryID) override;
@@ -95,6 +102,29 @@ public:
 	/// is no longer visible, which no map-keeping pack does: the caller then reads the map.
 	bool rereadArmyFields(explorer_rl::VisibleMap & map);
 	uint64_t strongestHeroStrength() const; ///< what a threat level is told against; 0 when levels are not told
+	/// A hero's move of which this player is told nothing changes nothing it sees. The move takes the hero, and a
+	/// boat it boards or leaves, off the one tile each stands on and puts it on another, and reveals tiles to the
+	/// mover's side alone (GameStatePackVisitor::visitTryMoveHero; both footprints have one visitable and blocking
+	/// tile); the client tells every player that sees either tile, unless the player has neither hero nor town.
+	/// So a TryMoveHero within which a player that has one was told of no move and of no tile leaves its tiles, its
+	/// objects and everything else an observation is built from as they were: it counts as a pack that changes no
+	/// game state for this player (packApplied). HEROES_UNSEEN_MOVES=0 counts every move as a change, as before.
+	bool unseenMoves = true;
+	uint16_t heroMovePackType = 0; ///< TryMoveHero's, 0 when the type list does not know it
+	uint64_t sightAt = 0; ///< the pack within which this player was last told of a move or of tiles; network thread only
+	uint64_t unseenMoveAt = 0; ///< the latest pack taken as a move this player was not told of (stateMutex)
+	/// HEROES_CAPTURE_COUNTS=FILE: how the packs notified and the captures made went, appended to FILE as a JSON line
+	/// every 8192 packs and at the end, cumulative for this player (diagnostics; nothing reads them back).
+	struct CaptureCounts
+	{
+		uint64_t packs = 0, neutral = 0, unseenMoves = 0, keepingMap = 0, gaps = 0;
+		uint64_t captures = 0, skipped = 0, sameState = 0, sameStateViews = 0, mapsKept = 0, mapsRead = 0;
+		uint64_t printEqual = 0, builtEqual = 0, views = 0;
+		std::map<uint16_t, uint64_t> spoilers; ///< packs after which the map is read again, by type
+	};
+	CaptureCounts counts; ///< stateMutex
+	std::string captureCountsPath;
+	void writeCaptureCounts(int day); ///< stateMutex held
 	uint64_t notifiedPacks = 0; ///< the pack index at the latest packApplied (stateMutex)
 	uint64_t stateGeneration = 0; ///< notified packs that may have changed the game state (stateMutex)
 	bool captureCheck = false; ///< HEROES_CAPTURE_CHECK=1: every skipped capture is built anyway and compared

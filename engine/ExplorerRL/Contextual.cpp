@@ -984,7 +984,9 @@ void ExplorerRL::checkSkippedCapture(int day)
 	const auto observation = contextualObservation(map, mapRead, ownArmiesAsText());
 	if(contextState.records.size() != records || contextState.lastObservation.isNull() || !(map == contextState.lastMap)
 		|| observation != contextState.lastObservation || day != contextState.lastDay)
-		throw std::runtime_error("A skipped capture would have found a changed view");
+		throw std::runtime_error(unseenMoveAt != 0 && unseenMoveAt == notifiedPacks
+			? "Capture check: a hero's move this player was not told of changed its view"
+			: "A skipped capture would have found a changed view");
 }
 
 JsonNode & explorer_rl::touchObservation(explorer_rl::ContextualState & state)
@@ -1107,6 +1109,9 @@ void ExplorerRL::captureContextualLocked()
 	const int day = callback->getDate(Date::DAY);
 	if(day < 1)
 		return;
+	const bool counting = !captureCountsPath.empty();
+	if(counting)
+		++counts.captures;
 	// The same signature as the capture before it: nothing the observation is built from has changed since,
 	// and that capture left lastObservation, lastMap and lastDay as this one would.
 	// Untouched since a capture knew it, lastObservation has the shape that capture left; touched, its shape is
@@ -1121,11 +1126,21 @@ void ExplorerRL::captureContextualLocked()
 				throw std::runtime_error("A skipped capture's signature differs from the one it was compared with");
 			checkSkippedCapture(day);
 		}
+		if(counting)
+			++counts.skipped;
 		return;
 	}
 	auto signature = captureSignature(day);
+	const auto recordsBefore = contextState.records.size();
 	if(captureAtSameState(day, signature))
+	{
+		if(counting)
+		{
+			++counts.sameState;
+			counts.sameStateViews += contextState.records.size() != recordsBefore ? 1 : 0;
+		}
 		return;
+	}
 	explorer_rl::VisibleMap map;
 	// Most packs change armies, resources or movement points and no tile or object: after only such packs the
 	// map is the latest view's, with the two fields an army decides read again (mapStands), and its 1,296 tiles
@@ -1139,6 +1154,8 @@ void ExplorerRL::captureContextualLocked()
 		if(!mapKept)
 			map = explorer_rl::VisibleMap();
 	}
+	if(counting)
+		++(mapKept ? counts.mapsKept : counts.mapsRead);
 	const auto checkKeptMap = [&]
 	{
 		// Where the map would have been read: the same tiles and objects, and no handle that reading takes.
@@ -1167,6 +1184,8 @@ void ExplorerRL::captureContextualLocked()
 			contextState.lastSignature = std::move(signature);
 			if(!mapKept)
 				mapKnownAt = applied;
+			if(counting)
+				++counts.printEqual;
 			return;
 		}
 	}
@@ -1183,6 +1202,8 @@ void ExplorerRL::captureContextualLocked()
 		contextState.observationTouched = false;
 		contextState.lastSignature = std::move(signature);
 		contextState.lastPrint = std::move(print); // of an observation equal to lastObservation; empty outside the map context
+		if(counting)
+			++counts.builtEqual;
 		return;
 	}
 	if(!contextState.executing)
@@ -1256,6 +1277,8 @@ void ExplorerRL::captureContextualLocked()
 	contextState.lastSignature = std::move(signature);
 	contextState.lastShape.reset();
 	contextState.observationTouched = false;
+	if(counting)
+		++counts.views;
 }
 
 JsonNode ExplorerRL::takeContextualRecords()
