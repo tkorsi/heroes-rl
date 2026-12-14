@@ -25335,3 +25335,71 @@ two pairs):
 
 **Next.** No segment of fights2 is placed by this entry. The next placement is decided after restless1-2's reading
 at 2204.
+
+### 2026-12-14 — restless1 read at 2204: it helps parity at day 28 and harms nothing, so the restless rule joins the walk line; twelve-update segments are too short to show training, 36 updates show it in both lines (observed; decision as registered)
+
+**What ran.**
+- restless1-2 trained updates 2193–2204 from 03:10:35 to 11:36:02, and targets1-3 from 03:49:05 to 10:36:32. Both
+  readouts passed every update; each has 24 notes, all the window memory's exception. No game failed.
+- restless1-2's follow-up benchmarked RTa-2204 (11:36 to 11:39:17, 191 s) and RTb-2204 (to 11:41:50, 153 s) under
+  restless1's guard; targets1-3's benchmarked TTa-2204 (to 10:46:52) and TTb-2204 (to 11:00:02) under targets1's.
+  No game failed, and all four battle reports passed every check. On the nearly idle machine a benchmark of 236
+  games took under four minutes.
+- `analysis/read-2204.sh restless2` (registered), `restless2t` and `targets3t` (described), all private and each
+  from its stage's frozen source: `analysis/restless2-reading-2204.txt`, `restless2t-described-2204.txt` and
+  `targets3t-described-2204.txt`.
+
+**The benchmark at 2204** (236 games each; no policy won a game, none failed):
+
+| Policy | lost | cut off | parity d7 | parity d14 | parity d28 | NK won before d14 | took a NK town | recruited | no hero d7 | no hero d14 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| RTa-2204 | 211 | 25 | 114 | 121 | 83 | 19 | 45 | 207 | 12 | 14 |
+| RTb-2204 | 215 | 21 | 85 | 94 | 63 | 40 | 10 | 174 | 11 | 15 |
+| TTa-2204 | 216 | 20 | 86 | 102 | 55 | 23 | 13 | 143 | 4 | 1 |
+| TTb-2204 | 212 | 24 | 75 | 95 | 50 | 20 | 10 | 139 | 2 | 4 |
+
+**restless** (`--contrast restless=RTa-2204:TTa-2204,RTb-2204:TTb-2204`; map-sides with the rule only / without it
+only, the pooled sign test's p, and the two pairs):
+
+| Measure | count | p | pairs |
+| --- | --- | --- | --- |
+| parity d14 (+) | 73/55 | 0.13 | split |
+| parity d28 (+) | 82/41 | < 0.001 | both in favour: helps |
+| NK won before d14 (−) | 36/20 | 0.044 | split: no harm |
+
+- Secondary: parity at day 7 76/38 and recruited anything 117/18, but also more games without a hero at day 7
+  (21/5) and at day 14 (27/4), each p < 0.01 with both pairs; took a Nullkiller town 53/21 (p < 0.001, one pair,
+  one even).
+- *Decision, as registered* (restless1-1's rule; at 2192 the same rule kept it out of the guard because a measure
+  was harmed). A measure helps and none is harmed: restless1 goes on, and the second form joins the guard of the
+  walk lines' next segments. Nullkiller's early wins, harmed at 2192, are not harmed at two consecutive readings.
+- *The early losses split by pair.* RTa lost 19 games before day 14 against TTa's 23; RTb lost 40 against TTb's 20.
+  The harm read at 2192 is still there in pair b and gone in pair a.
+- *What follows from the rules.* The walk line's form is now the walk, the standing, the targets rule and the
+  restless rule's second form: restless1's settings. targets1's arms without the restless rule are no longer a line
+  that goes on, and no registered reading needs them. fights2 adds nothing at 2192 and goes on unplaced.
+
+**Described: each line's own training.**
+- Twelve updates, at 2204 against the same arms at 2192 (map-sides at 2204 only / at 2192 only):
+  - restless1-2 (`trained=RTa-2204:RTa-2192,RTb-2204:RTb-2192`): parity d14 65/54 (p 0.36, both pairs up), d28 50/50,
+    NK won before d14 21/29 (p 0.32); parity d7 47/31 (p 0.089). No measure moves.
+  - targets1-3 (`trained=TTa-2204:TTa-2192,…`): d14 42/48, d28 39/52, NK won before d14 15/21; nothing moves, as in
+    targets1-2's twelve updates.
+- 36 updates, at 2168 against the same arms at 2132 (`analysis/course-2132-2168.txt`, from `src-tourstand1-4`):
+
+| Measure | the walk with the standing (STa, STb) | the standing on rule G (SGa, SGb) |
+| --- | --- | --- |
+| parity d7 (+) | 60/26, p < 0.001, both | 59/38, p 0.042, both |
+| parity d14 (+) | 75/31, p < 0.001, both | 81/42, p 0.001, both |
+| parity d28 (+) | 54/30, p 0.012, both | 65/42, p 0.033, both |
+| NK won before d14 (−) | 26/24, p 0.89, split | 17/45, p < 0.001, both in favour |
+| recruited anything | 65/24, p < 0.001, both | 62/75, p 0.31, split |
+
+- *What it supports.* Both lines learn from training at about the same rate on the two parity measures; the standing
+  on rule G also lost fewer early games over those 36 updates, the walk line did not. Twelve updates are too few to
+  show either line's training: the steps a segment shows are mostly from rules added at play time, and from a
+  policy's first updates under a rule it had not trained with (restless1-1, 2026-12-14). With a sign test on two
+  pairs, a reading every 12 updates mostly sees the rules, and one every 36 sees training.
+- A correction of a reading given in chat, not in this journal: restless1-1's first twelve updates under the rule
+  were described as about four times rule G's rate. restless1-2's twelve moved nothing, so that step was the first
+  updates under a new rule, not a faster rate.
