@@ -26058,3 +26058,67 @@ is now `v4` (source `4620e1b` with runtime v4) and the engine-only version is `e
 v4); `v3` and `e3` stay pinned. Acceptance, games, slots and order are as registered on 2026-12-14. No real game
 has been played by v1 to v4: the savings, the counters and the check mode are all still untested on the engine,
 and the first run after the queue is the check mode.
+
+### 2026-12-15 — The lines read at 2204: undecided, as the rule reads it; walk2 at its last update, 2240 (observed; described readings beside the decisive one)
+
+**What ran** (the user's jobs, read only).
+- walk2-3 trained updates 2229–2240 and ended at 02:03:19 with exit 0; its readout passed every update with 25
+  notes: the walk line's known 24 and one more, RTb's update 2237, where one game failed and another draw was
+  played in its place, which the registration allows (game 60129, noted in the entry before last). Its follow-up
+  benchmarked RTa-2240 (260 s) and RTb-2240 (283 s) and ended at 02:12:24. walk2's chain had ended as written:
+  the walk line is at 2240 and nothing of it runs any more.
+- stand2-3 trained updates 2193–2204 and ended at 02:08:40 with exit 0, every update passed. Its follow-up
+  benchmarked SGa-2204 (439 s) and SGb-2204 (349 s) beside stand2-4's games and ended at 02:21:50. The chain
+  started stand2-4 at 02:09:40. No stop file exists; stand2-5 and stand2-6 follow.
+- The readings below were made by the private `analysis/read-lines.sh` from the frozen stage sources
+  (`gates.py` over the saved benchmark records; nothing is started by it): `lines-reading-2204.txt`,
+  `stand2t-described-2204.txt` and `walk2t-described-2240.txt` with their `.json`.
+
+**The benchmark** (236 games a policy on the fixed plan; no policy won a game and no game failed):
+
+| Policy | lost | cut off | parity d7 | parity d14 | parity d28 | NK won before d14 | took a NK town | recruited | no hero d7 | no hero d14 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| SGa-2204 | 209 | 27 | 73 | 81 | 50 | 10 | 4 | 120 | 7 | 9 |
+| SGb-2204 | 213 | 23 | 77 | 81 | 50 | 30 | 6 | 126 | 23 | 32 |
+| RTa-2204 | 211 | 25 | 114 | 121 | 83 | 19 | 45 | 207 | 12 | 14 |
+| RTb-2204 | 215 | 21 | 85 | 94 | 63 | 40 | 10 | 174 | 11 | 15 |
+| RTa-2240 | 211 | 25 | 107 | 120 | 84 | 32 | 31 | 212 | 10 | 15 |
+| RTb-2240 | 207 | 29 | 78 | 85 | 63 | 40 | 6 | 172 | 13 | 17 |
+
+**The lines at 2204, decisive** (`--contrast lines=RTa-2204:SGa-2204,RTb-2204:SGb-2204`; map-sides with the walk
+line only / with the standing line only, the pooled sign test's p, and the two pairs):
+
+| Measure | count | p | pairs |
+| --- | --- | --- | --- |
+| parity d14 (+) | 90/37 | 2.9e-06 | both for the walk line |
+| parity d28 (+) | 90/44 | 8.7e-05 | both for the walk line |
+| NK won before d14 (−) | 40/21 | 0.020 | both against the walk line |
+
+- *As the rule reads it: undecided.* The walk line has two primary measures in its favour with p < 0.017 and both
+  pairs, but the third is against it with p < 0.05 and both pairs, so it does not win the reading. The standing
+  line has that third measure in its favour with p = 0.020, which is not under 0.017, and two against it, so it
+  does not win either. The registered consequence, both lines go on and are read at 2240 the same way, is what
+  the user's priority already fixed; the placement rule stays suspended and nothing is placed.
+- Secondary, described: the walk line took a Nullkiller town on 54 map-sides against 9 and recruited on 150
+  against 15 (both p < 1e-8, both pairs), and was at parity on day 7 on 91 against 42 (p 2.6e-05, both pairs).
+  Games without a hero at day 7 (21/28) and day 14 (27/37) split between the pairs.
+- So at equal training the walk line's agents are ahead in army at every measured day and take towns, and
+  Nullkiller won before day 14 on 40 map-sides against them only and on 21 against the standing line's only. The
+  restless rule read the same two ways at 2192 against the walk line without it (more army at day 28, more early
+  losses). The contrast is about agents, not about any one setting: the lines differ in many at once (the
+  registration's limits).
+
+**Each line's course, described** (36 more updates of the same line; map-sides after only / before only):
+- *stand2 at 2204 against SG-2168:* parity d14 51/57 (p 0.63) and d28 55/58 (p 0.85), Nullkiller won before day
+  14 31/30; all split between the pairs. Parity at day 7 65/50 (p 0.19) and recruited 71/54 (p 0.15), both pairs
+  the same way; no hero at day 7 on 25 against 10 (p 0.017, both pairs). No primary measure moved.
+- *walk2 at 2240 against RT-2204:* parity d14 50/60 (p 0.39, both pairs down), d28 57/56, Nullkiller won before
+  day 14 37/24 (p 0.12, one pair, one even); took a Nullkiller town on 24 against 42 (p 0.036, both pairs down).
+  No primary measure moved with p < 0.05.
+- Neither line's benchmark against Nullkiller improved over 36 updates, and neither has won more than one game
+  in 236: the expectation written with the registration ("neither will win games against Nullkiller by 2240")
+  holds so far, and learning is not inferred from either course.
+
+**Still to read.** stand2 at 2216 and 2228 against walk2-1 and walk2-2 (described), and the second decisive
+reading at 2240, stand2-6 against walk2-3, when stand2-6's follow-up has written its benchmark; the last is
+expected about 12:30–13:00 EET.
