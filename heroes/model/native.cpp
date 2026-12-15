@@ -6718,6 +6718,8 @@ struct HostedShared {  // read without the interpreter's lock; the engine's thre
     std::atomic<uint64_t> messages{0};  // messages folded
     std::atomic<int64_t> activity{0};   // steady_ns at the end of the engine's latest call
     std::atomic<int> calls{0};          // calls of the engine in progress
+    std::atomic<int> arriving{0};       // messages the engine has handed over that are not folded yet
+    std::condition_variable arrived;    // with mutex: arriving fell
     std::atomic<bool> exited{false};
     std::atomic<int> exit_code{0};
 };
@@ -6725,7 +6727,10 @@ struct HostedShared {  // read without the interpreter's lock; the engine's thre
 enum HostedEnd { H_RUNNING = 0, H_LIMIT = 1, H_EXITED = 2, H_INGEST = 3, H_SEAT = 4 };
 
 struct HostedObject;
-struct HostedSide { HostedObject *game; int index; Producer *producer; SeatObject *seat; int64_t actions; HeroesPolicyCallbacks table; };
+struct HostedSide {
+    HostedObject *game; int index; Producer *producer; SeatObject *seat; int64_t actions; HeroesPolicyCallbacks table;
+    int32_t found, handled;  // the decision that is this side's request, and the last one decide took up; -1 none
+};
 
 struct HostedObject {
     PyObject_HEAD
@@ -6797,6 +6802,13 @@ int hosted_deliver(HostedSide &side, const char *data, size_t size) {
         hosted_fail(game, H_INGEST, side.index);
         return 1;
     }
+    // A decision is a request once its message is folded while the game is not ending: the socket loop looks for
+    // requests only then (py_loop's advance), and a decision that comes later is asked of no seat.
+    if (!hosted_ending(game)) {
+        bool answered;
+        const int32_t open = open_decision(*side.producer->frames, &answered);
+        if (open >= 0 && !answered && open != side.handled) side.found = open;
+    }
     HostedShared &shared = **game.shared;
     shared.messages.fetch_add(1);
     if (game.settling) {
@@ -6814,14 +6826,17 @@ int hosted_decide(HostedSide &side, std::string &answer) {
     // environment answers nothing: whichever way that wait ends, this decision gets no answer.
     if (game.over || game.settling) return 1;
     try {
-        if (hosted_ending(game)) return 1;  // the engine is ending the game: nothing more is answered
-        bool answered;
-        const int32_t open = open_decision(*side.producer->frames, &answered);
-        if (open < 0 || answered) {
+        // The request is the decision whose message was folded before the game began to end (hosted_deliver). The
+        // socket loop observes and samples such a request even when a terminal has come behind it, and sends its
+        // answer only if none has; a decision that came once the game was ending is no request.
+        const int32_t open = side.found;
+        if (open < 0 || open == side.handled) {
+            if (hosted_ending(game)) return 1;  // the engine is ending the game: nothing more is answered
             PyErr_SetString(PyExc_ValueError, "An answer is awaited without an open decision");
             hosted_fail(game, H_INGEST, side.index);
             return 1;
         }
+        side.handled = open;
         const int32_t day = (*side.producer->frames)[(size_t)open].day;
         const int past = day > game.max_days ? 1 : side.actions >= game.max_actions ? 2 : 0;
         seat_observe_to(side.seat, (size_t)open + 1);
@@ -6850,11 +6865,22 @@ int hosted_decide(HostedSide &side, std::string &answer) {
             return 1;  // a game that ended on its own meanwhile keeps its real result
         }
         const int32_t action = seat_act(side.seat);
+        // What the engine handed over while this answer was made is folded before the answer goes, as the socket
+        // loop folds what has arrived before it sends (py_loop): a terminal among it holds the answer back.
+        if (shared.arriving.load() > 0) {
+            PyThreadState *saved = PyEval_SaveThread();
+            {
+                std::unique_lock<std::mutex> lock(shared.mutex);
+                shared.arrived.wait(lock, [&shared] { return shared.arriving.load() == 0; });
+            }
+            PyEval_RestoreThread(saved);
+        }
+        // NativeEnv.step sends an answer only while its decision is still open and the game is not ending.
+        bool answered;
+        if (game.over || game.settling || hosted_ending(game)) return 1;
+        if (open_decision(*side.producer->frames, &answered) != open || answered) return 1;
         answer = answer_line(side.producer, action);
         answer.pop_back();  // the newline
-        // NativeEnv.step sends an answer only while its decision is still open and the game is not ending. The
-        // decision cannot have changed here (the engine's thread that asks is this one); the rest is asked again.
-        if (game.over || game.settling || hosted_ending(game)) return 1;
         submit_action(side.producer, action);
         side.actions++;
         return 0;
@@ -6882,8 +6908,16 @@ struct EngineCall {  // the interpreter's lock for one call of an engine thread
 
 int hosted_deliver_callback(void *context, const char *data, size_t size) {
     HostedSide &side = *(HostedSide *)context;
-    EngineCall call(**side.game->shared);
-    return hosted_deliver(side, data, size);
+    HostedShared &shared = **side.game->shared;
+    shared.arriving.fetch_add(1);  // before the interpreter's lock: an answer in the making waits for this message
+    int code;
+    {
+        EngineCall call(shared);
+        code = hosted_deliver(side, data, size);
+        { std::lock_guard<std::mutex> lock(shared.mutex); shared.arriving.fetch_sub(1); }
+    }
+    shared.arrived.notify_all();
+    return code;
 }
 
 int hosted_decide_callback(void *context, char *answer, size_t capacity, size_t *size) {
@@ -6915,7 +6949,8 @@ int Hosted_init(HostedObject *self, PyObject *args, PyObject *) {  // Hosted(pro
             return -1;
         }
         self->sides[i] = HostedSide{self, i, (Producer *)producer, (SeatObject *)seat, 0,
-                                    HeroesPolicyCallbacks{HEROES_POLICY_CALLBACKS_MAGIC, &self->sides[i], hosted_deliver_callback, hosted_decide_callback}};
+                                    HeroesPolicyCallbacks{HEROES_POLICY_CALLBACKS_MAGIC, &self->sides[i], hosted_deliver_callback, hosted_decide_callback},
+                                    -1, -1};
     }
     Py_INCREF(producers); Py_INCREF(seats);
     self->producers = producers; self->seats = seats;
