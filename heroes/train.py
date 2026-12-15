@@ -462,6 +462,10 @@ class Pool:
             # Actors copy themselves for each hosted game; the system's Objective-C runtime otherwise ends a copy
             # that initializes a class, on the chance that another thread was doing so when the copy was made.
             os.environ.setdefault("OBJC_DISABLE_INITIALIZE_FORK_SAFETY", "YES")
+        from .model import allocator
+        if allocator.requested():
+            # The actors start as new processes and the loader reads this as each starts; the trainer is not one.
+            os.environ["DYLD_INSERT_LIBRARIES"] = allocator.inserted(os.environ.get("DYLD_INSERT_LIBRARIES"))
         self.context = multiprocessing.get_context("spawn")
         self.retired = []  # replaced actors that have not exited yet
         self.pipes, self.processes = [None] * config.workers, [None] * config.workers
