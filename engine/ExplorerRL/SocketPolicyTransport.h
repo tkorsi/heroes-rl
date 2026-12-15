@@ -15,17 +15,56 @@ std::shared_ptr<native_session::PolicyTransport> makeLocalSocketPolicyTransport(
 /// engine returns from it when the answer may be given: when nothing a seat asked of the server is still being
 /// done, or the game has ended. An answer over a socket takes that long to come; one worked out in the engine's
 /// own process would otherwise come before the end of the game it follows.
+/// Typed parts of a message for a seat in this process (a table of "HEROES03"). A view may name the list of the
+/// player's own armies by its number ("own_armies": N) instead of holding their JSON; while the message is
+/// delivered the seat asks ``source`` for a list it has not read. A list's contents never change, and its number
+/// is never given to other contents in the process. The fields are those of contract.OwnArmyStack and OwnArmy.
+struct HeroesOwnStack
+{
+	int64_t slot, creature, count, attack, defense, damage_min, damage_max, health, speed, shots, casts, morale, luck;
+	uint8_t shooter, flying, undead;
+	const char * name_text_id;
+	size_t name_size;
+};
+struct HeroesOwnArmy
+{
+	const char * subject;
+	size_t subject_size;
+	const char * role;
+	size_t role_size;
+	const HeroesOwnStack * stacks;
+	size_t count;
+};
+struct HeroesArmyList
+{
+	uint64_t number;
+	const HeroesOwnArmy * armies;
+	size_t count;
+};
+struct HeroesTypedSource
+{
+	void * context;
+	const HeroesArmyList * (*armies)(void * context, uint64_t number); ///< null for a list it no longer holds
+};
+
 struct HeroesPolicyCallbacks
 {
-	uint64_t magic; ///< HEROES_POLICY_CALLBACKS_MAGIC: the table is what the address was said to be
+	uint64_t magic; ///< HEROES_POLICY_CALLBACKS_MAGIC or ..._TYPED_MAGIC: the table is what the address was said to be
 	void * context;
 	int (*deliver)(void * context, const char * data, size_t size);
 	int (*decide)(void * context, char * answer, size_t capacity, size_t * size, int (*hold)(void * holder, int wait), void * holder);
+	/// Only in a table of HEROES_POLICY_CALLBACKS_TYPED_MAGIC: ``deliver`` for a message that may name typed parts.
+	int (*deliverTyped)(void * context, const char * data, size_t size, const HeroesTypedSource * source);
 };
 constexpr uint64_t HEROES_POLICY_CALLBACKS_MAGIC = 0x4845524f45533032ULL; // "HEROES02"
+constexpr uint64_t HEROES_POLICY_CALLBACKS_TYPED_MAGIC = 0x4845524f45533033ULL; // "HEROES03": with deliverTyped
+/// Whether the table at ``table`` reads typed parts (a table of HEROES03).
+bool callbackTableTyped(const HeroesPolicyCallbacks * table);
 /// The backend over such a table, which must outlive the transport. The line it delivers and the answer it reads
-/// are the socket backend's, byte for byte.
-std::shared_ptr<native_session::PolicyTransport> makeCallbackPolicyTransport(const HeroesPolicyCallbacks * table);
+/// are the socket backend's, byte for byte. With ``source`` (only for a typed table) every message is delivered
+/// through deliverTyped and may name the source's typed parts.
+std::shared_ptr<native_session::PolicyTransport> makeCallbackPolicyTransport(const HeroesPolicyCallbacks * table,
+	const HeroesTypedSource * source = nullptr);
 
 class JsonNode;
 namespace explorer_rl_json

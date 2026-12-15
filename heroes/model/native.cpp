@@ -1683,6 +1683,131 @@ struct Envelope {
     bool has_army_information = false;
 };
 
+// == typed own armies (the table SocketPolicyTransport.h declares as "HEROES03") ====================================
+// A hosted engine in this process may name a view's own armies by the number of a list it holds as typed data
+// ("own_armies": N) instead of writing them as JSON. While its message is folded the seat asks for a list it has
+// not built and builds the value the JSON decoder would build from the same armies: the same scalars, records in
+// the schema's field order with their defaults, the same tuples. Values are interned, so the value is that one.
+// A list's number is never given to other contents in the engine's process, so a view's text names its contents.
+
+struct HeroesOwnStack {  // contract.OwnArmyStack
+    int64_t slot, creature, count, attack, defense, damage_min, damage_max, health, speed, shots, casts, morale, luck;
+    uint8_t shooter, flying, undead;
+    const char *name_text_id;
+    size_t name_size;
+};
+struct HeroesOwnArmy {  // contract.OwnArmy
+    const char *subject;
+    size_t subject_size;
+    const char *role;
+    size_t role_size;
+    const HeroesOwnStack *stacks;
+    size_t count;
+};
+struct HeroesArmyList { uint64_t number; const HeroesOwnArmy *armies; size_t count; };
+struct HeroesTypedSource { void *context; const HeroesArmyList *(*armies)(void *context, uint64_t number); };
+
+thread_local const HeroesTypedSource *typed_source = nullptr;  // while this thread folds a message naming typed parts
+std::unordered_map<int64_t, int32_t> typed_armies;  // list number -> value, for typed_generation
+uint64_t typed_generation = 0;
+
+enum StackField { SF_NONE, SF_SLOT, SF_CREATURE, SF_COUNT, SF_NAME, SF_ATTACK, SF_DEFENSE, SF_DAMAGE_MIN, SF_DAMAGE_MAX,
+                  SF_HEALTH, SF_SPEED, SF_SHOTS, SF_CASTS, SF_MORALE, SF_LUCK, SF_SHOOTER, SF_FLYING, SF_UNDEAD };
+
+void typed_complete(int32_t type_index, std::vector<int32_t> &items) {  // the defaults record() gives a missing field
+    const VType &type = vtypes[(size_t)type_index];
+    for (size_t i = 0; i < items.size(); i++) {
+        if (items[i] >= 0) continue;
+        if (type.fields[i].fallback < 0) {
+            PyErr_Format(PyExc_ValueError, "Missing or invalid %s fields", type.name.c_str());
+            throw Fail();
+        }
+        items[i] = type.fields[i].fallback;
+    }
+}
+
+int32_t typed_own_armies(int64_t number) {
+    if (typed_generation != value_generation) { typed_armies.clear(); typed_generation = value_generation; }
+    auto found = typed_armies.find(number);
+    if (found != typed_armies.end()) return found->second;
+    const HeroesArmyList *list = typed_source && number >= 0 ? typed_source->armies(typed_source->context, (uint64_t)number) : nullptr;
+    if (!list || list->number != (uint64_t)number) {
+        PyErr_SetString(PyExc_ValueError, "A view names own armies its engine does not hold");
+        throw Fail();
+    }
+    static int32_t t_army = -1, t_stack = -1, f_subject = -1, f_role = -1, f_slots = -1;
+    static std::vector<StackField> stack_fields;
+    if (t_army < 0) {
+        t_stack = type_named("OwnArmyStack");
+        const int32_t army = type_named("OwnArmy");
+        static const std::pair<const char *, StackField> names[] = {
+            {"slot", SF_SLOT}, {"creature", SF_CREATURE}, {"count", SF_COUNT}, {"name_text_id", SF_NAME},
+            {"attack", SF_ATTACK}, {"defense", SF_DEFENSE}, {"damage_min", SF_DAMAGE_MIN}, {"damage_max", SF_DAMAGE_MAX},
+            {"health", SF_HEALTH}, {"speed", SF_SPEED}, {"shots", SF_SHOTS}, {"casts", SF_CASTS}, {"morale", SF_MORALE},
+            {"luck", SF_LUCK}, {"shooter", SF_SHOOTER}, {"flying", SF_FLYING}, {"undead", SF_UNDEAD}};
+        for (const VField &field : vtypes[(size_t)t_stack].fields) {
+            StackField code = SF_NONE;
+            for (const auto &[name, which] : names) if (field.name == name) code = which;
+            stack_fields.push_back(code);
+        }
+        const VType &type = vtypes[(size_t)army];
+        for (size_t i = 0; i < type.fields.size(); i++) {
+            if (type.fields[i].name == "subject") f_subject = (int32_t)i;
+            else if (type.fields[i].name == "role") f_role = (int32_t)i;
+            else if (type.fields[i].name == "slots") f_slots = (int32_t)i;
+        }
+        if (f_subject < 0 || f_role < 0 || f_slots < 0) { PyErr_SetString(PyExc_ValueError, "OwnArmy fields"); throw Fail(); }
+        t_army = army;
+    }
+    std::vector<int32_t> armies;
+    armies.reserve(list->count);
+    for (size_t a = 0; a < list->count; a++) {
+        const HeroesOwnArmy &army = list->armies[a];
+        std::vector<int32_t> stacks;
+        stacks.reserve(army.count);
+        for (size_t k = 0; k < army.count; k++) {
+            const HeroesOwnStack &stack = army.stacks[k];
+            std::vector<int32_t> items(stack_fields.size(), -1);
+            for (size_t i = 0; i < stack_fields.size(); i++) {
+                int64_t number_value = 0;
+                switch (stack_fields[i]) {
+                    case SF_NONE: continue;
+                    case SF_NAME: items[i] = v_scalar(V_STR, 0, string_id(stack.name_text_id, stack.name_size)); continue;
+                    case SF_SHOOTER: items[i] = stack.shooter ? v_true : v_false; continue;
+                    case SF_FLYING: items[i] = stack.flying ? v_true : v_false; continue;
+                    case SF_UNDEAD: items[i] = stack.undead ? v_true : v_false; continue;
+                    case SF_SLOT: number_value = stack.slot; break;
+                    case SF_CREATURE: number_value = stack.creature; break;
+                    case SF_COUNT: number_value = stack.count; break;
+                    case SF_ATTACK: number_value = stack.attack; break;
+                    case SF_DEFENSE: number_value = stack.defense; break;
+                    case SF_DAMAGE_MIN: number_value = stack.damage_min; break;
+                    case SF_DAMAGE_MAX: number_value = stack.damage_max; break;
+                    case SF_HEALTH: number_value = stack.health; break;
+                    case SF_SPEED: number_value = stack.speed; break;
+                    case SF_SHOTS: number_value = stack.shots; break;
+                    case SF_CASTS: number_value = stack.casts; break;
+                    case SF_MORALE: number_value = stack.morale; break;
+                    case SF_LUCK: number_value = stack.luck; break;
+                }
+                items[i] = v_scalar(V_INT, number_value);
+            }
+            typed_complete(t_stack, items);
+            stacks.push_back(v_items(V_RECORD, t_stack, std::move(items)));
+        }
+        std::vector<int32_t> fields(vtypes[(size_t)t_army].fields.size(), -1);
+        fields[(size_t)f_subject] = v_scalar(V_STR, 0, string_id(army.subject, army.subject_size));
+        fields[(size_t)f_role] = v_scalar(V_STR, 0, string_id(army.role, army.role_size));
+        fields[(size_t)f_slots] = stacks.empty() ? v_empty : v_items(V_TUPLE, -1, std::move(stacks));
+        typed_complete(t_army, fields);
+        armies.push_back(v_items(V_RECORD, t_army, std::move(fields)));
+    }
+    const int32_t value = armies.empty() ? v_empty : v_items(V_TUPLE, -1, std::move(armies));
+    if (typed_armies.size() > 4096) typed_armies.clear();
+    typed_armies.emplace(number, value);
+    return value;
+}
+
 // One observation object: the fields of Observation, a missing map taken from the previous view, tile changes
 // laid on the previous view's tiles (decode_observation with unchanged_map).
 int32_t parse_observation(Json &reader, int32_t previous) {
@@ -1690,11 +1815,26 @@ int32_t parse_observation(Json &reader, int32_t previous) {
     std::vector<int32_t> items(type.fields.size(), -1);
     bool has_changes = false;
     std::vector<int32_t> changes;
+    static int32_t own_index = -1;
+    if (own_index < 0) {
+        auto own = type.by_name.find("own_armies");
+        if (own == type.by_name.end()) { PyErr_SetString(PyExc_ValueError, "Observation own_armies"); throw Fail(); }
+        own_index = own->second;
+    }
+    int32_t checked = -1;  // the typed own armies the check mode names beside their JSON
     reader.expect('{');
     if (!reader.take('}')) {
         do {
             const std::string key = reader.string();
             reader.expect(':');
+            if (typed_source && (key == "own_armies" || key == "own_armies_number")) {
+                reader.ws();
+                if (key == "own_armies_number" || (reader.p < reader.end && *reader.p >= '0' && *reader.p <= '9')) {
+                    const int32_t typed = typed_own_armies(reader.integer());
+                    if (key == "own_armies") items[(size_t)own_index] = typed; else checked = typed;
+                    continue;
+                }
+            }
             if (key == "tile_changes") {
                 has_changes = true;
                 reader.expect('[');
@@ -1722,6 +1862,10 @@ int32_t parse_observation(Json &reader, int32_t previous) {
         if (items[i] >= 0) continue;
         if (type.fields[i].fallback < 0) { PyErr_SetString(PyExc_ValueError, "Incomplete observation"); throw Fail(); }
         items[i] = type.fields[i].fallback;
+    }
+    if (checked >= 0 && items[(size_t)own_index] != checked) {
+        PyErr_SetString(PyExc_ValueError, "Capture check: typed own armies differ from their JSON");
+        throw Fail();
     }
     return v_items(V_RECORD, T.observation, items);
 }
@@ -6777,8 +6921,9 @@ struct HeroesPolicyCallbacks {  // the table SocketPolicyTransport.h declares
     void *context;
     int (*deliver)(void *context, const char *data, size_t size);
     int (*decide)(void *context, char *answer, size_t capacity, size_t *size, int (*hold)(void *holder, int wait), void *holder);
+    int (*deliver_typed)(void *context, const char *data, size_t size, const HeroesTypedSource *source);  // HEROES03
 };
-const uint64_t HEROES_POLICY_CALLBACKS_MAGIC = 0x4845524f45533032ULL;  // "HEROES02"
+const uint64_t HEROES_POLICY_CALLBACKS_MAGIC = 0x4845524f45533033ULL;  // "HEROES03": with deliver_typed
 
 inline int64_t steady_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -7000,6 +7145,15 @@ int hosted_deliver_callback(void *context, const char *data, size_t size) {
     return code;
 }
 
+// A message that may name typed parts: the source answers for them while the message is folded, on this thread.
+int hosted_deliver_typed_callback(void *context, const char *data, size_t size, const HeroesTypedSource *source) {
+    struct Scope {
+        explicit Scope(const HeroesTypedSource *source) { typed_source = source; }
+        ~Scope() { typed_source = nullptr; }
+    } scope(source);
+    return hosted_deliver_callback(context, data, size);
+}
+
 int hosted_decide_callback(void *context, char *answer, size_t capacity, size_t *size, int (*hold)(void *holder, int wait), void *holder) {
     HostedSide &side = *(HostedSide *)context;
     EngineCall call(**side.game->shared);
@@ -7029,7 +7183,8 @@ int Hosted_init(HostedObject *self, PyObject *args, PyObject *) {  // Hosted(pro
             return -1;
         }
         self->sides[i] = HostedSide{self, i, (Producer *)producer, (SeatObject *)seat, 0,
-                                    HeroesPolicyCallbacks{HEROES_POLICY_CALLBACKS_MAGIC, &self->sides[i], hosted_deliver_callback, hosted_decide_callback},
+                                    HeroesPolicyCallbacks{HEROES_POLICY_CALLBACKS_MAGIC, &self->sides[i], hosted_deliver_callback, hosted_decide_callback,
+                                                          hosted_deliver_typed_callback},
                                     -1, -1};
     }
     Py_INCREF(producers); Py_INCREF(seats);
