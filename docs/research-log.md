@@ -27098,3 +27098,27 @@ tool now also writes the trainer's own processor time and what its loop spends r
 unpickling them. *If* `t10t` idles 3.1 s a game or less (as `t9n` did) and `t10` 3.6 s or more, the trainer's
 allocator is the cause, and the switch should give the trainer the allocator too; *otherwise* the cause is
 elsewhere. Games are expected to be those of the earlier runs.
+
+**What the check showed** (16:23:18–16:28:13 EET; four runs of 120 walk games, all 480 games the earlier runs').
+
+| run | usable games an hour | processor s a game | slots busy | idle slot-s a game | trainer: processor s (system) | receiving s | unpickling s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `t10` | 6,154 | 6.75 | 74.8% | 3.54 | 21.6 (19.4) | 42.2 | 1.6 |
+| `t10t` | 6,118 | 6.73 | 73.2% | 3.79 | 13.8 (9.8) | 39.3 | 1.1 |
+| `t10` | 6,380 | 6.50 | 71.7% | 3.84 | 24.7 (22.6) | 39.7 | 1.5 |
+| `t10t` | 6,639 | 6.81 | 79.7% | 2.64 | 12.6 (8.9) | 34.0 | 1.1 |
+
+- *As registered, not confirmed:* `t10t` idled 3.79 and 2.64 s a game, `t10` 3.54 and 3.84. TBB's allocator halves
+  the trainer's processor time, nearly all of it system time, but the slots do not follow it.
+- *What the trainer does instead:* the actors' messages of a run of 120 walk games are 5.2 thousand million bytes
+  (43 MB a game on average, the largest 147 MB: the seats' recorded arrays). The trainer's loop was inside
+  `recv_bytes` for 34 to 42 s of a run of about 70 s, at 0.12 to 0.15 GB/s; unpickling took 1.1 to 1.6 s.
+- *Why:* the pool's pipes are Unix stream sockets (`multiprocessing.Pipe`, duplex), whose send and receive buffers
+  are the system's default of 8 KB (`net.local.stream.sendspace`, `recvspace`). A game of 43 MB crosses in more
+  than 5,000 hand-offs between the copy that sends it and the trainer, and the standard library's `_recv` asks
+  `os.read` for the whole remaining message each time, so every chunk of 8 KB costs an allocation of up to the
+  message's size (the trainer's system time). The trainer reads one message at a time: a copy that finished its
+  game waits for the trainer, and its slot waits for the copy.
+- *A transfer alone* (private probe, the same kind of pipe, a spawned sender, 44 MB messages, an idle machine):
+  49 ms a message with the default buffers (0.94 GB/s), 8.9 ms with 256 KB, 7.7 ms with 1 MB, 12 ms with 4 MB.
+- *Next:* the pool's pipes with send and receive buffers of 1 MB. The bytes sent and received are the same.
