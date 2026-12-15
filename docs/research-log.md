@@ -26483,3 +26483,65 @@ Every run 48 of 48 usable, none failed.
   2.69. The walk's allocations gave the standing line about a tenth (sockets 1,795.5 to 2,020.7 games an hour).
 - *Not shown:* the registered factor (300 games a line, alternating pairs), anything about a training campaign
   on the new code, and the deterministic end of a game.
+
+### 2026-12-15 — Where a game's time goes now: VCMI's battle AI is a fifth of a walk-line game; two exact changes to the battle code (patch 0037, runtime `claude-games10x-v7a`); the comparison registered for this version
+
+**Profiles** (local; one game alone, hosted, the whole game sampled; working tree of the previous entry on runtime
+`v6b`; ten walk-line and five standing-line games of the load checks).
+
+- *The walk line.* `CBattleAI::activeStack`, VCMI's own battle AI playing the seats' battles on the thread that
+  applies packs, is 9 to 26% of a game's active samples: 17.9% of the ten games' samples together, and 38% in
+  game 56861. On the standing line it is 1.3 to 2.1%.
+- *One question asked far too often.* In game 56861, 2,430 of 9,534 samples are in
+  `BattleExchangeEvaluator::checkPositionBlocksOurStacks`, which a flying stack that cannot reach its target asks
+  for every hex it could land on. Of those, 1,179 are under `battleGetAllObstacles`: for each obstacle
+  `battleIsObstacleVisibleForSide` first asked `battleHasNativeStack`, which reads the native terrain of every
+  stack through the bonus system. Only a hidden spell-made obstacle's visibility depends on the answer.
+- *The standing line* (game 53260, 80,138 decisions, 12,544 samples) by the deepest of the listed functions:
+  following frames (`seat_frame`) 26.6%, reading messages 7.2%, the walk 12.4%, the plugin's captures 21.7%
+  (9.3% of it the observation: the army's text 4.4%, the window 2.0%, the movement limit 1.7%), carrying out
+  actions 5.4%, the worker's turn loop 3.7%, applying packs 4.7%, the server 2.5%, the battle AI 1.3%, other
+  9.3%. A third of all samples are in the allocator. No single place is left that is worth a tenth.
+
+**The change** (`engine/patches/0037-battle-obstacle-visibility-and-unit-list-references.patch`).
+
+- `CBattleInfoEssentials::battleIsObstacleVisibleForSide` asks whether the side has a native stack only for an
+  obstacle that is not visible without one. Exact by reading: an obstacle is visible to its caster's side, when
+  not hidden, or when revealed, or when a native stack of the side sees it; the last can only add visibility,
+  and the question itself changes nothing in the game (it reads bonuses, whose caches hold only what they read).
+- Two copies of a cached list of units (`getOneTurnReachableUnits`) became references; the lists are not
+  changed while they are read.
+- `tools/prepare_vcmi.py --check` passes. With this patch `libvcmi.dylib` and the battle AI's library are no
+  longer the baseline's bytes; `vcmiclient` and `vcmiserver` link the changed library.
+
+**Checked** (trial runtime `claude-games10x-v7a`, hosted, each game alone; the digests are the base's from the
+load checks; day-limit games, so the end-of-game race cannot hide a difference):
+
+| Game | processor seconds, `v6b` | `v7a` | digest |
+| --- | ---: | ---: | --- |
+| walk 56859 | 13.30 | 12.41 | the base's |
+| walk 56860 | 10.89 | 9.57 | the base's |
+| walk 56861 | 14.18 | 11.45 | the base's |
+| walk 56866 | 9.02 | 8.87 | the base's |
+| walk 56880 | 13.24 | 13.08 | the base's |
+| stand 53260 | 15.52 | 15.45 | the base's |
+
+The five walk games together: 60.63 to 55.38 s (−8.7%); one run each, alone on the machine. In game 56861 the
+battle AI fell from 3,647 to 1,878 samples. What is left of it is spread over many functions of the AI.
+
+**The comparison, registered before it runs.** The acceptance is the one of 2026-12-14; this fixes the versions
+and one reading rule.
+
+- *Base:* source `37a529f` on runtime `claude-nk-econ-v1`, as the campaign ran. *New:* this commit on runtime
+  `claude-games10x-v7a`, each game hosted in a copy of its actor (`HEROES_HOSTED_ENGINE=1`) with TBB's allocator
+  inserted (`DYLD_INSERT_LIBRARIES=/opt/homebrew/lib/libtbbmalloc_proxy.dylib`; already on the machine).
+- *Games:* each line's 300 recorded games (stand 53253–53552, walk 56853–57152) with the line's checkpoint,
+  settings and 365-day limit, 24 slots. Order in one sitting: base, new, base, new for the standing line, then
+  the same for the walk line. Nothing else of mine runs meanwhile; the load average before each run is recorded.
+- *Reading:* a new game counts as the base's when its digest is either base run's. The end-of-game race is a
+  naturally ended game with the same status, reason and day in which one seat's digest differs; whether that
+  seat's sample count differs too is reported beside it, because the base against itself showed that variant
+  (walk 56870). Any other difference, or a failure the base does not have, disqualifies the version.
+- *Factor:* usable games an hour of the new runs over the base runs, each pair and the mean. The goal is 10.
+  Expected from the load checks: about 1.6 for the standing line and a little over 3 for the walk line, so the
+  goal is not expected to be met; the run is to confirm what is true of this version.
