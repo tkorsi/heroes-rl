@@ -26207,3 +26207,63 @@ process started for each game, which keeps the function calls and loses the save
 **Acceptance** is unchanged: each line's 300 recorded games equal game for game, and no failure the base lacks.
 A failure's name may differ for the same event (an engine that crashes without a line of its own is
 `actor_died` when hosted and `unclean_exit` over sockets), so failures are compared by game and by count.
+
+### 2026-12-15 — stand2 and walk2 closed at 2240: the second decisive reading is undecided too; nothing is placed (observed)
+
+**What ran** (the user's jobs, read only). stand2-4, -5 and -6 trained updates 2205–2240 with the machine to
+themselves after walk2's end: 02:09:40–03:53:41, 03:54:42–05:34:23 and 05:34:44–07:17:25, each with exit 0 and
+every update valid. Their follow-ups benchmarked SGa and SGb at 2216 (391 s, 448 s), 2228 (378 s, 419 s) and 2240
+(222 s, 232 s); the last ended at 07:25:01. Both chains have ended as written: no stop file was written, no
+segment follows, and the whole queue the user's priority of 2026-12-14 names is done. The readings below are
+`analysis/read-lines.sh` over the saved benchmark records (`lines-described-2216`, `lines-described-2228`,
+`lines-reading-2240`, each `.txt` and `.json`).
+
+**The benchmark** (236 games a policy; no game failed; one win in all, RTa-2228's):
+
+| Policy | lost | cut off | parity d7 | parity d14 | parity d28 | NK won before d14 | took a NK town | recruited | no hero d7 | no hero d14 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| SGa-2216 | 207 | 29 | 65 | 95 | 58 | 16 | 7 | 126 | 7 | 6 |
+| SGb-2216 | 215 | 21 | 71 | 78 | 51 | 19 | 9 | 146 | 14 | 26 |
+| RTa-2216 | 206 | 30 | 101 | 104 | 70 | 30 | 35 | 200 | 11 | 17 |
+| RTb-2216 | 202 | 34 | 82 | 95 | 56 | 40 | 7 | 175 | 16 | 17 |
+| SGa-2228 | 206 | 30 | 71 | 99 | 58 | 16 | 5 | 133 | 5 | 5 |
+| SGb-2228 | 209 | 27 | 69 | 81 | 58 | 16 | 12 | 139 | 11 | 22 |
+| RTa-2228 | 210 | 25 | 97 | 108 | 68 | 39 | 32 | 204 | 11 | 12 |
+| RTb-2228 | 210 | 26 | 87 | 90 | 52 | 35 | 18 | 177 | 11 | 21 |
+| SGa-2240 | 212 | 24 | 77 | 101 | 57 | 16 | 2 | 139 | 8 | 11 |
+| SGb-2240 | 213 | 23 | 92 | 98 | 57 | 18 | 12 | 147 | 14 | 21 |
+| RTa-2240 | 211 | 25 | 107 | 120 | 84 | 32 | 31 | 212 | 10 | 15 |
+| RTb-2240 | 207 | 29 | 78 | 85 | 63 | 40 | 6 | 172 | 13 | 17 |
+
+**The lines** (map-sides with the walk line only / with the standing line only, the pooled sign test's p, the two
+pairs; 2216 and 2228 described, 2240 decisive):
+
+| Measure | 2216 | 2228 | 2240 |
+| --- | --- | --- | --- |
+| parity d14 (+) | 82/56, p 0.033, both for walk | 76/58, p 0.14, both for walk | 82/76, p 0.69, split |
+| parity d28 (+) | 63/46, p 0.13, both for walk | 56/52, p 0.77, split | 82/49, p 0.0050, both for walk |
+| NK won before d14 (−) | 53/18, p 3.9e-05, both against walk | 55/13, p 2.8e-07, both against walk | 58/20, p 2.0e-05, both against walk |
+| took a NK town | 39/13, p 0.0004, split | 49/16, p 5.1e-05, both for walk | 36/13, p 0.0014, split |
+| recruited anything | 124/21, both for walk | 130/21, both for walk | 120/22, both for walk |
+| parity d7 | 83/36, p 2.0e-05, both for walk | 85/41, p 0.0001, both for walk | 82/66, p 0.22, split |
+
+- *At 2240, as the rule reads it: undecided.* The walk line has parity at day 28 in its favour (p 0.0050, both
+  pairs) and Nullkiller's wins before day 14 against it (p 2.0e-05, both pairs). The standing line has the same
+  two measures the other way round: one in its favour under 0.017 and one against it under 0.05, each in both
+  pairs. Neither line wins the reading, as at 2204.
+- The registered consequence of two undecided readings is that the next placement is registered from the
+  readings. Nothing is placed now: the user's priority of 2026-12-14 ends training with these two lines until the
+  work on game generation is done, and the rule adopts nothing by itself.
+- What the four looks agree on (2204 to 2240, 36 updates, two pairs each): the walk line's agents recruit in far
+  more games and take Nullkiller towns more often, are at least level in army where the lines differ, and lose
+  before day 14 on two to four times as many of the map-sides where the lines differ (40/21, 53/18, 55/13,
+  58/20). The standing line's agents survive the first two weeks more often and do less. Neither line won more
+  than one game in 236.
+  The expectation written with the registration, that neither would win games against Nullkiller by 2240, held.
+- The limits of the registration stand: the lines differ in many settings at once, equal updates are not equal
+  samples, and nothing here is a measurement of speed.
+
+**For a later registration, not decided here.** The walk line's early losses are the one measure that separated
+the lines every time, and the restless rule showed the same cost when it was first applied (restplay, restplay2).
+A placement after the game-generation work would start from that: what the walk line's heroes do in the first
+two weeks that loses the game, read from its kept benchmark records.
