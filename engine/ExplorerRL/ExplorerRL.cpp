@@ -400,6 +400,8 @@ void ExplorerRL::writeMessage(const JsonNode & message)
 	lastEncodeMicros = metrics.encodeMicros;
 	lastSendMicros = metrics.sendMicros;
 	lastMessageBytes = metrics.wireBytes;
+	sentMessages.fetch_add(1, std::memory_order_relaxed);
+	sentBytes.fetch_add(static_cast<uint64_t>(std::max<int64_t>(0, metrics.wireBytes)), std::memory_order_relaxed);
 }
 
 JsonNode ExplorerRL::receiveMessage()
@@ -413,6 +415,7 @@ JsonNode ExplorerRL::receiveMessage()
 	ExperimentEventGuard event(evidenceActor.c_str(), "receive");
 	if(auto * evidence = explorer_rl::ContextualEvidence::current())
 		evidence->response(playerID.getNum(), response);
+	receivedMessages.fetch_add(1, std::memory_order_relaxed);
 	return response;
 }
 
@@ -881,6 +884,8 @@ bool ExplorerRL::executeRequest(const std::function<void()> & request, bool wait
 	if(issued)
 		*issued = true;
 	std::unique_lock lock(stateMutex);
+	if(!captureCountsPath.empty())
+		++counts.requests;
 	// Keep this local: a nested dialog answer has its own request identifier.
 	const int requestID = pendingRequest;
 	if(requestID < 0)
@@ -1512,11 +1517,24 @@ void ExplorerRL::writeCaptureCounts(int day)
 	field("print_equal", counts.printEqual);
 	field("built_equal", counts.builtEqual);
 	field("views", counts.views);
+	field("view_bytes", counts.viewBytes);
+	field("base_bytes", counts.baseBytes);
+	field("requests", counts.requests);
+	field("sent_messages", sentMessages.load(std::memory_order_relaxed));
+	field("sent_bytes", sentBytes.load(std::memory_order_relaxed));
+	field("received_messages", receivedMessages.load(std::memory_order_relaxed));
 	line += ",\"spoilers\":{";
 	bool first = true;
 	for(const auto & [type, count] : counts.spoilers)
 	{
 		line += std::string(first ? "" : ",") + "\"" + std::to_string(type) + "\":" + std::to_string(count);
+		first = false;
+	}
+	line += "},\"actions\":{";
+	first = true;
+	for(const auto & [kind, count] : counts.actions) // kinds are the action schema's words: letters and underscores
+	{
+		line += std::string(first ? "" : ",") + "\"" + kind + "\":" + std::to_string(count);
 		first = false;
 	}
 	line += "}}\n";

@@ -1043,6 +1043,7 @@ bool ExplorerRL::captureAtSameState(int day, explorer_rl::CaptureSignature & sig
 		shown = std::move(window);
 		std::string written(explorer_rl_json::RAW_JSON_MARK);
 		bool raw = !explorer_rl::ContextualEvidence::recordsMessages();
+		const size_t baseKept = raw && mapFields.isNull() ? state.lastBaseText.size() : 0; // 0 when written now
 		if(raw && mapFields.isNull())
 		{
 			// The latest view's JSON up to its window, written once for as long as that part stands.
@@ -1060,6 +1061,11 @@ bool ExplorerRL::captureAtSameState(int day, explorer_rl::CaptureSignature & sig
 		}
 		else if(raw)
 			raw = explorer_rl_json::appendMerged(written, std::as_const(state.lastObservation), mapFields);
+		if(raw && !captureCountsPath.empty())
+		{
+			counts.viewBytes += written.size();
+			counts.baseBytes += state.lastBaseText.empty() ? 0 : baseKept;
+		}
 		if(raw)
 			record["observation"].String() = std::move(written);
 		else
@@ -1255,6 +1261,8 @@ void ExplorerRL::captureContextualLocked()
 		written.assign(explorer_rl_json::RAW_JSON_MARK);
 		raw = explorer_rl_json::appendMerged(written, observation, mapFields);
 	}
+	if(raw && counting)
+		counts.viewBytes += written.size();
 	if(raw)
 		record["observation"].String() = std::move(written);
 	else
@@ -1626,6 +1634,13 @@ bool ExplorerRL::executeContextualAction(const JsonNode & action, int64_t decisi
 		// An action reads the latest view to find what it names, and such a read may leave a mark in it.
 		std::lock_guard lock(stateMutex);
 		contextState.lastPrint.reset();
+		if(!captureCountsPath.empty())
+		{
+			const std::string & named = action["kind"].String();
+			const bool word = !named.empty() && named.size() <= 40
+				&& std::all_of(named.begin(), named.end(), [](char c) { return (c >= 'a' && c <= 'z') || c == '_'; });
+			++counts.actions[word ? named : std::string("other")];
+		}
 	}
 	fields(action, townEconomy ? std::set<std::string>{"schema", "kind", "subject", "x", "y", "panel", "selection", "count", "destination"}
 		: std::set<std::string>{"schema", "kind", "subject", "x", "y"}, {"schema", "kind"});
