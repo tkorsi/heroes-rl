@@ -2394,12 +2394,36 @@ PyObject *py_value_tree(PyObject *, PyObject *args) {  // value_tree(value id, o
 
 // == the seat's encoder: payload trees of frames (policy.ContextualEncoder.encode) ================================
 
-int32_t first_slot(int32_t armies, int32_t ref, int32_t *army_out) {  // contract.army_slot: the first army and slot
-    for (int32_t army : V(armies).items) {
-        const int32_t army_type = V(army).type;
-        for (int32_t slot : V(vfield(army, army_type, "slots")).items)
-            if (vfield(slot, V(slot).type, "ref") == ref) { *army_out = army; return slot; }
+// Every slot of an armies value in order, with its ref and army: what first_slot scans, listed once for each value
+// (a value never changes while its id names it) instead of read through the values at every question. The guard
+// asks it of the same armies for each action it weighs.
+struct RefPlace { int32_t ref, army, slot; };
+const std::vector<RefPlace> &ref_places(int32_t armies) {
+    static std::unordered_map<int32_t, std::vector<RefPlace>> known;
+    static int32_t last = -1;
+    static const std::vector<RefPlace> *last_places = nullptr;
+    static uint64_t generation = 0;
+    if (generation != value_generation) { known.clear(); last = -1; last_places = nullptr; generation = value_generation; }
+    if (armies == last && last_places) return *last_places;
+    auto found = known.find(armies);
+    if (found == known.end()) {
+        if (known.size() >= 4096) known.clear();
+        std::vector<RefPlace> places;
+        for (int32_t army : V(armies).items) {
+            const int32_t army_type = V(army).type;
+            for (int32_t slot : V(vfield(army, army_type, "slots")).items)
+                places.push_back(RefPlace{vfield(slot, V(slot).type, "ref"), army, slot});
+        }
+        found = known.emplace(armies, std::move(places)).first;
     }
+    last = armies;
+    last_places = &found->second;  // stable until the table is cleared, which forgets it above
+    return found->second;
+}
+
+int32_t first_slot(int32_t armies, int32_t ref, int32_t *army_out) {  // contract.army_slot: the first army and slot
+    for (const RefPlace &place : ref_places(armies))
+        if (place.ref == ref) { *army_out = place.army; return place.slot; }
     *army_out = -1;
     return -1;
 }
@@ -2837,12 +2861,12 @@ int64_t swap_maximum(int32_t source_army, int32_t source, int32_t destination_ar
 
 struct SlotPlace { int32_t army, slot; };
 
-// army_slot's index, the first slot of each ref: the armies of one window have a few slots, and a scan of them
-// answers sooner than a table that would be built for every question.
+// army_slot's index, the first slot of each ref: the armies of one window have a few slots, and a scan of their
+// list (ref_places, made once for each armies value) answers sooner than a table that would be built for every
+// question.
 inline bool slot_place(int32_t armies, int32_t ref, SlotPlace &out) {
-    for (int32_t army : V(armies).items)
-        for (int32_t slot : V(field(army, G.army_slots)).items)
-            if (field(slot, G.slot_ref) == ref) { out.army = army; out.slot = slot; return true; }
+    for (const RefPlace &place : ref_places(armies))
+        if (place.ref == ref) { out.army = place.army; out.slot = place.slot; return true; }
     return false;
 }
 
