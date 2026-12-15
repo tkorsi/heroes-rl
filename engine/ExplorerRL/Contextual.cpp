@@ -1349,28 +1349,92 @@ void ExplorerRL::contextualTerminal(const char * outcome)
 	writeMessage(takeContextualRecords());
 }
 
+JsonNode ExplorerRL::contextualResultRecords(JsonNode result, int64_t decision)
+{
+	captureContextual();
+	{
+		std::lock_guard lock(stateMutex);
+		if(contextState.decision == decision && !terminal)
+		{
+			auto record = contextState.record("result", callback->getDate(Date::DAY));
+			record["decision_id"].Integer() = decision;
+			record["result"] = std::move(result);
+			contextState.records.push_back(std::move(record));
+			contextState.decision.reset();
+			contextState.executing = false;
+			contextState.executingHero.reset();
+			contextState.routeInteractions.reset();
+		}
+	}
+	return takeContextualRecords();
+}
+
 void ExplorerRL::contextualResult(JsonNode result, int64_t decision)
 {
 	buildAndSend([&]
 	{
 		const auto gameLock = readGameState();
-		captureContextual();
-		{
-			std::lock_guard lock(stateMutex);
-			if(contextState.decision == decision && !terminal)
-			{
-				auto record = contextState.record("result", callback->getDate(Date::DAY));
-				record["decision_id"].Integer() = decision;
-				record["result"] = std::move(result);
-				contextState.records.push_back(std::move(record));
-				contextState.decision.reset();
-				contextState.executing = false;
-				contextState.executingHero.reset();
-				contextState.routeInteractions.reset();
-			}
-		}
-		return takeContextualRecords();
+		return contextualResultRecords(std::move(result), decision);
 	});
+}
+
+void ExplorerRL::acknowledgeWithResult(int requestID, bool accepted)
+{
+	// The server acknowledges a request last of all it sends for it. What comes after the acknowledgement comes of
+	// another request: the next player's turn, which the server has started before it acknowledges the end of
+	// this one, or the next move of the player whose turn it is, when this was an answer given out of turn. The
+	// worker, woken by the acknowledgement, would write the result while that already happens: what the result
+	// sees, and where it stands among this player's records of what follows, would be the scheduler's choice. A
+	// policy answering over a socket is slow enough for the worker to come first every time; one called in this
+	// process is not. So a result that the acknowledgement alone decides is written here, by the thread that
+	// applies the packs and at the acknowledgement itself: the state is the one the acknowledgement left, as it
+	// is for a worker that wakes at once, and nothing of what follows stands before it.
+	std::lock_guard sendLock(sendMutex);
+	std::optional<explorer_rl::ContextualState::AcknowledgedResult> result;
+	{
+		std::lock_guard lock(stateMutex);
+		// The acknowledgement's own record, as acknowledgeRequest makes it; the worker hears of it last.
+		const auto found = contextState.requests.find(requestID);
+		if(found != contextState.requests.end())
+		{
+			if(contextState.decision == found->second.decision && !terminal)
+			{
+				auto record = contextState.record("acknowledged", callback->getDate(Date::DAY));
+				record["decision_id"].Integer() = found->second.decision;
+				record["command_index"].Integer() = found->second.command;
+				record["accepted"].Bool() = accepted;
+				contextState.records.push_back(std::move(record));
+			}
+			contextState.requests.erase(found);
+		}
+		if(accepted && contextState.resultAtAcknowledgement && contextState.decision == contextState.resultAtAcknowledgement->decision
+			&& !terminal && !stopping && failure.empty())
+			result = contextState.resultAtAcknowledgement;
+		contextState.resultAtAcknowledgement.reset();
+	}
+	if(result)
+	{
+		if(result->event)
+		{
+			JsonNode event;
+			event["kind"].String() = result->event;
+			contextualEvent(std::move(event));
+		}
+		writeMessage(contextualResultRecords(resultNode(result->status, true), result->decision));
+	}
+	std::lock_guard lock(stateMutex);
+	if(result)
+		contextState.resultWritten = result->decision;
+	acknowledgements[requestID] = accepted;
+}
+
+bool ExplorerRL::resultWrittenAtAcknowledgement(int64_t decision)
+{
+	std::lock_guard lock(stateMutex);
+	const bool written = contextState.resultWritten == decision;
+	contextState.resultAtAcknowledgement.reset();
+	contextState.resultWritten.reset();
+	return written;
 }
 
 void ExplorerRL::runContextualTurn(QueryID queryID, bool modalOnly)
@@ -1778,9 +1842,21 @@ bool ExplorerRL::executeContextualAction(const JsonNode & action, int64_t decisi
 		{
 			std::lock_guard lock(stateMutex);
 			contextState.issueArmed = true;
+			contextState.resultAtAcknowledgement = explorer_rl::ContextualState::AcknowledgedResult{decision, "turn_ended", "turn_end"};
+			contextState.resultWritten.reset();
 		}
 		bool issued = false;
-		const bool accepted = executeRequest([this] { callback->endTurn(); }, true, decision, &issued);
+		bool accepted = false;
+		try
+		{
+			accepted = executeRequest([this] { callback->endTurn(); }, true, decision, &issued);
+		}
+		catch(...)
+		{
+			resultWrittenAtAcknowledgement(decision);
+			throw;
+		}
+		const bool written = resultWrittenAtAcknowledgement(decision);
 		if(!issued || ended())
 		{
 			if(ended())
@@ -1789,6 +1865,9 @@ bool ExplorerRL::executeContextualAction(const JsonNode & action, int64_t decisi
 		}
 		if(!accepted)
 			throw std::runtime_error("Engine rejected contextual turn ending");
+		// The acknowledgement wrote the turn's end and its result (acknowledgeWithResult).
+		if(written)
+			return true;
 		JsonNode event;
 		event["kind"].String() = "turn_end";
 		{

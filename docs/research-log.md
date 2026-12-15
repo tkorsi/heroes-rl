@@ -26267,3 +26267,219 @@ pairs; 2216 and 2228 described, 2240 decisive):
 the lines every time, and the restless rule showed the same cost when it was first applied (restplay, restplay2).
 A placement after the game-generation work would start from that: what the walk line's heroes do in the first
 two weeks that loses the game, read from its kept benchmark records.
+
+### 2026-12-15 — Runtime `claude-games10x-v5`; the first games on the real engine: hosted games are the recorded games; one rule corrected; where one game's time goes (observed; single games, not the comparison)
+
+**Standing.** The queue's last follow-up ended at 07:25:01, which is the condition of the user's message of
+2026-12-14 for the assistant's own local profiles and comparative runs. Everything below was started by the
+assistant after that time, trains nothing and writes only under the private folder `games-10x`.
+
+**Frozen.** `runtime/claude-games10x-v5` from the build of commit `ba4d8a2`: `vcmiclient`, `libvcmi.dylib` and
+`vcmiserver` are byte for byte the baseline's (`claude-nk-econ-v1`); the plugin is `cd92ecc662b24a50`, the host
+library `libvcmiclienthost.dylib` is `5b6565c5ab9de958` and finds `libvcmi.dylib` beside itself. Source snapshots
+`games-10x/src-ba4d8a2` and `src-e566fdd`; versions `v5` (sockets) and `hosted` (`HEROES_HOSTED_ENGINE=1`).
+
+**Single games** (`games-10x/tool/hosted_one.py`: one recorded game alone, over sockets, hosted in a new process,
+or in a copy of the process as an actor copies itself; machine otherwise quiet).
+
+| Game | recorded | modes played | result |
+| --- | --- | --- | --- |
+| walk 56943 | completed, day 10, 62 + 259 decisions | `v5` sockets, hosted, copy with and without preload | all as recorded, one digest `fc1ca488c1f7863d` |
+| stand 53283 | completed, day 37, 1,888 + 1,946 | `v5` sockets ×4, hosted ×4, copy | as recorded; sockets `1a424dbbb1830f1a`, hosted `6e26544c8ac1417b`: see below; after the correction all `1a424dbbb1830f1a` |
+| stand 53313 | day limit, 26,873 + 38,426 | base sockets, `v5` sockets, hosted, copy | all as recorded, one digest `27a17303f08e9de6` |
+| walk 56869 | day limit, 5,448 + 5,953 | `v5` sockets, hosted | as recorded, one digest `9231be059366be17` |
+
+- These are the first games the new code played on the real engine: native seats under the walk line's guards,
+  the five savings of the capture, the callback transport, the engine as a library on a thread of a Python
+  process, and that process as a copy of another (macOS, with and without the library loaded before the copy).
+  All of it ran at the first attempt. For stand 53313 the base (source `37a529f`, runtime `claude-nk-econ-v1`)
+  was played too and gives the same digest as every new variant.
+- *A mistake of mine in the first trial.* I played walk 57152 and it came out unlike its record (day 14 against
+  day 7). It is a game of update 2207, which training played with a later checkpoint than the comparison's.
+  Only each line's first update (2205: games 56853–56952; 2169: 53253–53352) was played in training by the
+  comparison's checkpoint and can be held against the log; for the other 200 games of a line the base's replay is
+  the reference. The tool now compares with the log only when the recorded weights are the ones that played.
+
+**One rule corrected** (commit `e566fdd`). The hosted game of stand 53283 had one frame more for the loser: its
+turn-start decision, with the engine's terminal right behind it, was answered ("submitted") where the socket game
+holds the answer back. The socket loop makes an answer and then folds whatever has arrived before it sends; a
+terminal among it stops the answer. The hosted seat computed its answer under the interpreter's lock, which the
+engine's network thread was waiting for with that terminal. Two rules of `py_loop` are now the hosted seat's:
+what the engine has handed over while an answer was made is folded before the answer goes (a count of messages
+handed over and not yet folded, raised before the lock is asked for), and a decision is a request if its message
+was folded before the game began to end, whatever came behind it. The 24 local tests pass and the game is the
+socket game. This is the engine's known end-of-game race in the place where the two transports differ: a few
+games may still fall either way, as they do between two socket runs.
+
+**One game alone, processor seconds** (stand 53313, 65,299 decisions; one run each, so differences of a few
+percent mean nothing):
+
+| Version | actor | engine | together |
+| --- | ---: | ---: | ---: |
+| base, sockets | 8.65 | 6.50 | 15.15 |
+| `v5`, sockets | 8.90 | 4.93 | 13.83 |
+| hosted, a new process | | | 14.00 |
+| hosted, a copy | | | 13.98 |
+| base, sockets, `MallocNanoZone=1` | 6.94 | 6.36 | 13.30 |
+| `v5`, sockets, `MallocNanoZone=1` | 7.11 | 4.70 | 11.81 |
+| hosted, a new process, `MallocNanoZone=1` | | | 10.92 |
+| hosted, a copy, `MallocNanoZone=1` | | | 15.28 |
+| hosted, a new process, TBB's allocator inserted | | | 12.44 |
+| hosted, a copy, TBB's allocator inserted | | | 11.85 |
+
+Walk 56869 (11,401 decisions): `v5` sockets 2.37 (actor 1.33, engine 1.04), hosted 2.53, hosted with
+`MallocNanoZone=1` 1.92.
+
+- *A game alone costs far less than under the campaign's load.* The base needs 15 processor seconds for a
+  standing-line game alone; the stages' process records gave about 36 a game with 24 games on 16 cores. The
+  comparison is registered at that load, and what a change saves there cannot be read from a game alone.
+- *The capture's savings* take a quarter of the engine's time in this game (6.50 to 4.93 s), exactly.
+- *Stage 2 saves no processor time for a game alone*: system time fell by 0.8 s and user time rose by 1.0 s. What
+  it saves under load, and the actors it no longer restarts, the runs through the actor pool will show.
+- *The allocator.* Neither process uses the system's small-object allocator unless asked: with `MallocNanoZone=1`
+  the actor's time falls by a fifth, with every game unchanged. A copied process cannot use it (the system turns
+  it off in a copy, and the copy was slower with the variable set); TBB's allocator, which the machine already
+  has (`libtbbmalloc_proxy`, inserted by the loader), works in a copy and takes 15% off the hosted game.
+
+**Where the time goes** (the hosted game sampled for 7 s, 5,461 active samples; one process holds everything):
+
+| By library | share |
+| --- | ---: |
+| the system allocator | 33.7% |
+| the seats' own code (`heroes_native`) | 25.6% |
+| VCMI (`libvcmi`) | 10.5% |
+| `memcmp`, `memset`, `memmove` | 10.0% |
+| the plugin | 6.7% |
+| the network's arithmetic (BLAS, the vector `exp` and `tanh`, `fastnet`) | 6.8% |
+
+| By area | share | of it in the allocator |
+| --- | ---: | ---: |
+| choosing: the walk with the guard's rules (`Walk::run`) | 26.9% | 53% |
+| following frames (`seat_frame`) | 22.9% | 28% |
+| captures (`captureContextualLocked`) | 20.1% | 42% |
+| reading messages (`ingest_message`) | 6.0% | 21% |
+| applying packs (`CGameState::apply`) | 4.9% | 31% |
+
+- The saved samples of 2026-11-26 put the walk at an eighth of the actor; with the guard's rules played natively
+  it is the largest part of a standing-line game, and more than half of it is allocation: `slot_places` alone is
+  a quarter of the walk (292 of its 364 samples in the allocator), then `guard_permits`,
+  `army_operation_maximum` and the building of action records.
+- VCMI's rules and the network's arithmetic together are about a sixth of the game. Everything else is how the
+  seats and the plugin are written, and nearly half of all time is allocation and the copying around it. The
+  estimate of the staged program (about 3 times on the standing line by exact means) stands; the order of work
+  changes: the allocator and the walk's own allocations first, then frames, then captures.
+
+### 2026-12-15 — Under the campaign's load hosted games were not the recorded games; the cause; two results written at the acknowledgement (trial runtimes `claude-games10x-v6a`, `v6b`); the walk's allocations; 48-game load checks (observed; exploratory, not the registered comparison)
+
+**What was asked.** Do the new versions play the recorded games at the comparison's load, and at what rate? These
+runs were not registered beforehand and decide nothing: they are load checks on the way to the registered
+comparison. Each is the first 48 games of a line's first update (stand 53253–53300, walk 56853–56900) on 24
+slots with the comparison's checkpoint, settings and limits, one run a version, the base twice. A game is held
+against both base runs by the digest of what the update reads. In 48 games half are each actor's first game, so
+start-up weighs more than in the comparison's 300, and one run a version carries no spread.
+
+**First batch** (runtime `claude-games10x-v5`; sockets from source `ba4d8a2`, hosted from `e566fdd`). Every run:
+48 of 48 usable, none failed. "Same" is a game whose digest a base run gave; "end race" differs as the engine's
+end-of-game race does (a naturally ended game, one seat); "otherwise" is any other difference.
+
+| Version | games an hour | against base | processor seconds a game | same / end race / otherwise |
+| --- | ---: | ---: | ---: | --- |
+| stand, base (two runs) | 1,638.5 and 1,643.5 | 1 | 31.7 | 48 / 0 / 0 between them |
+| stand, `v5` sockets | 1,795.5 | 1.094 | 27.81 | 48 / 0 / 0 |
+| stand, `v5` sockets, `MallocNanoZone=1` | 2,076.6 | 1.265 | 25.20 | 48 / 0 / 0 |
+| stand, hosted | 2,119.9 | 1.292 | 24.70 | 1 / 2 / 45 |
+| stand, hosted, TBB's allocator | 2,409.7 | 1.468 | 21.77 | 2 / 2 / 44 |
+| walk, base (two runs) | 1,661.2 and 1,654.1 | 1 | 28.76 | 47 same, 1 differing (56870) |
+| walk, `v5` sockets | 4,030.6 | 2.432 | 11.21 | 46 / 2 / 0 |
+| walk, `v5` sockets, `MallocNanoZone=1` | 4,372.2 | 2.638 | 10.17 | 47 / 1 / 0 |
+| walk, hosted | 4,250.8 | 2.564 | 10.89 | 11 / 11 / 26 |
+| walk, hosted, TBB's allocator | 4,705.0 | 2.838 | 10.03 | 14 / 10 / 24 |
+
+- *Hosted games under load were other games*: 45 of 48 on the standing line. The single games of the previous
+  entry, played alone, had all been the recorded ones. A version whose games differ otherwise than the end race
+  is disqualified by the registered rule, so the hosted mode as committed (`ba4d8a2`, `e566fdd`) is not a
+  candidate. Nothing else used it: it is opt-in and no training ran on it.
+- *The base differs from itself in one walk game.* The two base runs gave game 56870's losing seat 3,540 and
+  3,541 samples. That is the end-of-game race with a sample more or less; the tool's class "end race" asks for
+  equal sample counts and so calls it "otherwise". The table's last column for the walk's base says so in words.
+
+**The cause, read from frames.** `games_per_hour.py play --expect RESULTS:LABEL` (local tooling) now keeps the
+recorded arrays of every seat whose digest no reference run gave; a second local script decodes the rows around
+the first differing frame of two recordings. One game played 24 times at once (stand 53260, runtime `v6a` of the
+next paragraph): over sockets 24 of 24 the base's digest, hosted 9 of 24, with 12 different digests of one seat.
+
+- A seat's stream is written by two threads: the thread that applies the server's packs (views, events,
+  acknowledgements, the terminal) and the seat's own worker (decisions and results). After a request the worker
+  waits until the applying thread has seen the acknowledgement, wakes, and writes the result. Meanwhile the
+  applying thread goes on: if the other player's next request is applied first, its view lands in this seat's
+  stream before the result.
+- Over sockets a woken worker gets a processor at once and the other seat's answer needs about a millisecond in
+  another process, so the result always came first. Hosted, the workers are the threads that run the seats' code:
+  the other worker answers in about 300 µs on a thread that is already running, while the woken one may wait a
+  scheduling quantum when 24 games share 16 cores. Alone on the machine it never lost; under load it lost often.
+- Three places were found. (1) The end of a turn: the result `turn_ended` against the next player's first
+  records. (2) An answer given while the other player moves (a level-up after a defence): the result
+  `capability_applied` against the other player's later views, in one case after the next day's first records.
+  (3) The end of the game: the loser's last result and decision against the "you lost" notice and the terminal.
+- A wait would not do: training runs with the evidence switch on, under which the applying thread holds one
+  process-wide mutex for a whole pack and a worker holds it for a whole message. The applying thread waiting
+  inside a pack for the worker's message would deadlock.
+
+**The change** (`engine/ExplorerRL`; uncommitted at the time of the runs, committed with this entry). The result
+of a request whose outcome the acknowledgement settles is written by the applying thread at the acknowledgement
+(`ExplorerRL::acknowledgeWithResult`): the view of the state as it is, the result, the decision closed. The
+worker arms it before the request (`ContextualState::resultAtAcknowledgement`) and afterwards learns that it was
+written. `v6a` does this for the end of a turn, `v6b` also for a capability's answer. The records and their order
+are the ones the socket game has; only the writing thread changed. `vcmiclient`, `libvcmi.dylib`, `vcmiserver`
+and the host library stay byte for byte the baseline's; plugin `2e904a5254b2dc34` (`v6a`), `3e010e64dd408617`
+(`v6b`). `tools/prepare_vcmi.py --check` passes. The end of the game is left as it is: see below.
+
+**The walk's allocations** (`heroes/model/native.cpp`, same commit; exact). A field read by a literal name
+remembers, at its place in the code, the type it last met and the field's index (the seats run one at a time);
+the table of slot places that was built for every question about an army became a scan of the few slots; the
+kinds of army operation are an enumeration, and their choices are kept by a number instead of a text.
+
+**Checks of the changed code.** The four reference games (stand 53283 and 53313, walk 56943 and 56869), over
+sockets and hosted, with `v6a` and with `v6b`: all eight the recorded digests each time. Stand 53313 alone:
+12.2 to 12.4 s where it was 13.8 to 14.0 s. The test suite (`python -m pytest tests`, scripted engines only):
+376 passed and 1 failed in the full run; the failing one is a local test of the local benchmark tool whose two
+back-to-back runs took the same run id (same second, same process), and its file passes alone (5 of 5).
+
+**Second and third batch** (source: the working tree with both changes; `t1` = runtime `v6a`, `t2` = `v6b`).
+Every run 48 of 48 usable, none failed.
+
+| Version | games an hour | against base | processor seconds a game | same / end race / otherwise |
+| --- | ---: | ---: | ---: | --- |
+| stand, `v6a` hosted | 2,266.9 | 1.381 | 22.43 | 44 / 2 / 2 |
+| stand, `v6a` sockets | 2,020.7 | 1.231 | 25.94 | 47 / 1 / 0 |
+| stand, `v6a` hosted, TBB | 2,571.8 | 1.567 | 20.36 | 47 / 1 / 0 |
+| walk, `v6a` hosted | 4,519.7 | 2.727 | 10.32 | 46 / 1 / 1 |
+| walk, `v6a` sockets | 4,480.4 | 2.703 | 10.54 | 47 / 0 / 1 |
+| stand, `v6b` hosted (two runs) | 2,344.3 and 2,310.2 | 1.429 and 1.408 | 22.36 and 22.26 | 47 / 1 / 0 and 46 / 2 / 0 |
+| stand, `v6b` sockets | 1,991.8 | 1.214 | 25.70 | 48 / 0 / 0 |
+| stand, `v6b` hosted, TBB | 2,597.6 | 1.583 | 20.15 | 47 / 1 / 0 |
+| walk, `v6b` hosted (two runs) | 4,758.1 and 4,808.8 | 2.870 and 2.901 | 9.71 and 10.06 | 46 / 2 / 0 both |
+| walk, `v6b` sockets | 4,454.3 | 2.687 | 10.29 | 48 / 0 / 0 |
+| walk, `v6b` hosted, TBB | 5,117.4 | 3.087 | 9.48 | 46 / 2 / 0 |
+
+- *With `v6a`* the end of the turn no longer differs; the three remaining "otherwise" games were decoded or
+  replayed. Stand 53260 and walk 56872 (hosted) are place (2); 24 copies at once gave 9 and 18 of 24 the base's
+  digest. Stand 53291 was not decoded and is presumed the same place. Walk 56889 over sockets is a day-limit game
+  with one seat's digest unlike the base's; 24 copies at once all gave the base's digest and that run's arrays
+  were not kept, so its cause is unknown. My guess, not evidence: place (2) at a low rate over sockets too, in
+  which case the base can differ from itself there.
+- *With `v6b`* no game of the six hosted runs (288 games) or the two socket runs (96) differs otherwise. 24
+  copies at once of stand 53260 and of walk 56872, hosted: 24 of 24 the base's digest each.
+- *What remains is the end of the game.* Ten seats in the six hosted runs (stand 53269 and 53283, walk 56864,
+  56870, 56873), each the losing seat of a naturally ended game. Two were decoded: the loser's last result before
+  the notice where the base usually has the notice first (53269), and the terminal before the loser's last result
+  and decision (56864). The socket runs of this entry show the same class in 0 to 2 games of 48, and the base
+  against itself in one. *Decision:* the end of the game is not made deterministic now. The base has no single
+  order there to be equal to, the registered rule tolerates exactly this class, and the client applies the end
+  of a game without a call before it, so a rule would need a new engine hook. The comparison will count the class
+  for each version.
+- *Rates* (one run each, 48 games): hosted with the system's allocator is 1.41 to 1.43 times the base on the
+  standing line and 2.87 to 2.90 on the walk's; with TBB's allocator inserted 1.58 and 3.09; sockets 1.21 and
+  2.69. The walk's allocations gave the standing line about a tenth (sockets 1,795.5 to 2,020.7 games an hour).
+- *Not shown:* the registered factor (300 games a line, alternating pairs), anything about a training campaign
+  on the new code, and the deterministic end of a game.

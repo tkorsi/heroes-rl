@@ -657,11 +657,17 @@ bool ExplorerRL::executeCapabilityAction(const JsonNode & action, int64_t decisi
 			contextState.capabilityDialog.reset();
 			change(contextState, mapContext(), callback->getDate(Date::DAY), "context", decision);
 		}
+		// The acknowledgement completes this request and writes its result (acknowledgeWithResult): an answer may
+		// be given while the other player moves, whose next move must not come before the result.
+		contextState.resultAtAcknowledgement = State::AcknowledgedResult{decision, "capability_applied", nullptr};
+		contextState.resultWritten.reset();
 		return true;
 	});
+	const bool written = resultWrittenAtAcknowledgement(decision);
 	if(ended()) return true;
 	if(!issued) return false;
 	if(answer && !accepted) throw std::runtime_error("Engine rejected the mandatory capability reply");
+	if(written) return true;
 	finish(accepted ? "capability_applied" : "rejected", accepted);
 	return true;
 }
