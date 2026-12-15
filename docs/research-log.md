@@ -27526,3 +27526,94 @@ large step is the typed design end to end: the plugin fills typed observations a
 recorder read them without a JSON tree, text or parse (about 19% of a standing game and 13% of a walking game net,
 touching most of the 17,000 lines of the seat and the plugin), then one thread and one state (about 10% more).
 That is about 2.6 and 5.1 times the base at the measured speeds of this evening, weeks of work, not 10.
+
+*Correction.* The investigation above ran from 21:50 to 21:56 EET, not to 22:10.
+
+### 2026-12-15 — The typed design, slice 1: own armies without JSON (registered before it is built)
+
+The user's words (about 21:54 EET): "Start the typed rewrite now. ... Begin with a measurable end-to-end slice
+removing JSON for a costly observation path. Compare correctness, CPU seconds per game and usable games/hour against
+t14 and the original baseline before widening the change. Preserve all game rules and checks."
+
+*Which path.* A private build of `t14`'s seat (`x2`, not committed) timed each observation field's parse, alone
+(system allocator), with the profiles for the plugin's side:
+
+| Per game | Standing 53313 | Walking 56880 |
+|---|---|---|
+| processor seconds | 12.9 | 14.05 |
+| the seat's `ingest_message` | 862 ms (295 MB of messages) | 762 ms (341 MB) |
+| of it, the observations (65,059 and 33,553; 5,885 and 3,431 memo hits) | 597 ms | 539 ms |
+| `window` | 271 ms, 65 MB | 72 ms, 28 MB |
+| `own_armies` | 142 ms, 127 MB | 112 ms, 186 MB |
+| `heroes`, `towns`, `resources`, the map | 74 ms | 75 ms |
+| the plugin's `JsonNode` work for own armies (profile) | 2.2% | 1.2% |
+| the plugin's same-state window (profile, `JsonNode` part) | 2.2% | 1.1% |
+
+The rest of the seat's time is per byte (the bracket index of a message, the observation memo's hash). Own armies
+are about 4% of a standing game and 3.5% of a walking one in all, the window about 6.5% and 2%; own armies come
+first because their schema is flat (`OwnArmy`, `OwnArmyStack`) and they cost about as much on both lines.
+
+*Hypothesis.* Handing a hosted seat its own armies as typed data (no `JsonNode`, no text, no parse) gives the same
+games with less processor time.
+
+*Version `t16`.* Source `t14` plus:
+1. The plugin keeps each own stack's statistics and each own army as typed data, built again when what the JSON
+   is built from changes (the same keys as today), and numbers each distinct list of own armies with a counter
+   shared by every seat of the process. In a hosted game whose seat offers the new table (`HEROES03`), a view's
+   JSON names its list (`"own_armies":N`) instead of holding it.
+2. While a message is delivered the seat asks the plugin for a list it has not seen (`HeroesTypedSource`) and
+   builds its value from the typed data as the JSON decoder builds it: the same scalars, records in the schema's
+   field order, the same tuples. Values are interned, so equal contents give the same value.
+3. Sockets, recorded evidence and any seat without the new table keep the JSON. A check mode
+   (`HEROES_CAPTURE_CHECK=1`) sends both forms; the seat builds both and requires the same value for every view.
+
+Runtime `claude-games10x-v12` (plugin and seat table). *Acceptance before a comparison:* the scripted tests pass;
+the ten reference games give their known digests, typed and in the check mode with no difference; alone, 53313
+and 56880 take at least 2% less processor time than `t14` (means of three alternating runs). *Then* a comparison
+as registered on 2026-12-14, base, `t14` and `t16` alternating, two runs of 300 games each per line, 24 slots:
+usable games an hour, processor seconds a game, the classes of every game. Expected: 2 to 4% fewer processor
+seconds a game than `t14` on both lines. *Anything else* (a different digest, a check failure) stops the step
+until explained.
+
+#### `t16` before its comparison (22:00 to 22:45 EET)
+
+*First build, stopped.* Runtime `claude-games10x-v12` (the plugin as registered) with the seat of the working tree
+gave two short reference games (53283 standing, 56943 walking) new digests, typed and in the check mode alike;
+the check mode reported no difference between a typed list and its JSON, and with `HEROES_TYPED_ARMIES=0` the
+same build gave the known digests. A digest of every trajectory field showed the same interned values (the same
+nodes) but 12,392 observation roots instead of 12,338: more views were sent. *Explanation.* The plugin sends a
+view only when its observation differs from the latest view's. An army's kept JSON is written again when one of
+its stacks' bonus trees changes, but it is then the same text and the observation stays equal. The typed entry
+built again took a new revision and its list a new number, so the observation differed and a view went out that
+the JSON version does not send. *Correction.* A new list keeps the latest list's number when its contents equal
+that list's (`TypedArmyLists::number` compares every field and name), however its entries were built. Every list
+numbered between two views is the earlier view's or becomes the later view's, so the number is equal exactly when
+the JSON would be. Built as runtime `claude-games10x-v13`; `v12` stays as the record of the first build.
+
+*Seat cleanup before the gates.* The typed source is now per thread and the typed callback wraps the plain one;
+the gates below ran on this seat, except the first alone round and the first full test run (the seat before it).
+
+*Gates on `v13`.*
+- Scripted tests: 362 passed and 20 failed in the full run; all 20 were in the two local hosted test files, whose
+  stand-in engine (`tests/hosted_host_local.py`, not committed) accepted only the old table. Accepting `HEROES03`
+  as well (the scripted engine still sends only JSON), the 24 tests of those files pass.
+- The ten reference games: the known digests typed, and in the check mode with no difference reported for any
+  view (every view's own armies built typed and from JSON and required equal).
+- Alone, processor seconds (user and system), system allocator, three alternating rounds each, the machine's
+  load average 5 to 6 from the user's applications:
+
+| Round | `t14` standing 53313 | `t16` standing | `t14` walking 56880 | `t16` walking |
+|---|---|---|---|---|
+| first seat, 1 to 3 | 14.05, 14.62, 13.92 | 13.08, 13.50, 12.92 | 14.12, 14.65, 14.22 | 13.61, 13.61, 14.81 |
+| final seat, 1 to 3 | 12.97, 14.28, 14.17 | 13.51, 13.37, 12.92 | 14.51, 14.63, 14.56 | 14.41, 15.04, 13.85 |
+| means | 14.20 then 13.81 | 13.17 then 13.27 | 14.33 then 14.57 | 14.01 then 14.43 |
+
+Standing: 7.3% then 3.9% less (5.6% over the six runs), above the registered 2%. Walking: 2.2% then 0.9% less
+(1.6% over six): *the walking gate is not met on the final seat.* A single walking run moves by about 4% (13.61
+to 15.04 for one version), so three runs cannot tell 1% from 3%. *Deviation, decided before the comparison:* it
+runs anyway, as registered, because the user's instruction asks for this comparison before the change is widened
+and its processor seconds a game (300 games a run, within about 0.5% between batches) are the measure the gate
+only screens for. Its walking result decides; the gate's failure stays on record.
+
+*The comparison* of commit `acc12ee` (`games-10x/results/batch-reg6.list`, labels `s300f-*` and `w300f-*`, 24
+slots): standing base, `t14`, `t16`, base, `t16`, `t14`, then walking in the same order, 300 games each.
