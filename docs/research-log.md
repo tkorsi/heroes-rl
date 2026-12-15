@@ -27135,3 +27135,27 @@ against `t10`, the first 120 recorded games of each line, 24 slots, in turn, two
 game the earlier runs'; the trainer's receiving time on the walk line from 34 to 42 s a run to a few seconds; the
 idle slot-seconds a walk game below `t10`'s 3.5 to 3.8. If they fall to 2.5 or less, a registered comparison with
 the base follows.
+
+**What the check showed** (16:38:03–16:55:33 EET; all 960 games the earlier runs').
+
+| line, run | usable games an hour | processor s a game | processors used | slots busy | idle slot-s a game | trainer: processor s | receiving s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| walk, `t10` | 5,655 | 7.65 | 12.02 | 75.6% | 3.73 | 21.8 | 35.7 |
+| walk, `t11` | 6,344 | 6.83 | 12.03 | 85.6% | 1.97 | 3.5 | 4.3 |
+| walk, `t10` | 6,253 | 6.75 | 11.72 | 75.0% | 3.46 | 21.3 | 38.7 |
+| walk, `t11` | 6,191 | 6.82 | 11.74 | 86.4% | 1.90 | 3.5 | 4.5 |
+| stand, `t10` | 2,474 | 17.66 | 12.14 | 87.0% | 4.54 | 16.4 | 37.7 |
+| stand, `t11` | 2,484 | 17.62 | 12.16 | 87.8% | 4.26 | 6.3 | 5.1 |
+| stand, `t10` | 2,478 | 17.73 | 12.20 | 87.1% | 4.49 | 14.9 | 29.8 |
+| stand, `t11` | 2,524 | 17.44 | 12.23 | 87.5% | 4.26 | 6.3 | 4.9 |
+
+- *As expected for the slots:* the trainer receives a walk run's 5.2 thousand million bytes in 4.3 to 4.5 s
+  instead of 36 to 39, and its processor time falls from 21 to 3.5 s; a walk game's slot idles 1.9 to 2.0 s
+  instead of 3.5 to 3.7, and the slots are busy 86% of a run instead of 75%.
+- *Not in the rate:* walk 6,268 against 5,954 games an hour by the means of the pairs (1.05; the pairs 1.12 and
+  0.99), standing 2,504 against 2,476 (1.01). Every run used 11.7 to 12.2 processors whatever the version: this
+  afternoon the processors that the user's programs left, not idle slots, bounded the rate. Slots that idle less
+  are worth something where processors are free; a game that needs fewer of them is worth something everywhere.
+- *Decision:* the registered comparison that this description announced is not run for this change alone. The
+  next registered comparison will include it with the next saving of processor time, and will be registered
+  before it runs.
