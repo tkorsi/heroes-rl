@@ -27483,3 +27483,20 @@ game, system share, processors in use):
 - *Not explained.* The trainer's receiving time for the hosted versions was 58 to 70 s a standing run and 47 to 53
   s a walk run, against 13 to 15 s and 12 s in the fourth comparison, with the same `t13`. Its effect on games an
   hour is inside the spread above. Not investigated further.
+
+### 2026-12-15 — An early stop of the route planner: exact, no gain (a quick probe, not registered beforehand)
+
+*Question.* Route planning is about 7.5% of a walking game (`planRoute` in the profile of 56880); its search
+(`CPathfinder::calculatePaths`) is 37% of that. Does stopping the search once the destination is settled save
+time? Not registered before it ran (a probe of a few minutes alone, no comparison); recorded here as such.
+
+*Implemented and reverted.* The planner's node storage gave no more neighbours once the destination's land node
+had left the queue. The pathfinder locks a node when it leaves the queue and never changes a locked node, so the
+path a plan reads cannot change. Runtime `claude-games10x-v11` (plugin `d6d1f13a501e…`), source of `t14`.
+
+*Observed.* The ten reference games gave their known digests. Alone, walk 56880 took 13.29 processor seconds on
+`t14` and 13.31 on the probe (means of four alternating runs on a quiet machine, 21:47 to 21:49 EET); standing
+53313 the same within 0.5%. The planner searches without a turn limit (a far target still needs its first turn),
+and a move's target is mostly far, so the search up to it is most of the search. No gain; the change was
+reverted. The other parts of a plan (building and dropping its view of the map for every plan, about 40% of
+`planRoute`) remain.
