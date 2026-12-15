@@ -27617,3 +27617,62 @@ only screens for. Its walking result decides; the gate's failure stays on record
 
 *The comparison* of commit `acc12ee` (`games-10x/results/batch-reg6.list`, labels `s300f-*` and `w300f-*`, 24
 slots): standing base, `t14`, `t16`, base, `t16`, `t14`, then walking in the same order, 300 games each.
+
+### 2026-12-16 — The registered comparison of `t16`: every game `t14`'s; 2.6% and 1.8% fewer processor seconds a game; 2.04 and 4.17 times the base
+
+**What ran** (22:44:47 EET on 2026-12-15 to 00:06:25 EET, list `batch-reg6.list`, private). Commit `acc12ee`
+with runtime `claude-games10x-v13` and the source snapshot `src-t16`, `HEROES_HOSTED_ENGINE=1
+HEROES_ALLOCATOR=tbb` as for `t14`; `t14` with `src-t14` and runtime `claude-games10x-v10`; the base, commit
+`37a529f` on runtime `claude-nk-econ-v1`. Twelve runs of 300 recorded games, 24 slots, in the registered order,
+with the jobs, checkpoints, settings and 365-day limit of every registered comparison. The load average was 7.1
+when it started (the user's applications). Usable games an hour (processor seconds a game, system share,
+processors in use):
+
+| Run | Standing line | Walk line |
+|---|---|---|
+| base 1 | 1,460.1 (31.36, 11.1%, 12.72) | 1,782.7 (28.90, 5.5%, 14.31) |
+| `t14` 1 | 2,797.7 (16.55, 7.7%, 12.86) | 7,174.6 (7.09, 11.4%, 14.14) |
+| `t16` 1 | 3,070.7 (16.03, 7.1%, 13.67) | 7,447.3 (6.94, 10.7%, 14.36) |
+| base 2 | 1,596.3 (30.88, 10.4%, 13.69) | 1,786.5 (28.93, 5.5%, 14.35) |
+| `t16` 2 | 3,169.9 (16.11, 7.4%, 14.18) | 7,423.8 (7.00, 11.4%, 14.43) |
+| `t14` 2 | 3,095.6 (16.45, 7.0%, 14.14) | 7,300.8 (7.10, 11.0%, 14.39) |
+| mean base | 1,528.21 (31.12) | 1,784.57 (28.91) |
+| mean `t14` | 2,946.68 (16.50): **1.928** | 7,237.68 (7.095): **4.056** |
+| mean `t16` | 3,120.31 (16.07): **2.042** | 7,435.51 (6.97): **4.167** |
+
+- *Games.* 3,600 of 3,600 usable, none failed; in each standing run 22 games ended naturally and 278 at the day
+  limit, in each walk run 161 and 139. Each version's two runs give one digest a game, and `t16`'s 1,200 games
+  are `t14`'s (all 600 of each line in the class "game"). Against every base run recorded so far (six labels of
+  the standing line, seven of the walk line): standing 600 the same game; walk 582 the same game and 18 "seats",
+  in each run the nine games of the fifth comparison (56870, 56936, 56978, 57049, 57090, 57094, 57098, 57137,
+  57144) with one seat's extra answer to the last decision of a naturally ended game (8 times blue, once red).
+  Against this batch's base only: standing 600 the same game; walk 578 the same game, 2 "seats" (57144) and 20
+  "end". Nothing in the class that disqualifies. The base's two runs disagree on 3 standing and 17 walk games. The
+  comparison tool's own summary, which reads only a game's status, last day and decision counts, names 57098,
+  57108 and 57144 of every walk run of `t14` and `t16` alike as "differing otherwise"; the classifier, which reads
+  the training arrays, puts them in "end" and "seats".
+- *Against `t14`* (the registered measure): processor seconds a game 0.974 on the standing line (16.07 against
+  16.50, 2.6% fewer) and 0.982 on the walk line (6.97 against 7.095, 1.8% fewer); microseconds a decision 243.2
+  and 244.4 against 251.2 and 249.5 standing, 412.0 and 415.5 against 421.0 and 421.2 walking. Every `t16` run is
+  below every `t14` run on both lines, and two runs of one version are within 0.9% of each other, so both
+  differences are resolved. The registered expectation (2 to 4% fewer) is met on the standing line and narrowly
+  missed on the walk line, as the alone gate had shown (1.6% over six runs). Usable games an hour are 1.059 and
+  1.027 times `t14`'s; they move with the processors a run gets (the first standing `t14` run had 12.9, the other
+  standing runs of both versions 13.7 to 14.2), so they are reported, not used to compare the two versions.
+- *Against the base:* 2.042 and 4.167 times its usable games an hour; `t14` gave 1.928 and 4.056 in this batch and
+  1.959 and 3.955 in the fifth. The base ran faster on the walk line than in the fifth comparison (1,784.6 against
+  1,641.3 games an hour, 28.91 against 29.38 processor seconds a game); every walk run had 14.1 to 14.4
+  processors in use, against 12.8 to 13.6 in the fifth. The load average rose to 74 during the walk runs (46 in
+  the fifth); the machine's other load was not recorded apart from the batch's own. The trainer's receiving time
+  was 21 to 38 s a standing run and 19 to 21 s a walk run for the hosted versions (58 to 70 and 47 to 53 s in the
+  fifth comparison).
+- *Estimate against result.* The registration put own armies at about 4% of a standing game and 3.5% of a walking
+  one (the seat's parse and the plugin's `JsonNode` work); the slice removed 2.6% and 1.8%, about two thirds and
+  one half of that. What the typed path still costs (building typed entries and lists, comparing a new list with
+  the latest one, building the interned values in the seat) was not profiled.
+
+**Assessment.** The first slice of the typed design is exact and saves 2.6% and 1.8% of a game's processor time,
+the size of the exact steps measured after `t14`; it stays in the product. The goal of 10 is not met. At a few
+percent a slice, the remaining typed slices (the window, then heroes, towns, resources and the map, then one
+thread a game) lead toward the estimate of 2026-12-15 for the full typed design with one thread (about 2.6 and
+5.1 times the base), not to 10.
