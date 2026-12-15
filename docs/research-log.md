@@ -26801,3 +26801,89 @@ protocol the one of the comparison above; this fixes the versions and what is re
 - *Also read, described:* the base runs of this morning's comparison as two more base runs for the classes
   above; the counters of held answers and of the applying thread's waits at the marks from one further run of
   each line's games with `HEROES_CAPTURE_COUNTS` set, where a wait that ran out must be 0.
+
+### 2026-12-15 — The registered comparison of `6d20020` (runtime `v9e`): one record a game in three runs of each line; 1.63 and 3.69 times the base on a busier machine
+
+**What ran.** 12:48:54–14:06:39 EET, as registered in the entry above: base, new, base, new on the standing line,
+the same on the walk line, then one more new run of each line with `HEROES_CAPTURE_COUNTS` set. Ten runs of 300
+games at 24 slots; all 3,000 games usable, none failed. Nothing else of mine ran. The machine was busier than in
+the morning's comparison: a virtual machine of the user's took one to one and a half processors throughout
+(seen at 12:34 and 12:48), and the runs used 12.8 to 13.9 processors against 14.4 to 15.1 in the morning. List
+and log: `results/batch-reg2.list`, `results/batch-reg2.log`; rows under the labels `s300b-*` and `w300b-*`.
+
+| Line, run | usable games an hour | wall s | processor s a game | processors used | load before → after |
+| --- | ---: | ---: | ---: | ---: | --- |
+| stand, base 1 | 1,539.3 | 701.6 | 31.86 | 13.62 | 2.9 → 15.1 |
+| stand, new 1 | 2,598.3 | 415.7 | 18.77 | 13.55 | 15.1 → 18.8 |
+| stand, base 2 | 1,561.6 | 691.6 | 31.75 | 13.77 | 18.8 → 16.3 |
+| stand, new 2 | 2,446.7 | 441.4 | 18.85 | 12.81 | 16.3 → 19.5 |
+| stand, new with counters | 2,568.1 | 420.5 | 18.74 | 13.37 | |
+| walk, base 1 | 1,657.4 | 651.6 | 29.18 | 13.43 | 18.1 → 27.1 |
+| walk, new 1 | 6,234.9 | 173.2 | 7.62 | 13.20 | 25.0 → 45.5 |
+| walk, base 2 | 1,752.1 | 616.4 | 28.63 | 13.93 | 45.5 → 42.2 |
+| walk, new 2 | 6,330.5 | 170.6 | 7.71 | 13.55 | 42.2 → 45.3 |
+| walk, new with counters | 6,389.9 | 169.0 | 7.72 | 13.69 | |
+
+**The factor.** Standing line: 1.688 and 1.567 by pair, 1.627 by the means (2,522.5 over 1,550.5 usable games an
+hour). Walk line: 3.762 and 3.613 by pair, 3.685 by the means (6,282.7 over 1,704.8). The goal is 10 and is not
+met. In processor seconds a game the versions stand as in the morning: 31.80 to 18.81 on the standing line
+(1.69; the morning's `v7` 31.40 to 18.69) and 28.91 to 7.67 on the walk line (3.77; the morning 28.55 to 7.74).
+Both versions made about a tenth fewer games an hour than in the morning, with fewer processors to themselves;
+the second new run of the standing line had the fewest (12.81) and gives the low pair. This version was not
+meant to be faster and is not: the registered expectation was 1.69 and 3.59.
+
+**One record.** The three new runs of each line agree on every one of the 300 games, seats and count of answers:
+0 differences in 900 games of the walk line and 0 in 900 of the standing line. The base's four runs (two today,
+two this morning) hold more than one record of 22 walk-line games (21 in a seat's record) and of 4
+standing-line games (2 in a seat's record).
+
+**Against the base** (a new run against today's two base runs; the two new runs give the same row):
+
+| | the game of a base run | one seat of a naturally ended game | both seats a base run's, the count not | otherwise |
+| --- | ---: | ---: | ---: | ---: |
+| stand, new | 299 | 0 | 1 | 0 |
+| stand, base 1 against base 2 | 299 | 0 | 1 | 0 |
+| walk, new | 285 | 14 | 1 | 0 |
+| walk, base 1 against base 2 | 286 | 13 | 1 | 0 |
+| stand, new, the morning's base runs added | 300 | 0 | 0 | 0 |
+| walk, new, the morning's base runs added | 289 | 9 | 2 | 0 |
+
+- No game to the day limit differs from any base run: 139 walk-line and 278 standing-line games against four
+  base runs each, 0 differences in 1,668. No game differs in both seats, or in status, reason or last day. By the
+  registered reading the version is not disqualified. (The tool's own class "end race" asks for equal sample
+  counts and one differing seat, as noted earlier today, and so lists five of these walk-line games a run and the
+  standing line's game as "otherwise"; the registered reading reports the sample count beside the class.)
+- *The expectation of "no more than the base's own" is missed by one game:* a new run differs from both of
+  today's base runs in 15 walk-line games, the base's two runs from each other in 14. Against any single base run
+  the new version's seat records differ in 15 to 18 of the 161 naturally ended games; the four base runs differ
+  from one another in 12 to 20. On the standing line it is 0 to 2 against 0 to 2.
+- *One thing is systematic, and it is this version's.* In 4 to 9 of the 161 naturally ended walk-line games a
+  base run has one sample more than the new version in one seat: the seat whose move ended the game was asked
+  again, and its answer was taken and acted on before the game's end was applied (both of today's base runs have
+  it in five games: 56936, 57049, 57090, 57137, 57144). The base's runs differ in that among themselves in 3 to
+  5 games a pair: it is timing there. The new version never gives that answer, so it never has that sample. On
+  the standing line the sample counts of all 22 naturally ended games are the base's in all four base runs.
+- *The nine walk-line games whose seat is no base run's:* in five the base holds two to four records of the game
+  (56978, 57049, 57094, 57108, 57137); in three it gave one record four times, with the sample more (56936,
+  57090, 57144); in one (56962, a six-day game) it gave one record four times with one answer fewer worked out
+  and its last records in another order. Decoded for the new version, hosted and over sockets alike: the move's
+  result, the next decision, then that decision withdrawn and the terminal. The expectation "the base disagrees
+  with itself or answered one more question" holds for eight of the nine.
+
+**The counters** (described; the third new run of each line, whose games are the other two runs' games).
+Standing line: 44 marks in the 22 naturally ended games; the applying thread waited 248 ms at them in all, at
+most 115 ms in one game, and no wait ran out; 6,930 of the 18,657,970 answers given were held (0.037%), for
+2.6 s in all and at most 127 ms in one game. Walk line: 322 marks in 161 games; 363 ms in all, at most 73 ms in
+one game, none ran out; 4,746 of 4,461,094 answers held (0.106%), 2.5 s in all, at most 155 ms in one game. The
+bound of two seconds was never near.
+
+**What this supports.** A hosted game of this version is one record at its end under the campaign's load: 1,800
+games in three runs a line, where the version before differed from itself in 15 walk-line games between its two
+runs (14 in a seat's record). Off the natural end its games are the base's, game for game. At the natural end
+its record is one of the orders the base writes, with the last answer of the seat that ended the game never
+taken. The rate is unchanged.
+
+**Limitations.** Two pairs a line on a machine that other programs were using; the low standing-line pair is
+that, by the processors used, not a measured property of the version. Three runs are not a proof of a single
+record. The sample the base sometimes has and this version never has is one decision of a won game; what it does
+to an update was not measured, and no training ran.
