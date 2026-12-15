@@ -24,6 +24,22 @@
 #include "../lib/mapping/CCastleEvent.h"
 #include "../lib/rmg/CMapGenOptions.h"
 #include "../server/ExperimentReplay.h"
+#include "../lib/callback/ExperimentHooks.h"
+
+namespace
+{
+// Every change of the environment is announced: the engine keeps the switches it reads from it until then.
+void setEnvironment(const char * key, const char * value)
+{
+	setenv(key, value, 1);
+	experimentEnvironmentChanged();
+}
+void unsetEnvironment(const char * key)
+{
+	unsetenv(key);
+	experimentEnvironmentChanged();
+}
+}
 
 namespace
 {
@@ -151,7 +167,7 @@ bool viewsRepeatMap(const std::vector<JsonNode> & tape)
 
 void ContextualReplay::configureControllers(const JsonNode & header)
 {
-	unsetenv("EXPLORER_RL_PLAYER");
+	unsetEnvironment("EXPLORER_RL_PLAYER");
 	// The recorded contract selects regenerated observation fields. Do not inherit
 	// a caller's opt-in when verifying an older capture without this extension.
 	if(header.Struct().count("army_information"))
@@ -159,10 +175,10 @@ void ContextualReplay::configureControllers(const JsonNode & header)
 		if(header["interface"].String() != "adventure-capabilities-v1" || !header["army_information"].isString()
 			|| header["army_information"].String() != explorer_rl::ContextualEvidence::OWN_ARMY_INFORMATION)
 			throw std::runtime_error("Unsupported contextual replay army information contract");
-		setenv("EXPLORER_RL_ARMY_INFORMATION", explorer_rl::ContextualEvidence::OWN_ARMY_INFORMATION, 1);
+		setEnvironment("EXPLORER_RL_ARMY_INFORMATION", explorer_rl::ContextualEvidence::OWN_ARMY_INFORMATION);
 	}
 	else
-		unsetenv("EXPLORER_RL_ARMY_INFORMATION");
+		unsetEnvironment("EXPLORER_RL_ARMY_INFORMATION");
 	if(header["schema"].String() == explorer_rl::ContextualEvidence::BUILTIN_SCHEMA)
 	{
 		const auto & players = header["controllers"]["explorer_players"];
@@ -170,10 +186,10 @@ void ContextualReplay::configureControllers(const JsonNode & header)
 			|| players.Vector().size() != 1 || players[0].getType() != JsonNode::JsonType::DATA_INTEGER
 			|| (players[0].Integer() != 0 && players[0].Integer() != 1))
 			throw std::runtime_error("Invalid recorded built-in controller configuration");
-		setenv("EXPLORER_RL_BUILTIN_OPPONENT", "Nullkiller", 1);
-		setenv("EXPLORER_RL_PLAYERS", players[0].Integer() == 0 ? "0" : "1", 1);
-		setenv("VCMI_EXPERIMENT_CONTEXTUAL_EVIDENCE", "1", 1);
-		setenv("EXPLORER_RL_INTERFACE", header["interface"].String().c_str(), 1);
+		setEnvironment("EXPLORER_RL_BUILTIN_OPPONENT", "Nullkiller");
+		setEnvironment("EXPLORER_RL_PLAYERS", players[0].Integer() == 0 ? "0" : "1");
+		setEnvironment("VCMI_EXPERIMENT_CONTEXTUAL_EVIDENCE", "1");
+		setEnvironment("EXPLORER_RL_INTERFACE", header["interface"].String().c_str());
 		if(header["controllers"] != experimentBuiltinControllers())
 			throw std::runtime_error("Recorded built-in controller fields differ from the supported mapping");
 	}
@@ -181,8 +197,8 @@ void ContextualReplay::configureControllers(const JsonNode & header)
 	{
 		if(header["schema"].String() != explorer_rl::ContextualEvidence::SCHEMA || !header["controllers"].isNull())
 			throw std::runtime_error("Unknown contextual controller mode");
-		unsetenv("EXPLORER_RL_BUILTIN_OPPONENT");
-		setenv("EXPLORER_RL_PLAYERS", "0,1", 1);
+		unsetEnvironment("EXPLORER_RL_BUILTIN_OPPONENT");
+		setEnvironment("EXPLORER_RL_PLAYERS", "0,1");
 	}
 }
 
@@ -226,18 +242,18 @@ JsonNode ContextualReplay::run(const std::vector<JsonNode> & tape, bool prefix)
 	auto evidence = std::make_shared<explorer_rl::ContextualEvidence>(tape, prefix);
 	const auto & header = evidence->header();
 	const int learner = experimentBuiltinLearner();
-	setenv("VCMI_EXPERIMENT_CONTEXTUAL_EVIDENCE", "1", 1);
-	setenv("EXPLORER_RL_EPISODE", header["episode"].String().c_str(), 1);
-	setenv("EXPLORER_RL_INTERFACE", header["interface"].String().c_str(), 1);
+	setEnvironment("VCMI_EXPERIMENT_CONTEXTUAL_EVIDENCE", "1");
+	setEnvironment("EXPLORER_RL_EPISODE", header["episode"].String().c_str());
+	setEnvironment("EXPLORER_RL_INTERFACE", header["interface"].String().c_str());
 	// The capture selects the form of its decisions, never the caller's
 	// environment: set both ways, so a compact capture verifies from a shell
 	// without the variable and an older one from a shell that still has it.
 	const bool repeatedObservation = decisionsRepeatObservation(tape);
-	setenv("EXPLORER_RL_DECISION_OBSERVATION", repeatedObservation ? "1" : "0", 1);
+	setEnvironment("EXPLORER_RL_DECISION_OBSERVATION", repeatedObservation ? "1" : "0");
 	const bool repeatedMap = viewsRepeatMap(tape);
-	setenv("EXPLORER_RL_REPEATED_MAP", repeatedMap ? "1" : "0", 1);
-	setenv("EXPLORER_RL_TILE_CHANGES", viewsListTileChanges(tape) ? "1" : "0", 1);
-	unsetenv("VCMI_EXPERIMENT_REPLAY");
+	setEnvironment("EXPLORER_RL_REPEATED_MAP", repeatedMap ? "1" : "0");
+	setEnvironment("EXPLORER_RL_TILE_CHANGES", viewsListTileChanges(tape) ? "1" : "0");
+	unsetEnvironment("VCMI_EXPERIMENT_REPLAY");
 	setExperimentEvidenceHooks(evidence);
 	{
 		Settings session = settings.write["session"];

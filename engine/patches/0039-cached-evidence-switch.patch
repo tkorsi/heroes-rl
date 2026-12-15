@@ -1,0 +1,43 @@
+--- a/lib/callback/CDynLibHandler.cpp
++++ b/lib/callback/CDynLibHandler.cpp
+@@ -184,10 +184,27 @@
+ 		gate();
+ }
+ 
++// Read at every pack and event: getenv walks the whole environment each time. The answer is kept with the
++// generation of the environment it was read in; a change of the environment (experimentEnvironmentChanged)
++// starts a new generation, and the first reader after it reads the environment again.
++static std::atomic<uint64_t> experimentEnvironmentGeneration{1};
++static std::atomic<uint64_t> contextualEvidenceRead{0}; // generation << 1 | answer; generation 0: never read
++
++void experimentEnvironmentChanged()
++{
++	experimentEnvironmentGeneration.fetch_add(1, std::memory_order_acq_rel);
++}
++
+ bool contextualEvidenceEnabled()
+ {
++	const uint64_t generation = experimentEnvironmentGeneration.load(std::memory_order_acquire);
++	const uint64_t read = contextualEvidenceRead.load(std::memory_order_acquire);
++	if((read >> 1) == generation)
++		return (read & 1) != 0;
+ 	const char * value = std::getenv("VCMI_EXPERIMENT_CONTEXTUAL_EVIDENCE");
+-	return value && std::string(value) == "1";
++	const bool enabled = value && std::string(value) == "1";
++	contextualEvidenceRead.store(generation << 1 | (enabled ? 1 : 0), std::memory_order_release);
++	return enabled;
+ }
+ 
+ int experimentBuiltinLearner()
+--- a/lib/callback/ExperimentHooks.h
++++ b/lib/callback/ExperimentHooks.h
+@@ -41,6 +41,9 @@
+ /// Diagnostic-only serialization of client callbacks and adapter operations.
+ /// Nothing in this interface is a learner observation.
+ DLL_LINKAGE bool contextualEvidenceEnabled();
++/// Whoever changes this process's environment while the engine may read it says so: the switches read from
++/// it are read again after this.
++DLL_LINKAGE void experimentEnvironmentChanged();
+ /// Explicit evaluation-only controller mapping; -1 preserves legacy self-play.
+ DLL_LINKAGE int experimentBuiltinLearner();
+ DLL_LINKAGE JsonNode experimentBuiltinControllers();
