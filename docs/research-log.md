@@ -27500,3 +27500,29 @@ path a plan reads cannot change. Runtime `claude-games10x-v11` (plugin `d6d1f13a
 and a move's target is mostly far, so the search up to it is most of the search. No gain; the change was
 reverted. The other parts of a plan (building and dropping its view of the map for every plan, about 40% of
 `planRoute`) remain.
+
+### 2026-12-15 — What is left after `t14`: measured sizes of the remaining exact steps
+
+Read-only investigation (profiles of 53313 and 56880 alone, two single games alone for counters, 21:50 to 22:10 EET).
+
+- *Thread hand-offs.* A standing game makes about 95,600 context switches (1.5 a decision) and a walking game
+  47,600 (0.75 a decision), as `getrusage` reports them on macOS. At a few microseconds of processor time each
+  that is a few percent of a game: one thread per game would save about that, and the pack applied twice (the
+  client's copy of the state) a few percent more.
+- *The capture.* Own armies, their texts and the movement limit are already kept by VCMI's bonus-tree version;
+  what remains (`ownArmyText` 5.1%, `getAllBonuses` 3.5%, `TurnInfo` 1.9% of a standing game) is rebuilt because
+  the standing line's army operations change those versions at almost every step.
+- *JSON trees in the plugin.* 7.3% of a standing game is `JsonNode` work under the plugin's functions; the same-
+  state capture's window (built, compared and written for every view) is 4.6%. Writing the window as text and
+  comparing texts would save about 2.5% of a standing game and less of a walking one.
+- *The guard* (15.9% of a standing game inside its walk) already keeps each candidate's answer for a decision;
+  its answers depend on the tracker's state, which changes with every action, so a memo across decisions would
+  rarely hit.
+- *The network* already keeps the encodings of repeated subtrees and the map's summary.
+
+*Assessment.* Each remaining exact step is worth 1 to 3% of a game, about the size of `t14`, under the ±5% of a
+comparison's games an hour (processor seconds a game under load repeat within 0.5% and resolve it). The one
+large step is the typed design end to end: the plugin fills typed observations and the seat's guard, frame and
+recorder read them without a JSON tree, text or parse (about 19% of a standing game and 13% of a walking game net,
+touching most of the 17,000 lines of the seat and the plugin), then one thread and one state (about 10% more).
+That is about 2.6 and 5.1 times the base at the measured speeds of this evening, weeks of work, not 10.
