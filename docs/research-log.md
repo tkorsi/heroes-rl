@@ -27171,3 +27171,51 @@ the base follows.
   53313 the tracker's share stayed where it was (6.1% before, 6.3% after) and the computation of blocked swaps
   was 0.6% before. The swap-key comparisons that the profiler charges to the tracker are not that computation.
   Reverted; nothing committed.
+
+### 2026-12-15 — What a game does under load, and the guard's slot list (commit `57742bb`)
+
+*Question:* where the processor time of a game played among others goes beyond what it does alone, and which
+exact saving comes next. Private diagnostics only (a sampled series of each game process: processor time, faults,
+context switches, system calls, footprint, instructions and cycles every 0.2 s; tooling in private storage).
+
+- *Observed, standing game 53313 alone (t11, 17:20–17:25 EET):* about 7,000 context switches, 21,000 system calls
+  and 4,000–5,000 page faults a second of play, the footprint growing from 0.3 to 1.0 GB over the game (the seat's
+  tables of the game). Instructions per cycle stay between 2.8 and 2.9 through the game: the growing tables do not
+  slow it down alone.
+- *Observed, the same game as 8 copies at once:* after the first two seconds the kernel's share of a copy's time is
+  what it is alone (about 5%); instructions per cycle fall to 2.2–2.5. The kernel time that grew with load in the
+  probes of today comes mostly from fresh processes starting together (1.3 s of system time in a copy's first two
+  seconds against 0.25 alone), which the pool's copies of one actor do not do. During play, the load costs
+  instructions per cycle (shared caches), not kernel time.
+- *The engine's bonus system* (7.4% of the standing game) is mostly morale recomputed when stacks move
+  (`updateMoraleBonusFromArmy`) and the slowest creature's speed for movement points; its cache is invalidated by
+  any change of the tree. Not attempted: a change to the engine's core with a small expected gain.
+- *The network's tanh* (6.0% of a walking game, 1.6% of a standing one) is torch's 145-instruction vector function
+  with two divisions, called through a pointer; an inlined exact copy would save at most about 1.5% of a walking
+  game. Not attempted.
+- *Implemented (`57742bb`):* the guard's `first_slot` and `slot_place` scan a list of each armies value's slots
+  (ref, army, slot) made once and kept with the value's id, instead of reading the interned values for every
+  action weighed. *Tested:* the native guard tests against the Python guard (65 passed), the scripted suite
+  (382 passed; one intermittent failure of the local benchmark tool's own test traced to two runs of one process
+  started in the same second sharing a run id, fixed in the local tool), the ten reference games hosted (all the
+  same, twice). *Observed:* in a profile of standing game 53313 `first_slot` falls from 1.9% to 0.9% of the game
+  and the guard's walk from 17.1% to 15.9%; single-game times alone are within their noise.
+
+**The comparison of `57742bb`, registered before it runs.** The acceptance is the one of 2026-12-14 and the protocol
+the one of today's comparisons; `57742bb` holds the allocator switch of `96fbf9a`, the pipes of `b454d9d` and the
+slot list above.
+
+- *Base:* source `37a529f` on runtime `claude-nk-econ-v1`. *New:* commit `57742bb` (snapshot `src-t13`, equal to
+  the commit's tree) on runtime `claude-games10x-v9e`, hosted, `HEROES_ALLOCATOR=tbb`.
+- *Games:* each line's 300 recorded games with the line's checkpoint, settings and 365-day limit, 24 slots; base,
+  new, base, new for the standing line, then for the walk line, in one sitting; nothing else of mine runs; the load
+  before each run and what else the machine was doing are recorded. At registration (17:55 EET) the user's own
+  programs took about 2.5 processors (a music program, the window server, a messenger, a browser, indexing).
+- *Reading, as registered:* a new game counts as the base's when its digest is either base run's; the end-of-game
+  race is a naturally ended game with the same status, reason and day in which one seat's digest differs; a game
+  whose two seats are a base run's and whose count of answers is not is its own class; any other difference, or
+  a failure the base does not have, disqualifies the version.
+- *Expected:* the two new runs agree on every game, and every new game has the digest today's earlier new runs
+  gave it (600 of 600 a line). A factor about 1.8 on the standing line and 3.5 to 4.0 on the walk line, the walk
+  line's slots idle about half as long as in the third comparison; with other programs taking processors, the
+  processor seconds a game and the processors used are read beside the factor.
