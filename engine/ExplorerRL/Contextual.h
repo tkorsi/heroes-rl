@@ -203,6 +203,13 @@ struct ContextualState
 	std::optional<int64_t> decision;
 	bool executing = false;
 	bool issueArmed = false;
+	/// A result that the acknowledgement itself writes (requestRealized): the decision whose request, once the
+	/// server has accepted it, has this result whatever comes next, with the event that goes before it, if any.
+	/// From the request's issue until its acknowledgement, which names the decision in ``resultWritten`` for the
+	/// worker.
+	struct AcknowledgedResult { int64_t decision; const char * status; const char * event; };
+	std::optional<AcknowledgedResult> resultAtAcknowledgement;
+	std::optional<int64_t> resultWritten;
 	int64_t commands = 0;
 	int64_t interactions = 0;
 	std::optional<int64_t> routeInteractions;

@@ -582,29 +582,57 @@ void ExplorerRL::requestSent(const CPackForServer *, int requestID)
 	}
 }
 
+void ExplorerRL::acknowledgeRequest(PackageApplied * pack)
+{
+	std::lock_guard lock(stateMutex);
+	// BattleAI uses the same callback. Parent moves and nested dialogs
+	// have separate IDs; responses may precede requestSent returning.
+	acknowledgements[pack->requestID] = pack->result;
+	if(contextual)
+	{
+		const auto found = contextState.requests.find(pack->requestID);
+		if(found != contextState.requests.end())
+		{
+			if(contextState.decision == found->second.decision && !terminal)
+			{
+				auto record = contextState.record("acknowledged", callback->getDate(Date::DAY));
+				record["decision_id"].Integer() = found->second.decision;
+				record["command_index"].Integer() = found->second.command;
+				record["accepted"].Bool() = pack->result;
+				contextState.records.push_back(std::move(record));
+			}
+			contextState.requests.erase(found);
+		}
+	}
+}
+
 void ExplorerRL::requestRealized(PackageApplied * pack)
 {
+	bool withResult = false;
+	if(contextual)
 	{
 		std::lock_guard lock(stateMutex);
-		// BattleAI uses the same callback. Parent moves and nested dialogs
-		// have separate IDs; responses may precede requestSent returning.
-		acknowledgements[pack->requestID] = pack->result;
-		if(contextual)
+		const auto found = contextState.requests.find(pack->requestID);
+		withResult = contextState.resultAtAcknowledgement && found != contextState.requests.end()
+			&& found->second.decision == contextState.resultAtAcknowledgement->decision;
+	}
+	try
+	{
+		if(withResult)
+			acknowledgeWithResult(pack->requestID, pack->result);
+		else
+			acknowledgeRequest(pack);
+	}
+	catch(const std::exception & error)
+	{
+		// The applying thread reports a failure as its other callbacks do; the worker then finds it.
 		{
-			const auto found = contextState.requests.find(pack->requestID);
-			if(found != contextState.requests.end())
-			{
-				if(contextState.decision == found->second.decision && !terminal)
-				{
-					auto record = contextState.record("acknowledged", callback->getDate(Date::DAY));
-					record["decision_id"].Integer() = found->second.decision;
-					record["command_index"].Integer() = found->second.command;
-					record["accepted"].Bool() = pack->result;
-					contextState.records.push_back(std::move(record));
-				}
-				contextState.requests.erase(found);
-			}
+			std::lock_guard lock(stateMutex);
+			acknowledgements[pack->requestID] = pack->result;
+			if(failure.empty())
+				failure = std::string("ExplorerRL acknowledged result failed: ") + error.what();
 		}
+		logAi->error("ExplorerRL acknowledged result failed: %s", error.what());
 	}
 	changed.notify_all();
 }

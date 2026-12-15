@@ -375,4 +375,10 @@ private:
 	void receiveLevelUp(const CGHeroInstance *, PrimarySkill, const std::vector<SecondarySkill> &, QueryID);
 	void receiveGarrison(const CArmedInstance *, const CGHeroInstance *, bool, QueryID);
 	void contextualResult(JsonNode result, int64_t decision);
+	/// The records of a result: a view of the state as it is, the result, the decision closed. A stable game state.
+	JsonNode contextualResultRecords(JsonNode result, int64_t decision);
+	void acknowledgeRequest(PackageApplied * pack); ///< acquires stateMutex
+	void acknowledgeWithResult(int requestID, bool accepted); ///< the applying thread
+	/// After a request whose result the acknowledgement may write: whether it wrote the decision's result.
+	bool resultWrittenAtAcknowledgement(int64_t decision);
 };

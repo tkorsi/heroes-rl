@@ -39,6 +39,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -2138,10 +2139,20 @@ int32_t vnumber(int32_t value) {  // _number of an int value: float(int)
     return number_node((double)V(value).number);
 }
 
-int32_t vfield(int32_t value, int32_t type, const char *name) { return field(value, field_of(type, name)); }
+int32_t vfield_named(int32_t value, int32_t type, const char *name) { return field(value, field_of(type, name)); }
+
+// A field by a literal name: each place in the code remembers the type it last met there and the field's index,
+// so a place that meets one type pays for one lookup. The seats run one at a time (under the interpreter's lock).
+struct FieldSite { int32_t type = -1, index = -1; };
+inline int32_t vfield_at(int32_t value, int32_t type, const char *name, FieldSite &site) {
+    if (type != site.type) { site.index = field_of(type, name); site.type = type; }
+    return field(value, site.index);
+}
+#define FIELD_SITE []() -> FieldSite & { static FieldSite site; return site; }()
+#define vfield(value, type, lit) vfield_at((value), (type), "" lit, FIELD_SITE)
 
 int32_t vcards(int32_t panel, int32_t type, const char *selected_name, const char *card_tag, const char *set_name) {
-    const int32_t selected = vfield(panel, type, selected_name);
+    const int32_t selected = vfield_named(panel, type, selected_name);
     const std::vector<int32_t> offers = V(vfield(panel, type, "offers")).items;
     std::vector<int32_t> out;
     const int32_t tag = text_node(card_tag);
@@ -2398,7 +2409,7 @@ int32_t varmy_slot(int32_t observation, int32_t ref, bool receiving) {  // polic
         const int32_t panel = V(window).kind == V_RECORD ? field(window, T.w_town_panel) : v_none;
         const int32_t exchange = V(panel).kind == V_RECORD ? vfield(panel, V(panel).type, "armies") : v_none;
         if (V(exchange).kind == V_RECORD) {
-            army = vfield(exchange, V(exchange).type, receiving ? "destination" : "source");
+            army = receiving ? vfield(exchange, V(exchange).type, "destination") : vfield(exchange, V(exchange).type, "source");
             if (V(army).kind == V_RECORD)
                 for (int32_t item : V(vfield(army, V(army).type, "slots")).items)
                     if (vfield(item, V(item).type, "ref") == ref) { slot = item; break; }
@@ -2463,7 +2474,7 @@ bool kind_in(int32_t kind, std::initializer_list<const char *> names) {
 int32_t vaction(int32_t action, int32_t observation) {  // policy._action
     const int32_t kind = field(action, field_of(T.action, "kind"));
     std::vector<int32_t> children = {vtext(kind), node("decision_subject", {vsubject(observation, vfield(action, T.action, "subject"))})};
-    for (const char *key : {"x", "y", "count"}) children.push_back(node(key, {vsemantic(vfield(action, T.action, key))}));
+    for (const char *key : {"x", "y", "count"}) children.push_back(node(key, {vsemantic(vfield_named(action, T.action, key))}));
     children.push_back(node("panel", {vsemantic(vfield(action, T.action, "panel"))}));
     const int32_t selection = vfield(action, T.action, "selection");
     const bool slots = kind_in(kind, {"transfer_stack", "split_stack", "merge_stacks", "swap_stacks", "open_stack"});
@@ -2532,18 +2543,13 @@ PyObject *py_payloads(PyObject *, PyObject *object) {  // payloads(producer): ea
     }
 }
 
-std::unordered_map<uint64_t, int32_t> field_cache;
-
-inline int32_t F(int32_t value, const char *name) {  // value.name, for a literal name
+inline int32_t field_at(int32_t value, const char *name, FieldSite &site) {  // value.name, for a literal name
     const Val &item = V(value);
     if (item.kind != V_RECORD) { PyErr_Format(PyExc_AttributeError, "no attribute '%s' on a %s", name, item.kind == V_NONE ? "None" : "non-record"); throw Fail(); }
-    const uint64_t key = ((uint64_t)item.type << 48) ^ (uint64_t)(uintptr_t)name;
-    auto found = field_cache.find(key);
-    int32_t index;
-    if (found == field_cache.end()) { index = field_of(item.type, name); field_cache.emplace(key, index); }
-    else index = found->second;
-    return item.items[(size_t)index];
+    if (item.type != site.type) { site.index = field_of(item.type, name); site.type = item.type; }
+    return item.items[(size_t)site.index];
 }
+#define F(value, lit) field_at((value), "" lit, FIELD_SITE)
 inline const std::vector<int32_t> &items_of(int32_t value) { return V(value).items; }
 
 // == the interaction guard (heroes.game.guard) =====================================================================
@@ -2790,7 +2796,7 @@ Key command_key(int32_t action, int32_t offers) {  // guard._command_key
         const int32_t choice_type = V(choice).type;
         for (const char *name : {"artifact", "slot", "destination", "destination_slot", "spell", "skill", "skill_level",
                                  "resource_from", "resource_to", "x", "y"})
-            parts.push_back(str_of(vfield(choice, choice_type, name)));
+            parts.push_back(str_of(vfield_named(choice, choice_type, name)));
     } else {
         parts.push_back(str_of(selection));
         parts.push_back(str_of(field(action, G.action_destination)));
@@ -2827,11 +2833,33 @@ int64_t swap_maximum(int32_t source_army, int32_t source, int32_t destination_ar
 
 struct SlotPlace { int32_t army, slot; };
 
-std::unordered_map<int32_t, SlotPlace> slot_places(int32_t armies) {  // army_slot's index: the first slot of each ref
-    std::unordered_map<int32_t, SlotPlace> found;
+// army_slot's index, the first slot of each ref: the armies of one window have a few slots, and a scan of them
+// answers sooner than a table that would be built for every question.
+inline bool slot_place(int32_t armies, int32_t ref, SlotPlace &out) {
     for (int32_t army : V(armies).items)
-        for (int32_t slot : V(field(army, G.army_slots)).items) found.emplace(field(slot, G.slot_ref), SlotPlace{army, slot});
-    return found;
+        for (int32_t slot : V(field(army, G.army_slots)).items)
+            if (field(slot, G.slot_ref) == ref) { out.army = army; out.slot = slot; return true; }
+    return false;
+}
+
+inline SlotPlace slot_place_at(int32_t armies, int32_t ref) {  // the place of a ref that is among the armies' slots
+    SlotPlace place;
+    if (!slot_place(armies, ref, place)) throw std::out_of_range("army slot");
+    return place;
+}
+
+// Every slot of the armies in order, with its ref and the first place of that ref: what a loop over the pairs
+// of slots reads, made once for the loop.
+struct ListedSlot { int32_t ref; SlotPlace first; };
+inline void listed_slots(int32_t armies, std::vector<ListedSlot> &out) {
+    out.clear();
+    for (int32_t army : V(armies).items)
+        for (int32_t slot : V(field(army, G.army_slots)).items) {
+            const int32_t ref = field(slot, G.slot_ref);
+            SlotPlace first{army, slot};
+            for (const ListedSlot &earlier : out) if (earlier.ref == ref) { first = earlier.first; break; }
+            out.push_back(ListedSlot{ref, first});
+        }
 }
 
 SwapKey swap_key_of(const SlotPlace &left, const SlotPlace &right) {  // guard._swap_key
@@ -2849,23 +2877,20 @@ const std::vector<SwapKey> &swap_keys(int32_t armies) {  // guard._swap_keys: a 
     if (known.size() >= 4096) known.clear();
     std::vector<SwapKey> keys;
     std::set<SwapKey> seen;
-    const auto places = slot_places(armies);
-    for (int32_t first : V(armies).items)
-        for (int32_t source : V(field(first, G.army_slots)).items) {
-            const int32_t source_ref = field(source, G.slot_ref);
-            const SlotPlace &origin = places.at(source_ref);
-            const bool empty = num(field(origin.slot, G.slot_count)) == 0;
-            for (int32_t second : V(armies).items)
-                for (int32_t destination : V(field(second, G.army_slots)).items) {
-                    const int32_t destination_ref = field(destination, G.slot_ref);
-                    if (source_ref == destination_ref) continue;
-                    const SlotPlace &target = places.at(destination_ref);
-                    if (empty && num(field(target.slot, G.slot_count)) == 0) continue;
-                    if (swap_maximum(origin.army, origin.slot, target.army, target.slot) <= 0) continue;
-                    SwapKey key = swap_key_of(origin, target);
-                    if (seen.insert(key).second) keys.push_back(key);
-                }
+    static std::vector<ListedSlot> slots;  // reused
+    listed_slots(armies, slots);
+    for (const ListedSlot &source : slots) {
+        const SlotPlace &origin = source.first;
+        const bool empty = num(field(origin.slot, G.slot_count)) == 0;
+        for (const ListedSlot &destination : slots) {
+            if (source.ref == destination.ref) continue;
+            const SlotPlace &target = destination.first;
+            if (empty && num(field(target.slot, G.slot_count)) == 0) continue;
+            if (swap_maximum(origin.army, origin.slot, target.army, target.slot) <= 0) continue;
+            SwapKey key = swap_key_of(origin, target);
+            if (seen.insert(key).second) keys.push_back(key);
         }
+    }
     return known.emplace(armies, std::move(keys)).first->second;
 }
 
@@ -3846,54 +3871,62 @@ int32_t step_action(const TourKey &step, int32_t schema) {  // guard._tour_actio
                        schema);
 }
 
-int64_t operation_maximum(const std::string &kind, const SlotPlace &origin, const SlotPlace &target) {  // contract._operation_maximum
-    if (kind == "swap_stacks") return swap_maximum(origin.army, origin.slot, target.army, target.slot);
+enum Arrangement { A_SWAP = 0, A_SPLIT = 1, A_MERGE = 2, A_NONE = 3 };  // the kinds of contract._operation_maximum; any other is A_NONE
+
+inline Arrangement arrangement_of(const std::string &kind) {
+    if (kind == "swap_stacks") return A_SWAP;
+    if (kind == "split_stack") return A_SPLIT;
+    if (kind == "merge_stacks") return A_MERGE;
+    return A_NONE;
+}
+
+int64_t operation_maximum(Arrangement kind, const SlotPlace &origin, const SlotPlace &target) {  // contract._operation_maximum
+    if (kind == A_SWAP) return swap_maximum(origin.army, origin.slot, target.army, target.slot);
     const int32_t source_army = origin.army, source = origin.slot, destination_army = target.army, destination = target.slot;
-    if (kind == "split_stack" && str_is(field(source_army, G.army_role), "joining_neutral")) return 0;
+    if (kind == A_SPLIT && str_is(field(source_army, G.army_role), "joining_neutral")) return 0;
     const bool crossing = field(source_army, G.army_subject) != field(destination_army, G.army_subject);
     if (allied_role(source_army) || (crossing && locked_role(source_army))) return 0;
     const int64_t source_count = num(field(source, G.slot_count)), destination_count = num(field(destination, G.slot_count));
-    if ((kind != "split_stack" && kind != "merge_stacks") || !source_count) return 0;
+    if (kind == A_NONE || !source_count) return 0;
     const int32_t creature = field(destination, G.slot_creature);
     if (!none(creature) && creature != field(source, G.slot_creature)) return 0;
     if (source_count + destination_count > 2147483647LL) return 0;
     const int64_t reserve = crossing && V(field(source_army, G.army_requires_nonempty)).number && nonempty_slots(source_army) == 1;
     const int64_t maximum = source_count - reserve;
-    if (kind == "merge_stacks") return destination_count != 0 && maximum == source_count;
+    if (kind == A_MERGE) return destination_count != 0 && maximum == source_count;
     return maximum;
 }
 
 struct Pair { int32_t source, destination; int64_t maximum; };
 
-const std::vector<Pair> &operation_choices(int32_t armies, const std::string &kind) {  // contract.army_operation_choices
-    static std::map<std::pair<int32_t, std::string>, std::vector<Pair>> known;
+// contract.army_operation_choices. The list lives until the table is emptied, which only a later question about
+// other armies can do: a caller that asks nothing of other armies meanwhile may read it in place.
+const std::vector<Pair> &operation_choices(int32_t armies, const std::string &kind_text) {
+    static std::unordered_map<int64_t, std::vector<Pair>> known;
+    static const std::vector<Pair> nothing;
     FRESH(known);
-    auto key = std::make_pair(armies, kind);
+    const Arrangement kind = arrangement_of(kind_text);
+    if (kind == A_NONE) return nothing;  // every pair's maximum is 0
+    const int64_t key = ((int64_t)armies << 2) | (int64_t)kind;
     auto found = known.find(key);
     if (found != known.end()) return found->second;
     if (known.size() >= 4096) known.clear();
     std::vector<Pair> out;
-    const auto places = slot_places(armies);
-    for (int32_t first : items_of(armies))
-        for (int32_t source : items_of(field(first, G.army_slots))) {
-            const int32_t source_ref = field(source, G.slot_ref);
-            const SlotPlace &origin = places.at(source_ref);
-            for (int32_t second : items_of(armies))
-                for (int32_t destination : items_of(field(second, G.army_slots))) {
-                    const int32_t destination_ref = field(destination, G.slot_ref);
-                    if (source_ref == destination_ref) continue;
-                    const int64_t maximum = operation_maximum(kind, origin, places.at(destination_ref));
-                    if (maximum > 0) out.push_back(Pair{source_ref, destination_ref, maximum});
-                }
+    static std::vector<ListedSlot> slots;  // reused
+    listed_slots(armies, slots);
+    for (const ListedSlot &source : slots)
+        for (const ListedSlot &destination : slots) {
+            if (source.ref == destination.ref) continue;
+            const int64_t maximum = operation_maximum(kind, source.first, destination.first);
+            if (maximum > 0) out.push_back(Pair{source.ref, destination.ref, maximum});
         }
     return known.emplace(key, std::move(out)).first->second;
 }
 
 int64_t army_operation_maximum(int32_t armies, const std::string &kind, int32_t source_ref, int32_t destination_ref) {
-    const auto places = slot_places(armies);
-    auto source = places.find(source_ref), destination = places.find(destination_ref);
-    if (source == places.end() || destination == places.end() || source_ref == destination_ref) return 0;
-    return operation_maximum(kind, source->second, destination->second);
+    SlotPlace source, destination;
+    if (!slot_place(armies, source_ref, source) || !slot_place(armies, destination_ref, destination) || source_ref == destination_ref) return 0;
+    return operation_maximum(arrangement_of(kind), source, destination);
 }
 
 int32_t slot_with_ref(int32_t army, int32_t ref) {
@@ -4178,7 +4211,6 @@ struct Walk {
     std::vector<int32_t> trees;  // the trees the walk asked features of, in order
     std::unordered_map<int32_t, bool> permits_memo;
     int32_t context, context_subject, schema, v_count1, v_count2;
-    std::unordered_map<std::string, int32_t> kind_values;
 
     Walk(int32_t observation, int32_t offers, const Support *guard, const std::set<Key> *memory, Chooser &chooser)
         : observation(observation), offers(offers), guard(guard), memory(memory), chooser(chooser) {
@@ -4189,10 +4221,12 @@ struct Walk {
         v_count1 = int_value(1); v_count2 = int_value(2);
     }
 
-    int32_t kind_value(const std::string &kind) {
-        auto found = kind_values.find(kind);
-        if (found != kind_values.end()) return found->second;
-        return kind_values[kind] = str_value(kind);
+    int32_t kind_value(const std::string &kind) {  // one table for every walk over the values of these games
+        static std::unordered_map<std::string, int32_t> known;
+        FRESH(known);
+        auto found = known.find(kind);
+        if (found != known.end()) return found->second;
+        return known[kind] = str_value(kind);
     }
 
     int32_t action(const std::string &kind, int32_t subject = -2, int32_t x = -1, int32_t y = -1, int32_t panel = -1, int32_t selection = -1,
@@ -4321,10 +4355,9 @@ struct Walk {
         bool has_swap_key = false;
         SwapKey swap_key;
         if (str_is(kind, "swap_stacks") && !guard->swaps.empty() && truthy_tuple(armies) && !forced) {
-            const auto places = slot_places(armies);
-            auto left = places.find(selection), right = places.find(destination);
-            if (left != places.end() && right != places.end()) {
-                swap_key = swap_key_of(left->second, right->second);
+            SlotPlace left, right;
+            if (slot_place(armies, selection, left) && slot_place(armies, destination, right)) {
+                swap_key = swap_key_of(left, right);
                 has_swap_key = true;
                 if (sorted_has(guard->swaps, swap_key)) return false;
             }
@@ -4345,10 +4378,7 @@ struct Walk {
                                     refused_of(subject));
         }
         if (str_is(kind, "swap_stacks") && !guard->swaps.empty()) {
-            if (!has_swap_key) {
-                const auto places = slot_places(armies);
-                swap_key = swap_key_of(places.at(selection), places.at(destination));
-            }
+            if (!has_swap_key) swap_key = swap_key_of(slot_place_at(armies, selection), slot_place_at(armies, destination));
             if (sorted_has(guard->swaps, swap_key)) return false;
         }
         if (management_kind(kind)) {
@@ -4528,9 +4558,12 @@ struct Walk {
                     if (num(field(slot, G.slot_count)) && visit(action(kind, -2, -1, -1, -1, field(slot, G.slot_ref)))) return;
         } else if (kind == "select_upgrade" || kind == "open_building" || kind == "select_recruit" || kind == "select_hero") {
             for (int32_t choice : items_of(selection_choices(kind))) if (visit(action(kind, -2, -1, -1, -1, F(choice, "ref")))) return;
-        } else if (kind == "transfer_stack" || in_list_text(kind, ARRANGEMENT_KINDS, 3)) {
-            const std::vector<Pair> choices = kind == "transfer_stack" ? exchange_choices(F(field(offers, G.offers_panel), "armies"))
-                                                                       : operation_choices(field(offers, G.offers_armies), kind);
+        } else if (kind == "transfer_stack") {
+            const std::vector<Pair> choices = exchange_choices(F(field(offers, G.offers_panel), "armies"));
+            for (const Pair &pair : choices) if (visit(pair_action(kind, pair))) return;
+        } else if (in_list_text(kind, ARRANGEMENT_KINDS, 3)) {
+            // Read in place: a visit asks nothing of other armies (see operation_choices).
+            const std::vector<Pair> &choices = operation_choices(field(offers, G.offers_armies), kind);
             for (const Pair &pair : choices) if (visit(pair_action(kind, pair))) return;
         } else if (kind == "recruit") {
             const int32_t recruit = F(field(offers, G.offers_panel), "recruitment");
