@@ -27090,3 +27090,11 @@ idle slots what the allocator gave it. The one difference between `t9n` and `t10
 the libraries are inserted by hand the trainer has them as well, and through the switch only the actors do. The
 trainer reads every game's result in one loop (`Pool.next`: `pickle.loads(recv_bytes())`). That this loop is
 what delays the slots is a hypothesis, tested next.
+
+**Check of the hypothesis, described before it runs.** Version `t10t` is `t10` with TBB's proxy and the pool's
+interposer given by hand to the trainer's process as well; the pool then gives the actors the same two libraries
+as in `t10`. The first 120 recorded walk games, 24 slots, `t10`, `t10t`, `t10`, `t10t`. The private benchmark
+tool now also writes the trainer's own processor time and what its loop spends receiving the actors' messages and
+unpickling them. *If* `t10t` idles 3.1 s a game or less (as `t9n` did) and `t10` 3.6 s or more, the trainer's
+allocator is the cause, and the switch should give the trainer the allocator too; *otherwise* the cause is
+elsewhere. Games are expected to be those of the earlier runs.
