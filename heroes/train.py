@@ -32,6 +32,7 @@ import secrets
 import select
 import shutil
 import signal
+import socket
 import sys
 import threading
 import time
@@ -444,6 +445,26 @@ def worker(config, pipe, trainer):
 
 
 RENEW_AFTER_DECISIONS = 20_000  # an actor that played a game this long is replaced by a new process
+# A game comes back to the trainer as one message of tens of megabytes (its seats' recorded arrays). The pipe to an
+# actor is a pair of Unix sockets whose buffers are the system's default, 8 KB on macOS, and what may be in flight
+# is the sending socket's buffer: a game then crosses in thousands of hand-offs between the sender and the trainer,
+# which reads one message at a time while the other actors' games wait (journal, 2026-12-15). The bytes sent are
+# the same with any buffer.
+PIPE_BUFFER = 1 << 20
+
+
+def _widen(connection):
+    """Give the socket under ``connection`` send and receive buffers of ``PIPE_BUFFER`` where it is a socket."""
+    try:
+        sock = socket.socket(fileno=os.dup(connection.fileno()))
+    except OSError:
+        return  # not a socket: nothing to set
+    with sock:
+        for option in (socket.SO_SNDBUF, socket.SO_RCVBUF):
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, option, PIPE_BUFFER)
+            except OSError:
+                pass  # the system's limit is lower: its default stays
 
 
 class Pool:
@@ -476,6 +497,8 @@ class Pool:
 
     def _start(self, index):
         ours, theirs = self.context.Pipe()
+        _widen(ours)
+        _widen(theirs)  # the actor sends through this one, and its copies of a hosted game too
         process = self.context.Process(target=worker, args=(self.config, theirs, os.getpid()),
                                        name=f"actor-{index}", daemon=True)
         process.start()
