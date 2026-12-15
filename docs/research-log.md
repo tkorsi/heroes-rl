@@ -27041,3 +27041,52 @@ with the switch set would confirm the estimate of about 1.8 and 3.9 times the ba
   second comparison gave it (600 of 600 a line): the allocator decides where memory is, not what a game does. The
   factor about 1.8 on the standing line and 3.9 on the walk line; with other programs taking processors, the
   processor seconds a game are read beside it.
+
+### 2026-12-15 — The registered comparison of `96fbf9a` with `HEROES_ALLOCATOR=tbb`: 1.79 and 3.51 times the base; every game the previous version's; the walk line's slots idle longer
+
+**What ran** as registered above (15:07:20–16:17:04 EET; base `37a529f` on `claude-nk-econ-v1`; new `96fbf9a`
+on `claude-games10x-v9e`, hosted, `HEROES_ALLOCATOR=tbb`; private list `batch-reg3.list`; labels `s300c-*`,
+`w300c-*`). Other programs of the user's ran throughout: a music program at about half a processor, another
+agent's application at about half a processor and the window server at up to 0.4 (seen at 14:27 and 15:07).
+
+| Line, run | wall s | usable games an hour | processor s a game | of it system | processors used |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| stand, base | 747.3 | 1,445.2 | 32.37 | 10.9% | 12.99 |
+| stand, new | 401.2 | 2,692.0 | 17.55 | 7.5% | 13.13 |
+| stand, base | 726.5 | 1,486.6 | 32.03 | 10.8% | 13.23 |
+| stand, new | 421.6 | 2,561.7 | 17.56 | 7.2% | 12.49 |
+| walk, base | 664.7 | 1,624.8 | 29.57 | 5.7% | 13.34 |
+| walk, new | 186.0 | 5,805.2 | 7.21 | 11.4% | 11.62 |
+| walk, base | 667.4 | 1,618.2 | 29.58 | 5.9% | 13.30 |
+| walk, new | 193.1 | 5,592.1 | 7.13 | 12.0% | 11.07 |
+
+- *Every game usable*: 2,400 of 2,400, no failure.
+- *The factor as registered:* standing line 2,626.8 against 1,465.9 games an hour, **1.792** (pairs 1.863 and
+  1.723); walk line 5,698.6 against 1,621.5, **3.514** (pairs 3.573 and 3.456). By processor seconds a game:
+  32.20 to 17.56, 1.834, and 29.58 to 7.17, 4.125.
+- *The expectation on games holds.* The two new runs agree on every game of both lines, and each of the 1,200 new
+  games has the digest that the three runs of `6d20020` in the second comparison gave it: the version without the
+  switch and the version with it have now given the same 300 games of each line in five runs.
+- *Against this comparison's two base runs:* standing line 299 games a base run's and one (53485) whose two seats
+  are a base run's with one answer more in one seat; walk line 287 a base run's, 5 whose seats are a base run's
+  with one answer more or fewer (56918, 56936, 57049, 57090, 57144), and 8 end-of-game races (56870, 56973,
+  56978, 57025, 57046, 57094, 57098, 57137; the answer count equal in six, one more or fewer in one seat in two);
+  nothing otherwise; the same in both new runs. The two base runs differ from each other in 18 walk games (17 in
+  a seat's record) and 3 standing games (2 in a seat's record).
+- *Against all six base runs of the day:* standing line 300 games of 300 a base run's record; walk line 291, 6
+  seats-only, 3 end-of-game races. The six base runs give one record for 268 walk games, and two to five for the
+  other 32 (16, 13, 1 and 2 games); one record for 295 standing games and two for 5. Every game that ran to the
+  day limit is every base run's: 1,668 comparisons on the standing line and 834 on the walk line, none differing.
+- *Not as expected:* the walk line's factor is below the second comparison's (3.685) although a game takes 7% less
+  processor time. The new walk runs used 11.1 and 11.6 processors where the base used 13.3. Their slots were busy
+  69 to 70% of a run (the sum of the games' seconds over 24 times the wall time): a slot was idle 4.5 and 4.8 s a
+  game, against 2.3 and 2.4 s for `6d20020` in the second comparison. The same shows in the shorter runs of the
+  afternoon: `t10` idle 4.1 and 3.7 s a game, `t9n` (the libraries inserted by hand) 3.05, 2.79 and 2.81, `t9`
+  2.75 and 2.95. The standing line's slots are not affected (idle 2.25 and 2.27 s a game, against 1.93 and 2.01).
+
+**Reading.** Confirmed as registered: 1.79 times the base on the standing line and 3.51 on the walk line, every
+game the base's or one of its end-of-game orders, none failed. The goal of 10 is not met. The walk line lost to
+idle slots what the allocator gave it. The one difference between `t9n` and `t10` is the trainer's process: when
+the libraries are inserted by hand the trainer has them as well, and through the switch only the actors do. The
+trainer reads every game's result in one loop (`Pool.next`: `pickle.loads(recv_bytes())`). That this loop is
+what delays the slots is a hypothesis, tested next.
