@@ -27219,3 +27219,66 @@ slot list above.
   gave it (600 of 600 a line). A factor about 1.8 on the standing line and 3.5 to 4.0 on the walk line, the walk
   line's slots idle about half as long as in the third comparison; with other programs taking processors, the
   processor seconds a game and the processors used are read beside the factor.
+
+### 2026-12-15 — The registered comparison of `57742bb`: 1.82 and 4.32 times the base; every game the previous versions'; the walk line's slots busy again
+
+**What ran** as registered above (17:51:58–19:00:29 EET; base `37a529f` on `claude-nk-econ-v1`; new `57742bb`,
+snapshot `src-t13`, on `claude-games10x-v9e`, hosted, `HEROES_ALLOCATOR=tbb`; private list `batch-reg4.list`;
+labels `s300d-*`, `w300d-*`). *Correction to the registration:* it gives 17:55 EET as the time of registration;
+the batch started at 17:51:58, and the reading of the user's programs was taken just before it. Other programs of
+the user's ran throughout: about 2.5 processors at 17:52 (a music program, the window server, a messenger, a
+browser, indexing, a text editor) and about 2.5 again at 19:02, after the batch (two processes of the music
+program at 1.4 together, another agent's application at 0.25, the window server and a text editor at 0.2 each).
+
+| Line, run | wall s | usable games an hour | processor s a game | of it system | processors used | slots busy | idle slot-s a game |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| stand, base | 707.7 | 1,526.1 | 31.63 | 10.5% | 13.41 | 92.8% | 4.06 |
+| stand, new | 389.7 | 2,771.1 | 17.25 | 7.2% | 13.28 | 94.2% | 1.81 |
+| stand, base | 712.2 | 1,516.5 | 32.00 | 10.6% | 13.48 | 92.9% | 4.06 |
+| stand, new | 392.4 | 2,752.5 | 17.20 | 7.4% | 13.15 | 94.0% | 1.89 |
+| walk, base | 686.1 | 1,574.0 | 29.48 | 5.8% | 12.89 | 90.9% | 4.98 |
+| walk, new | 162.4 | 6,648.8 | 7.26 | 11.3% | 13.41 | 92.4% | 0.99 |
+| walk, base | 723.2 | 1,493.4 | 30.22 | 6.0% | 12.54 | 91.0% | 5.20 |
+| walk, new | 163.4 | 6,609.1 | 7.22 | 10.1% | 13.26 | 92.3% | 1.00 |
+
+- *Every game usable*: 2,400 of 2,400, no failure. Game length is the same in both versions: 352.5 days and 65,906
+  decisions a game on the standing line (278 games to the day limit, 22 ended naturally), 216.3 days and 16,848
+  decisions on the walk line (139 and 161).
+- *The factor as registered:* standing line 2,761.8 against 1,521.3 games an hour, **1.815** (pairs 1.816 and
+  1.815); walk line 6,629.0 against 1,533.7, **4.322** (pairs 4.224 and 4.425). By processor seconds a game:
+  31.81 to 17.23, 1.846, and 29.85 to 7.24, 4.123.
+- *The expectation on games holds.* The two new runs agree on every game of both lines, and each of the 1,200 new
+  games has the digest that the two runs of `96fbf9a` in the third comparison gave it. The seven hosted runs of
+  the second, third and fourth comparisons give one digest for every one of the 300 games of each line.
+- *Against this comparison's two base runs:* standing line 299 games a base run's and one (53550) whose two seats
+  are a base run's with one answer more in one seat; walk line 284 a base run's, 4 whose seats are a base run's
+  with one answer more in one seat (56985, 57094, 57098, 57137) and 12 end-of-game races (56870, 56936, 56964,
+  56978, 57010, 57032, 57049, 57064, 57075, 57090, 57108, 57144; the answer count equal in nine, one more in one
+  seat in three); nothing otherwise; the same in both new runs. The two base runs differ from each other in 19
+  walk games (all in a seat's record) and 4 standing games (3 in a seat's record).
+- *Against all eight base runs of the day:* standing line 300 of 300 a base run's record; walk line 291, 8
+  seats-only and 1 end-of-game race (56978).
+- *The benchmark tool's own count* has a narrower race (equal sample counts as well) and no class for the seats;
+  it lists 1 standing and 5 walk games of each new run as differing otherwise (53550; 56985, 57064, 57094, 57098,
+  57144). Under the registered reading, which is the classifier's, each of them is seats-only or an end-of-game
+  race.
+- *Against training's record:* the base's two replays of each line's first update have the recorded status, last
+  day and decisions in 200 of 200 standing-line replays and 185 of 200 walk-line replays (184 in the first
+  comparison).
+- *The slots:* the new walk runs' slots were busy 92.4% and 92.3% of a run and idle 0.99 and 1.00 s a game,
+  against 69% and 4.5 to 4.8 s in the third comparison; the base's were busy 91%. The standing line's new slots
+  idled 1.81 and 1.89 s a game, against 2.25 and 2.27. The trainer received a run's messages (13.5 thousand
+  million bytes on the standing line, 15.4 on the walk line) in 11.9 to 15.1 s, against 81 to 170 s in the
+  base's runs.
+- *Load.* The 1-minute load average at each run's start was 4.8, 16.1, 20.3 and 16.0 (standing) and 20.5, 29.2,
+  46.7 and 42.8 (walk); it counts the games' own threads and does not separate the user's programs.
+- *Not as expected:* the walk line's factor, 4.32, is above the registered 3.5 to 4.0: its slots idle a fifth as
+  long as in the third comparison, not half as long.
+
+**Reading.** Confirmed as registered: 1.82 times the base on the standing line and 4.32 on the walk line, by usable
+complete games an hour on the same machine, maps, seeds, checkpoints, rules and limits; every game the base's or
+in the registered classes; none failed. Against the third comparison the standing line gained 5% (17.56 to 17.23
+processor seconds a game from the slot list, the rest from shorter idle slots) and the walk line 16% at about the
+same processor time a game (the pipes). The goal of 10 is not met. The slots of both lines are now as busy as the
+base's, so what remains is a game's processor time: 17.2 s on the standing line and 7.2 s on the walk line,
+spread over parts of 1 to 16% of a game each (the entry above).
