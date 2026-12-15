@@ -27024,3 +27024,20 @@ other programs of the user's took three to four processors).
 
 **Limitations.** Described, not registered: no comparison with the base. A registered comparison of `96fbf9a`
 with the switch set would confirm the estimate of about 1.8 and 3.9 times the base.
+
+**The comparison of `96fbf9a` with the switch, registered before it runs.** The acceptance is the one of
+2026-12-14 and the protocol the one of today's comparisons.
+
+- *Base:* source `37a529f` on runtime `claude-nk-econ-v1`. *New:* commit `96fbf9a` (snapshot `src-t10`) on runtime
+  `claude-games10x-v9e`, hosted, `HEROES_ALLOCATOR=tbb`; nothing inserted by hand.
+- *Games:* each line's 300 recorded games with the line's checkpoint, settings and 365-day limit, 24 slots; base,
+  new, base, new for the standing line, then for the walk line, in one sitting; nothing else of mine runs; the load
+  before each run and what else the machine was doing are recorded.
+- *Reading, as registered:* a new game counts as the base's when its digest is either base run's; the end-of-game
+  race is a naturally ended game with the same status, reason and day in which one seat's digest differs; a game
+  whose two seats are a base run's and whose count of answers is not is its own class; any other difference, or
+  a failure the base does not have, disqualifies the version.
+- *Expected:* the two new runs agree on every game, and every new game has the digest the new runs of today's
+  second comparison gave it (600 of 600 a line): the allocator decides where memory is, not what a game does. The
+  factor about 1.8 on the standing line and 3.9 on the walk line; with other programs taking processors, the
+  processor seconds a game are read beside it.
