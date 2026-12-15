@@ -26622,3 +26622,182 @@ the new version generates complete games usable for training 1.69 times as fast 
 times on the walk line, with no failure and games that are the base's except at the engine's end-of-game race.
 **What it does not:** the goal; a training campaign on the new code (none ran); the two lines at other slot
 counts; the same factor on another machine or load.
+
+### 2026-12-15 — Slots at once: 16 is two to four percent better than 24 for both versions and the factor is the same (described; 120 games a run)
+
+**Question.** The registered comparison runs 24 games at once on 16 processors, as the campaign did. Does the
+factor depend on that number, and is 24 the best number for the new version? A described diagnostic: nothing is
+decided by it and the registered number of slots stays 24.
+
+**What ran** (10:08–10:40 EET, each run the line's first 120 recorded games, the versions of the comparison above;
+every run 120 of 120 usable, none failed; nothing else of mine ran; the load average after the last run was 53,
+other programs of the user's being open).
+
+| Line, version | slots | usable games an hour | processor s a game | processors used |
+| --- | ---: | ---: | ---: | ---: |
+| stand, new | 12 | 2,650.5 | 15.84 | 11.66 |
+| stand, new | 16 | 2,897.3 | 17.77 | 14.31 |
+| stand, new | 20 | 2,806.3 | 18.14 | 14.14 |
+| stand, new | 24 | 2,836.4 | 18.29 | 14.41 |
+| stand, base | 16 | 1,725.8 | 29.45 | |
+| stand, base | 24 | 1,675.8 | 30.25 | |
+| walk, new | 12 | 6,521.1 | 6.15 | |
+| walk, new | 16 | 7,100.3 | 6.79 | |
+| walk, new | 20 | 6,846.5 | 6.99 | |
+| walk, new | 24 | 6,818.7 | 7.39 | |
+| walk, base | 16 | 1,967.2 | 24.61 | |
+| walk, base | 24 | 1,910.0 | 25.28 | |
+
+- The factor at 16 slots is 1.68 on the standing line and 3.61 on the walk line; at 24 slots 1.69 and 3.57. It
+  does not depend on the number of slots.
+- 16 slots give 2 to 4% more games an hour than 24 for both versions; 12 give less. The machine has 12
+  performance cores and 4 efficiency cores.
+- A game costs more processor time the more games run beside it: 15.84 s a standing-line game at 12 slots, 18.29
+  at 24 (and about 10.5 s alone, from the single games). What that cost is made of has not been measured; a
+  probe that counts instructions, cycles and the share of time on performance cores is written and not run.
+- These are 120-game runs, not the registered 300, and one run each: described.
+
+### 2026-12-15 — The end of a hosted game made one record: a rule for requests in flight, a mark from the server, an answer held (commit `6d20020`, patch 0038, runtimes `claude-games10x-v8a`, `v9a`–`v9e`; single games and loaded copies, not the comparison)
+
+**Question.** The registered comparison left the new version with two things at a game's natural end that are not
+the base's: four of 600 games in which the winner went on answering for 4 to 17 samples, and 15 to 19 of 300
+walk-line games a run whose last records stand in another order than either base run's. The user asked for the
+remaining discrepancies to be resolved. Can the end of a hosted game be made one record that does not depend on
+which thread the system runs first, and can that record be the one the base usually writes?
+
+**A correction of the entry above.** I wrote that the server's end-of-game work "runs on a thread that waits for a
+processor, while the seat's thread already has one". That was a guess. What the code shows: a battle's actions are
+requests of VCMI's battle AI, sent by the thread that applies the server's messages; nobody waits for their
+acknowledgement. The server finishes a battle inside its handling of the last of them: it reports the battle as
+ended, then checks victory and loss, tells the loser, ends the loser's game (copying the game's statistics into
+that message), unflags its objects, tells and ends the winner, and only then lets the visited object finish and
+acknowledges the action. The seat's worker wakes at "battle ended" and nothing makes it wait for any of the rest.
+Over sockets its next answer takes about a millisecond to come back, which is nearly always longer than the
+server needs; in one process the answer is there at once.
+
+**What the base's end is, decoded** (frames of the seat whose move began the last battle, from socket replays and
+loaded copies):
+
+- *The winner,* usual order: battle complete, view, the move's result, the next decision, then the two notices
+  and the terminal. Other orders that occur in the base: the notices before the result and decision; the notices
+  and the terminal alone, when the terminal came before the worker wrote; and one more answered question between
+  the decision and the notices (walk 57090 in both base runs: the winner opens its town). Which of them a base
+  game shows is the threads' timing; the base's two runs disagree on 20 of 161 naturally ended walk-line games.
+- *The loser* (stand 53283, the red seat attacks and loses its last hero): battle complete, the notice of its
+  loss, the move's result, the next decision, the terminal. The notice is first because the server sends it at
+  once and then needs long for the message that ends the game.
+- *The count of answers worked out* (the tool's digest of a game covers it; an update does not read it: the last
+  decision's answer is never used and is not in the trajectory): the socket loop works an answer out for the
+  last decision when that decision's message reaches it before the other seat's terminal, and it folds the red
+  seat's lines first. So this count, too, is timing in the base (one more or less in the base's own runs of walk
+  56985), with the frames equal.
+
+**Intended.** (1) After a battle a worker goes on only when no request of either seat is in flight: everything
+the battle's last action caused is then in the record before the move's result, which is the order the base has
+shown in every game off the natural end (no such difference in 2,400 games), made a rule. (2) An answer is given
+under the same condition. (3) At a game's end the server marks the place between telling the player and ending
+its game; the applying thread stops at the mark until every seat's worker is at rest; the worker that waited for
+the battle goes on at the mark, writes its result and its next decision, its seat works the answer out, and the
+answer is held because the request that ends the game is still in flight. Then the end is applied and the answer
+is dropped. That is the usual order of both the winner and the loser above, with the last answer worked out.
+
+**Implemented.**
+
+- *Engine patch `0038-game-end-mark.patch`:* `PlayerBlocked` gets a third reason, `EXPERIMENT_GAME_END`, which
+  blocks nothing; `CGameHandler::checkVictoryLossConditionsForPlayer` sends it after the player's notice and
+  before `PlayerEndsGame`; `CClient::handlePack` calls a function a plugin may set
+  (`setExperimentGameEndGate`) when it meets the mark, before it takes it and before the event lock.
+- *Plugin (`ExplorerRL.cpp`, `.h`):* the requests in flight of both seats are counted from `requestSent` to the
+  acknowledgement (a set under its own lock; an acknowledgement that comes before its request is noted is
+  remembered). `executeRequest` takes a battle as over when the battle has ended and nothing is in flight, or
+  the game is ending. `settleRequests` holds an answer while something is in flight; at a game's end it returns
+  when the terminal's records are written. The applying thread at the mark (`gameEndMarked`) announces the end,
+  wakes the workers and waits, at most two seconds, until each has come to rest in one of its three waits after
+  having seen the round; a worker whose thread has ended, a failed seat and a stopping one count as at rest. A
+  replay takes its order from the recording: there nothing is counted and the mark does nothing.
+- *Transport (`PolicyTransport.h`, `SocketPolicyTransport.*`) and the actor's module (`native.cpp`):* a transport
+  receives "held" (`receiveHeld`): the socket one waits and then reads, as before; the hosted one passes the wait
+  to the seat's `decide`, which calls it between working its answer out and giving it, with the interpreter's
+  lock released. The table of the host's functions is `HEROES02`; a module and an engine of different tables
+  refuse each other.
+- Also in the tree since `v8a`, exact and unmeasured on their own: the artifact checks of `capabilityControls`
+  ask the cheap question first; the repr comparison of `native.cpp` reuses two streams.
+
+**Tested and observed** (each runtime frozen from the working tree; `prepare_vcmi.py --check` passed each time).
+
+| Runtime | what it adds | ten reference games alone, hosted | 24 loaded copies of a naturally ended game |
+| --- | --- | --- | --- |
+| `v8a` | an answer waits for the battle AI's requests only | 10 the base's (also 10 over sockets) | no 4-to-17 tail left; 2 to 3 orders a game in 3 of 4 games |
+| `v9a` | all requests; the mark before the notice | 9; stand 53283 has the loser's notice after its result | not run |
+| `v9b` | the mark after the notice | 10 | one frame record a game in 6 of 6 games; the count of answers 20/4 and 21/3 in two |
+| `v9c` | a seat whose game has ended is not asked | 9; stand 53283 one answer fewer, frames equal | one record a game, count included, 6 of 6 |
+| `v9d` | the answer worked out and held instead | 10 | one record a game, count included, 6 of 6 |
+| `v9e` | the hold asked first without waiting; counters | 10 (also 10 over sockets) | one record a game, count included, 6 of 6 |
+
+- The loaded copies are 24 simultaneous copies of one game, hosted with TBB's allocator: walk 57098, 56985,
+  57090, 56943 and stand 53550, 53283 (`v9b` to `v9d`); under `v7a` the same test gave 4 to 6 different records
+  in three of the four games tried, and under `v8a` 2 to 3.
+- Under `v9d` and `v9e` both seats' frames are a base run's in five of the six games; in walk 57090 they are the
+  usual order, which is not what the base did in that game (it answered one question more in both its runs). The
+  count of worked-out answers is a base run's in five (in walk 57098 it is the other base run's).
+- `v9c` is not kept: its count of answers is one fewer than the base's own in the reference game, and the frames
+  it gives are `v9d`'s.
+- *Counters* (walk 57098 alone under `v9e`, `HEROES_CAPTURE_COUNTS`): 2 marks; the applying thread waited 1.7 ms
+  at them in all, and no wait ran out; 36 of 19,311 answers were held, 2.1 ms in all.
+- *Processor time, an alternation.* The ten games alone under `v9a` to `v9e` read 5 to 14% above `v8a`'s of two
+  hours earlier, with the test suite running beside most of them. So five of the games (stand 53260, 53313; walk
+  56860, 56866, 56880) were played alone by `v7a`, `v8a` and `v9e` in turn, three times round, hosted, with
+  nothing else of mine running (12:34–12:43 EET; a virtual machine and a browser of the user's were busy). Sum of
+  the 15 games' processor seconds: `v7a` 173.02, `v8a` 169.88, `v9e` 170.54; within a round the three differ by
+  less than the rounds do from each other (stand 53260: 16.2, 15.1, 13.4 s in the three rounds, each version).
+  All 45 games gave the base's digest. The new rules cost no measurable processor time; the earlier reading was
+  the machine's condition.
+- *Tests:* the scripted suite on the committed tree, 377 tests: 376 passed and one failed in a run beside which
+  the loaded copies were playing; that one, a local test of the local comparison tool, passes alone. My local
+  scripted host for hosted games had the old table and failed 20 tests until it was given the new one; neither
+  is committed.
+
+**The replay check says nothing here: it fails on the base too.** `tools/check_replay.py` (default settings, seed
+1, three days, a state folder holding the standing line's checkpoint) ends with "Client native request has no
+verified authoritative application or terminal boundary" for all three replays, with runtime `v9e` and equally
+with the base's own source `37a529f` and runtime `claude-nk-econ-v1` (18,464 and 18,490 records). A local variant
+that plays a recorded game with its ledger and the line's settings (walk 56943, stand 53283, both naturally
+ended, both giving the base's digest) differs at the first view of the second player, again for the base as for
+`v9e`: a replay starts without the launcher's variables, and these lines' settings are among them. The check
+last passed on 2026-11-20 with an earlier engine. So the replay verifier is not a working gate for the version
+the campaign ran, it was not one before this work, and it was not repaired here; `vcmireplay` is not part of
+generating games.
+
+**Limitations.** Six games under their own load are not the 600 of a comparison: that comes next and is
+registered below. A game the server ends outside a request (none exists in these settings) would find a worker
+that is not at rest and wait out the two seconds; the end is then applied as before the change. Over sockets the
+order of the last records is now fixed but whether the last answer is sent still depends on the actor's timing,
+as in the base. An engine of this version sends one message more at a game's end than its recordings of before
+hold, so a replay of an older naturally ended recording by this `vcmireplay` would count one packet more; a
+recording is replayed by the runtime that made it.
+
+**The comparison of this version, registered before it runs.** The acceptance is the one of 2026-12-14 and the
+protocol the one of the comparison above; this fixes the versions and what is read beside the factor.
+
+- *Base:* source `37a529f` on runtime `claude-nk-econ-v1`. *New:* commit `6d20020` on runtime
+  `claude-games10x-v9e` (frozen from that commit's engine sources; `vcmiclient` SHA-256 `0c165fb6b372…`,
+  `libvcmi.dylib` `d880b044ee7d…`, the plugin `edce9729b137…`), each game hosted in a copy of its actor with
+  TBB's allocator inserted, as before.
+- *Games:* each line's 300 recorded games with the line's checkpoint, settings and 365-day limit, 24 slots; base,
+  new, base, new for the standing line, then for the walk line, in one sitting. Nothing else of mine runs
+  meanwhile; the load average before each run is recorded, and so is what else the machine was doing.
+- *Reading, as registered:* a new game counts as the base's when its digest is either base run's; the end-of-game
+  race is a naturally ended game with the same status, reason and day in which one seat's digest differs; any
+  other difference, or a failure the base does not have, disqualifies the version. A game whose two seats are a
+  base run's and whose count of worked-out answers is not is reported as its own class: an update reads the
+  seats, and the base's own runs show that class.
+- *One record:* the two new runs must agree on every game, digest and count (600 games, expected difference 0).
+  Any disagreement is reported with its game and counts against the claim of this entry, whatever the cause.
+- *Expected:* no game to the day limit differs. Of the naturally ended games (22 standing, 161 walk) a new run
+  differs from both base runs in no more than the base's two runs differ from each other (1 and 20), and where it
+  does, the base either disagrees with itself or answered one more question after the move that won (walk 57090
+  did in both base runs this morning). The factor is expected where it was, 1.69 and 3.59: nothing in this
+  version is meant to be faster, and its waits are a few dozen a game.
+- *Also read, described:* the base runs of this morning's comparison as two more base runs for the classes
+  above; the counters of held answers and of the applying thread's waits at the marks from one further run of
+  each line's games with `HEROES_CAPTURE_COUNTS` set, where a wait that ran out must be 0.
