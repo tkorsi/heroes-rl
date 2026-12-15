@@ -382,6 +382,7 @@ void ExplorerRL::connectPolicy()
 	if(explorer_rl::ContextualEvidence::replaying())
 		return;
 	auto endpoint = native_session::claimPolicy(playerID.getNum(), episode);
+	bool rowsTyped = false;
 	if(!endpoint)
 	{
 		if(const char * mode = std::getenv("EXPLORER_RL_TRANSPORT"); mode && std::string(mode) == "in-process")
@@ -407,6 +408,8 @@ void ExplorerRL::connectPolicy()
 			{
 				typedArmyLists = std::make_unique<explorer_rl::TypedArmyLists>(playerID.getNum());
 				endpoint = makeCallbackPolicyTransport(callbacks, typedArmyLists->source());
+				const char * rows = std::getenv("HEROES_TYPED_ROWS");
+				rowsTyped = callbackTableRows(callbacks) && !(rows && std::string(rows) == "0");
 			}
 			else
 				endpoint = makeCallbackPolicyTransport(callbacks);
@@ -427,6 +430,7 @@ void ExplorerRL::connectPolicy()
 		throw std::runtime_error("Stopped while connecting to policy endpoint");
 	}
 	typedArmies = typedArmyLists != nullptr;
+	typedRows = typedArmies && rowsTyped;
 	std::atomic_store(&policyTransport, std::move(endpoint));
 }
 

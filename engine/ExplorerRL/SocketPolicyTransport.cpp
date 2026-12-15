@@ -488,7 +488,8 @@ public:
 	CallbackPolicy(const HeroesPolicyCallbacks * callbacks, const HeroesTypedSource * typedSource)
 		: table(callbacks), source(typedSource), answer(65536 + 1)
 	{
-		if(!table || (table->magic != HEROES_POLICY_CALLBACKS_MAGIC && table->magic != HEROES_POLICY_CALLBACKS_TYPED_MAGIC)
+		if(!table || (table->magic != HEROES_POLICY_CALLBACKS_MAGIC && table->magic != HEROES_POLICY_CALLBACKS_TYPED_MAGIC
+				&& table->magic != HEROES_POLICY_CALLBACKS_ROWS_MAGIC)
 			|| !table->deliver || !table->decide)
 			throw std::runtime_error("The address given for the policy's functions holds no table of them");
 		if(source && (!callbackTableTyped(table) || !source->armies))
@@ -580,7 +581,13 @@ std::shared_ptr<native_session::PolicyTransport> makeLocalSocketPolicyTransport(
 
 bool callbackTableTyped(const HeroesPolicyCallbacks * table)
 {
-	return table && table->magic == HEROES_POLICY_CALLBACKS_TYPED_MAGIC && table->deliverTyped;
+	return table && (table->magic == HEROES_POLICY_CALLBACKS_TYPED_MAGIC || table->magic == HEROES_POLICY_CALLBACKS_ROWS_MAGIC)
+		&& table->deliverTyped;
+}
+
+bool callbackTableRows(const HeroesPolicyCallbacks * table)
+{
+	return table && table->magic == HEROES_POLICY_CALLBACKS_ROWS_MAGIC && table->deliverTyped;
 }
 
 std::shared_ptr<native_session::PolicyTransport> makeCallbackPolicyTransport(const HeroesPolicyCallbacks * table,

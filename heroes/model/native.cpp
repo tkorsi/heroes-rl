@@ -1090,6 +1090,15 @@ struct IndexScope {  // the index stands for one ingest_message call, also when 
     ~IndexScope() { message_index.base = message_index.end = nullptr; }
 };
 
+// A window's rows may be typed (the typed parts below): its "armies" then names a list, and in the check mode
+// "armies_number" names the list beside their JSON. Window is typed_window_type once the contract's types are read.
+struct Json;
+struct HeroesTypedSource;
+extern thread_local const HeroesTypedSource *typed_source;
+int32_t typed_window_type = -1;
+size_t typed_window_member(Json &reader, const std::string &key, std::vector<int32_t> &items, int32_t &checked);
+void typed_window_check(const std::vector<int32_t> &items, int32_t checked);
+
 struct Json {  // a strict JSON reader over one message, decoding by the contract's specs
     const char *p, *end;
     std::string scratch;
@@ -1276,11 +1285,17 @@ struct Json {  // a strict JSON reader over one message, decoding by the contrac
     int32_t record(int32_t type_index) {
         const VType &type = vtypes[(size_t)type_index];
         std::vector<int32_t> items(type.fields.size(), -1);
+        const bool typed_window = type_index == typed_window_type && typed_source;
+        int32_t checked = -1;  // the typed rows the check mode names beside their JSON
         expect('{');
         if (!take('}')) {
             size_t guess = 0;  // fields usually come in the schema's order
             do {
                 const std::string &key = string();
+                if (typed_window && (key == "armies" || key == "armies_number")) {
+                    guess = typed_window_member(*this, key, items, checked);
+                    continue;
+                }
                 size_t index = type.fields.size();
                 if (guess < type.fields.size() && type.fields[guess].name == key) index = guess;
                 else for (size_t i = 0; i < type.fields.size(); i++) if (type.fields[i].name == key) { index = i; break; }
@@ -1302,6 +1317,7 @@ struct Json {  // a strict JSON reader over one message, decoding by the contrac
             }
             items[i] = type.fields[i].fallback;
         }
+        if (checked >= 0) typed_window_check(items, checked);
         return v_items(V_RECORD, type_index, std::move(items));
     }
 };
@@ -1569,6 +1585,7 @@ void prepare_types() {
     T.w_armies = field_of(T.window, "armies"); T.w_stack_panel = field_of(T.window, "stack_panel");
     T.w_dialog_panel = field_of(T.window, "dialog_panel"); T.w_capability_controls = field_of(T.window, "capability_controls");
     T.w_capability_panel = field_of(T.window, "capability_panel");
+    typed_window_type = T.window;
     T.c_kind = field_of(T.context, "kind"); T.h_handle = field_of(T.hero, "handle"); T.h_in_garrison = field_of(T.hero, "in_garrison");
     T.t_handle = field_of(T.town, "handle"); T.tile_position = field_of(T.tile, "position");
     T.event_kind = field_of(T.event, "kind"); T.event_notice = field_of(T.event, "notice");
@@ -1705,11 +1722,43 @@ struct HeroesOwnArmy {  // contract.OwnArmy
     size_t count;
 };
 struct HeroesArmyList { uint64_t number; const HeroesOwnArmy *armies; size_t count; };
-struct HeroesTypedSource { void *context; const HeroesArmyList *(*armies)(void *context, uint64_t number); };
+// A table of "HEROES04" also reads the open army window's rows as typed data: a window's "armies" may name the
+// number of a list of them (contract.ArmyView and ArmySlot; a slot without a creature has has_creature 0).
+struct HeroesArmySlot {
+    const char *ref;
+    size_t ref_size;
+    int64_t slot, creature, count;
+    uint8_t has_creature;
+};
+struct HeroesArmyRow {
+    const char *ref;
+    size_t ref_size;
+    const char *role;
+    size_t role_size;
+    const char *subject;
+    size_t subject_size;
+    uint8_t requires_nonempty;
+    const HeroesArmySlot *slots;
+    size_t count;
+};
+struct HeroesRowList { uint64_t number; const HeroesArmyRow *rows; size_t count; };
+struct HeroesTypedSource {
+    void *context;
+    const HeroesArmyList *(*armies)(void *context, uint64_t number);
+    const HeroesRowList *(*rows)(void *context, uint64_t number);
+};
 
 thread_local const HeroesTypedSource *typed_source = nullptr;  // while this thread folds a message naming typed parts
 std::unordered_map<int64_t, int32_t> typed_armies;  // list number -> value, for typed_generation
+std::unordered_map<int64_t, int32_t> typed_rows;  // row list number -> value, for typed_generation
 uint64_t typed_generation = 0;
+
+void typed_fresh() {  // the values a cache names stand only for the generation they were made in
+    if (typed_generation == value_generation) return;
+    typed_armies.clear();
+    typed_rows.clear();
+    typed_generation = value_generation;
+}
 
 enum StackField { SF_NONE, SF_SLOT, SF_CREATURE, SF_COUNT, SF_NAME, SF_ATTACK, SF_DEFENSE, SF_DAMAGE_MIN, SF_DAMAGE_MAX,
                   SF_HEALTH, SF_SPEED, SF_SHOTS, SF_CASTS, SF_MORALE, SF_LUCK, SF_SHOOTER, SF_FLYING, SF_UNDEAD };
@@ -1727,7 +1776,7 @@ void typed_complete(int32_t type_index, std::vector<int32_t> &items) {  // the d
 }
 
 int32_t typed_own_armies(int64_t number) {
-    if (typed_generation != value_generation) { typed_armies.clear(); typed_generation = value_generation; }
+    typed_fresh();
     auto found = typed_armies.find(number);
     if (found != typed_armies.end()) return found->second;
     const HeroesArmyList *list = typed_source && number >= 0 ? typed_source->armies(typed_source->context, (uint64_t)number) : nullptr;
@@ -1806,6 +1855,80 @@ int32_t typed_own_armies(int64_t number) {
     if (typed_armies.size() > 4096) typed_armies.clear();
     typed_armies.emplace(number, value);
     return value;
+}
+
+// The value of a window's "armies" that names the typed list ``number``: a tuple of ArmyView records, each with its
+// tuple of ArmySlot records, as the JSON decoder builds them from the same rows.
+int32_t typed_window_rows(int64_t number) {
+    typed_fresh();
+    auto found = typed_rows.find(number);
+    if (found != typed_rows.end()) return found->second;
+    const HeroesRowList *list = typed_source && typed_source->rows && number >= 0
+        ? typed_source->rows(typed_source->context, (uint64_t)number) : nullptr;
+    if (!list || list->number != (uint64_t)number) {
+        PyErr_SetString(PyExc_ValueError, "A view names window rows its engine does not hold");
+        throw Fail();
+    }
+    static int32_t t_view = -1, t_slot = -1, v_ref, v_role, v_subject, v_requires, v_slots, s_ref, s_slot, s_creature, s_count;
+    if (t_view < 0) {
+        t_slot = type_named("ArmySlot");
+        s_ref = field_of(t_slot, "ref"); s_slot = field_of(t_slot, "slot");
+        s_creature = field_of(t_slot, "creature"); s_count = field_of(t_slot, "count");
+        const int32_t view = type_named("ArmyView");
+        v_ref = field_of(view, "ref"); v_role = field_of(view, "role"); v_subject = field_of(view, "subject");
+        v_requires = field_of(view, "requires_nonempty"); v_slots = field_of(view, "slots");
+        t_view = view;
+    }
+    std::vector<int32_t> views;
+    views.reserve(list->count);
+    for (size_t r = 0; r < list->count; r++) {
+        const HeroesArmyRow &row = list->rows[r];
+        std::vector<int32_t> slots;
+        slots.reserve(row.count);
+        for (size_t k = 0; k < row.count; k++) {
+            const HeroesArmySlot &slot = row.slots[k];
+            std::vector<int32_t> items(vtypes[(size_t)t_slot].fields.size(), -1);
+            items[(size_t)s_ref] = v_scalar(V_STR, 0, string_id(slot.ref, slot.ref_size));
+            items[(size_t)s_slot] = v_scalar(V_INT, slot.slot);
+            items[(size_t)s_creature] = slot.has_creature ? v_scalar(V_INT, slot.creature) : v_none;
+            items[(size_t)s_count] = v_scalar(V_INT, slot.count);
+            typed_complete(t_slot, items);
+            slots.push_back(v_items(V_RECORD, t_slot, std::move(items)));
+        }
+        std::vector<int32_t> fields(vtypes[(size_t)t_view].fields.size(), -1);
+        fields[(size_t)v_ref] = v_scalar(V_STR, 0, string_id(row.ref, row.ref_size));
+        fields[(size_t)v_role] = v_scalar(V_STR, 0, string_id(row.role, row.role_size));
+        fields[(size_t)v_subject] = v_scalar(V_STR, 0, string_id(row.subject, row.subject_size));
+        fields[(size_t)v_requires] = row.requires_nonempty ? v_true : v_false;
+        fields[(size_t)v_slots] = slots.empty() ? v_empty : v_items(V_TUPLE, -1, std::move(slots));
+        typed_complete(t_view, fields);
+        views.push_back(v_items(V_RECORD, t_view, std::move(fields)));
+    }
+    const int32_t value = views.empty() ? v_empty : v_items(V_TUPLE, -1, std::move(views));
+    if (typed_rows.size() > 4096) typed_rows.clear();
+    typed_rows.emplace(number, value);
+    return value;
+}
+
+// A window's "armies" or "armies_number" while a typed source is given (Json::record): the member read after its
+// key, and the guess for the next key's field. "armies" names a list or holds the rows' JSON; "armies_number" names
+// the list the check mode compares with that JSON (typed_window_check).
+size_t typed_window_member(Json &reader, const std::string &key, std::vector<int32_t> &items, int32_t &checked) {
+    const bool number_key = key == "armies_number";
+    reader.expect(':');
+    reader.ws();
+    const bool named = reader.p < reader.end && *reader.p >= '0' && *reader.p <= '9';
+    if (number_key) checked = typed_window_rows(reader.integer());
+    else if (named) items[(size_t)T.w_armies] = typed_window_rows(reader.integer());
+    else items[(size_t)T.w_armies] = reader.value(vtypes[(size_t)T.window].fields[(size_t)T.w_armies].spec);
+    return (size_t)T.w_armies + 1;
+}
+
+void typed_window_check(const std::vector<int32_t> &items, int32_t checked) {
+    if (items[(size_t)T.w_armies] != checked) {
+        PyErr_SetString(PyExc_ValueError, "Capture check: typed window rows differ from their JSON");
+        throw Fail();
+    }
 }
 
 // One observation object: the fields of Observation, a missing map taken from the previous view, tile changes
@@ -6923,7 +7046,7 @@ struct HeroesPolicyCallbacks {  // the table SocketPolicyTransport.h declares
     int (*decide)(void *context, char *answer, size_t capacity, size_t *size, int (*hold)(void *holder, int wait), void *holder);
     int (*deliver_typed)(void *context, const char *data, size_t size, const HeroesTypedSource *source);  // HEROES03
 };
-const uint64_t HEROES_POLICY_CALLBACKS_MAGIC = 0x4845524f45533033ULL;  // "HEROES03": with deliver_typed
+const uint64_t HEROES_POLICY_CALLBACKS_MAGIC = 0x4845524f45533034ULL;  // "HEROES04": deliver_typed, and typed window rows
 
 inline int64_t steady_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 

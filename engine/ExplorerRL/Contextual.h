@@ -5,6 +5,7 @@
 #include "SocketPolicyTransport.h"
 #include "TownEconomy.h"
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -95,6 +96,26 @@ struct OwnArmyTyped
 	uint64_t revision = 0; ///< names what it holds, never reused in the process; 0 until built
 };
 using OwnArmiesTyped = std::unordered_map<int, OwnArmyTyped>; ///< by the army object's id
+/// A slot of a row of the open army window as typed data (contract.ArmySlot), as slotView writes it.
+struct ArmySlotTyped
+{
+	const std::string * ref = nullptr; ///< its handle in armySlotHandles, which only grows
+	int slot = 0;
+	bool hasCreature = false; ///< else an empty slot: creature None, count 0
+	int creature = 0;
+	int64_t count = 0;
+};
+/// A row of the open army window as typed data (contract.ArmyView), as contextualArmyViews writes it.
+struct ArmyRowTyped
+{
+	const std::string * ref = nullptr; ///< its handle in armyHandles, which only grows
+	const char * role = "";
+	std::string subject;
+	bool requiresNonempty = false;
+	std::array<ArmySlotTyped, 7> slots{};
+};
+/// The JSON of the rows in a typed list, as contextualArmyViews writes the rows the list was made from.
+JsonNode armyRowsJson(const HeroesRowList & list);
 
 /// The lists of own armies a hosted seat is handed by number (HeroesTypedSource). A list is copied when it is
 /// made and never changes; its number is never given to other contents in the process. The latest lists are
@@ -108,6 +129,11 @@ public:
 	/// view, it stays the same while the contents do, whenever their entries were built: every list numbered
 	/// between two views is that of the earlier one or becomes that of the later one.
 	uint64_t number(const std::vector<const OwnArmyTyped *> & armies);
+	/// The number of the list of these window rows, in this order: the latest row list's while they hold what it
+	/// holds, else a new list's, as number() numbers own armies (the rows have no entries kept between captures).
+	uint64_t rowNumber(const std::vector<ArmyRowTyped> & rows);
+	/// The row list of this number, alive while the pointer is held; null once it is no longer kept.
+	std::shared_ptr<const HeroesRowList> rowList(uint64_t number) const;
 	const HeroesTypedSource * source() const { return &typedSource; }
 private:
 	struct List
@@ -118,12 +144,23 @@ private:
 		std::vector<std::vector<HeroesOwnStack>> stacks;
 		std::vector<HeroesOwnArmy> armies;
 	};
+	struct RowList
+	{
+		HeroesRowList view{};
+		std::deque<std::string> texts; ///< handles, roles and subjects, where the views point
+		std::vector<std::vector<HeroesArmySlot>> slots;
+		std::vector<HeroesArmyRow> rows;
+	};
 	static const HeroesArmyList * find(void * context, uint64_t number);
+	static const HeroesRowList * findRows(void * context, uint64_t number);
 	static bool holds(const List & list, const std::vector<const OwnArmyTyped *> & armies); ///< the same contents
+	static bool holdsRows(const RowList & list, const std::vector<ArmyRowTyped> & rows); ///< the same contents
 	int player;
 	mutable std::mutex mutex;
 	std::deque<std::shared_ptr<List>> lists; ///< oldest first
 	std::shared_ptr<List> reading; ///< the list ``find`` gave last, alive while the seat reads it
+	std::deque<std::shared_ptr<RowList>> rowLists; ///< oldest first
+	std::shared_ptr<RowList> readingRows; ///< the list ``findRows`` gave last, alive while the seat reads it
 	HeroesTypedSource typedSource;
 };
 /// A hero's movement limit with what VCMI computes it from: its bonus tree version (TurnInfo's own caches,
@@ -158,9 +195,10 @@ struct CaptureSignature
 	uint64_t generation = 0; ///< packs applied that can change the game state
 	int day = 0;
 	std::string context, subject, panel, selection, selectedUpgradeRef, capabilityRef;
-	std::vector<size_t> sizes; ///< of the routing tables, which only grow
+	/// Of the routing tables, which only grow: equal sizes of one table are equal tables. The tavern's and the
+	/// upgrades' handles are among them; their maps are not copied into every signature.
+	std::vector<size_t> sizes;
 	size_t selectedTavernIndex = 0, selectedRecruitIndex = 0;
-	std::map<int, std::string> tavernHandles, upgradeHandles;
 	JsonNode stackParentContext, capabilityParentContext;
 	std::optional<int> capabilityInspected;
 	std::vector<int64_t> exchange; ///< ownHeroExchange's fields, empty without one

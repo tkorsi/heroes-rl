@@ -708,7 +708,8 @@ std::optional<explorer_rl::ViewPrint> ExplorerRL::mapViewPrint(explorer_rl::Visi
 	return print;
 }
 
-explorer_rl::TypedArmyLists::TypedArmyLists(int player) : player(player), typedSource{this, &TypedArmyLists::find}
+explorer_rl::TypedArmyLists::TypedArmyLists(int player)
+	: player(player), typedSource{this, &TypedArmyLists::find, &TypedArmyLists::findRows}
 {
 }
 
@@ -806,6 +807,117 @@ const HeroesArmyList * explorer_rl::TypedArmyLists::find(void * context, uint64_
 	return nullptr;
 }
 
+JsonNode explorer_rl::armyRowsJson(const HeroesRowList & list)
+{
+	JsonNode result;
+	result.Vector();
+	for(size_t index = 0; index < list.count; ++index)
+	{
+		const auto & row = list.rows[index];
+		JsonNode view;
+		view["ref"].String().assign(row.ref, row.ref_size);
+		view["role"].String().assign(row.role, row.role_size);
+		view["subject"].String().assign(row.subject, row.subject_size);
+		view["requires_nonempty"].Bool() = row.requires_nonempty != 0;
+		auto & slots = view["slots"].Vector();
+		for(size_t slot = 0; slot < row.count; ++slot)
+		{
+			const auto & shown = row.slots[slot];
+			JsonNode item;
+			item["ref"].String().assign(shown.ref, shown.ref_size);
+			item["slot"].Integer() = shown.slot;
+			item["creature"] = shown.has_creature ? JsonNode(static_cast<int32_t>(shown.creature)) : JsonNode();
+			item["count"].Integer() = shown.count;
+			slots.push_back(std::move(item));
+		}
+		result.Vector().push_back(std::move(view));
+	}
+	return result;
+}
+
+bool explorer_rl::TypedArmyLists::holdsRows(const RowList & list, const std::vector<ArmyRowTyped> & rows)
+{
+	const auto same = [](const char * data, size_t size, const std::string & text)
+	{
+		return size == text.size() && (size == 0 || std::memcmp(data, text.data(), size) == 0);
+	};
+	if(list.rows.size() != rows.size())
+		return false;
+	for(size_t index = 0; index < rows.size(); ++index)
+	{
+		const auto & kept = list.rows[index];
+		const auto & row = rows[index];
+		if(!same(kept.ref, kept.ref_size, *row.ref) || kept.role_size != std::strlen(row.role)
+			|| std::memcmp(kept.role, row.role, kept.role_size) != 0 || !same(kept.subject, kept.subject_size, row.subject)
+			|| kept.requires_nonempty != uint8_t(row.requiresNonempty) || kept.count != row.slots.size())
+			return false;
+		for(size_t slot = 0; slot < kept.count; ++slot)
+		{
+			const auto & first = kept.slots[slot];
+			const auto & second = row.slots[slot];
+			if(!same(first.ref, first.ref_size, *second.ref) || first.slot != second.slot
+				|| first.has_creature != uint8_t(second.hasCreature) || first.creature != (second.hasCreature ? second.creature : 0)
+				|| first.count != second.count)
+				return false;
+		}
+	}
+	return true;
+}
+
+uint64_t explorer_rl::TypedArmyLists::rowNumber(const std::vector<ArmyRowTyped> & rows)
+{
+	std::lock_guard lock(mutex);
+	// Equal contents keep the latest list's number, as the JSON of equal rows is the same text.
+	if(!rowLists.empty() && holdsRows(*rowLists.back(), rows))
+		return rowLists.back()->view.number;
+	auto list = std::make_shared<RowList>();
+	list->slots.reserve(rows.size());
+	list->rows.reserve(rows.size());
+	for(const auto & row : rows)
+	{
+		const auto & ref = list->texts.emplace_back(*row.ref);
+		const auto & role = list->texts.emplace_back(row.role);
+		const auto & subject = list->texts.emplace_back(row.subject);
+		auto & slots = list->slots.emplace_back();
+		slots.reserve(row.slots.size());
+		for(const auto & slot : row.slots)
+		{
+			const auto & slotRef = list->texts.emplace_back(*slot.ref);
+			slots.push_back({slotRef.data(), slotRef.size(), slot.slot, slot.hasCreature ? slot.creature : 0, slot.count,
+				uint8_t(slot.hasCreature)});
+		}
+		list->rows.push_back({ref.data(), ref.size(), role.data(), role.size(), subject.data(), subject.size(),
+			uint8_t(row.requiresNonempty), slots.data(), slots.size()});
+	}
+	list->view = {(typedArmyNumbers.fetch_add(1) + 1) * 16 + uint64_t(player & 15), list->rows.data(), list->rows.size()};
+	rowLists.push_back(std::move(list));
+	if(rowLists.size() > KEPT_ARMY_LISTS)
+		rowLists.pop_front();
+	return rowLists.back()->view.number;
+}
+
+const HeroesRowList * explorer_rl::TypedArmyLists::findRows(void * context, uint64_t number)
+{
+	auto & self = *static_cast<TypedArmyLists *>(context);
+	std::lock_guard lock(self.mutex);
+	for(auto list = self.rowLists.rbegin(); list != self.rowLists.rend(); ++list)
+		if((*list)->view.number == number)
+		{
+			self.readingRows = *list;
+			return &self.readingRows->view;
+		}
+	return nullptr;
+}
+
+std::shared_ptr<const HeroesRowList> explorer_rl::TypedArmyLists::rowList(uint64_t number) const
+{
+	std::lock_guard lock(mutex);
+	for(auto list = rowLists.rbegin(); list != rowLists.rend(); ++list)
+		if((*list)->view.number == number)
+			return std::shared_ptr<const HeroesRowList>(*list, &(*list)->view);
+	return nullptr;
+}
+
 bool ExplorerRL::ownArmiesAsText() const
 {
 	return keptText && ownArmyInformation && !explorer_rl::ContextualEvidence::recordsMessages();
@@ -813,6 +925,16 @@ bool ExplorerRL::ownArmiesAsText() const
 
 void ExplorerRL::armiesAsValues(JsonNode & observation)
 {
+	const auto & window = std::as_const(observation)["window"];
+	if(window.getType() == JsonNode::JsonType::DATA_STRUCT && (window["armies"].isString() || !window["armies_number"].isNull()))
+	{
+		// Typed window rows: their JSON from the kept list, whatever happened since; in the check mode, where the
+		// JSON is there already, only the list's number beside it goes.
+		auto & shown = observation["window"];
+		shown.Struct().erase("armies_number");
+		if(const auto rows = shownArmyRows(std::as_const(shown)["armies"]))
+			shown["armies"] = explorer_rl::armyRowsJson(*rows);
+	}
 	if(!std::as_const(observation)["own_armies"].isString())
 		return;
 	JsonNode armies;
@@ -851,6 +973,7 @@ JsonNode ExplorerRL::contextualObservation(explorer_rl::VisibleMap & map, bool m
 	observation["size"] = coordinates(size);
 	for(const char * key : {"resources", "heroes", "towns"})
 		observation[key].Vector();
+	const bool policyText = armiesAsText; // a policy capture written as text: its window's rows may be typed
 	armiesAsText = armiesAsText && ownArmyInformation;
 	if(ownArmyInformation)
 	{
@@ -951,11 +1074,11 @@ JsonNode ExplorerRL::contextualObservation(explorer_rl::VisibleMap & map, bool m
 		observation["resources"].Vector().emplace_back(callback->getResourceAmount(GameResID(resource)));
 	if(!mapRead)
 		readVisibleMap(map);
-	observation["window"] = contextualWindow(openHero, openTown);
+	observation["window"] = contextualWindow(openHero, openTown, policyText);
 	return observation;
 }
 
-JsonNode ExplorerRL::contextualWindow(const CGHeroInstance * openHero, const CGTownInstance * openTown)
+JsonNode ExplorerRL::contextualWindow(const CGHeroInstance * openHero, const CGTownInstance * openTown, bool policyText)
 {
 	// An observation's "window", null in the map context: everything of a view that the context decides. The rest
 	// of an observation is read from the game state alone (see captureAtSameState). Caller holds a stable engine
@@ -1025,7 +1148,27 @@ JsonNode ExplorerRL::contextualWindow(const CGHeroInstance * openHero, const CGT
 		}
 		if(armyManagement)
 		{
-			window["armies"] = contextualArmyViews();
+			if(policyText && typedRows)
+			{
+				// The rows as the number of their typed list (TypedArmyLists::rowNumber); the check mode writes
+				// their JSON as well and names the list beside it. Built before the JSON, they take the handles
+				// the JSON would take, in its order.
+				const auto rows = contextualArmyRows();
+				std::string number(explorer_rl_json::RAW_JSON_MARK);
+				number += std::to_string(rows);
+				if(captureCheck)
+				{
+					window["armies"] = contextualArmyViews();
+					const auto list = typedArmyLists->rowList(rows);
+					if(!list || explorer_rl::armyRowsJson(*list) != std::as_const(window)["armies"])
+						throw std::runtime_error("Capture check: the typed window rows differ from their JSON");
+					window["armies_number"].String() = std::move(number);
+				}
+				else
+					window["armies"].String() = std::move(number);
+			}
+			else
+				window["armies"] = contextualArmyViews();
 			window["stack_panel"] = contextState.context == "stack" ? stackPanel() : JsonNode();
 		}
 		if(adventureDialogs) window["dialog_panel"] = dialogModal ? adventureDialogPanel() : JsonNode();
@@ -1075,12 +1218,11 @@ explorer_rl::CaptureSignature ExplorerRL::captureSignature(int day) const
 	signature.capabilityRef = state.capabilityRef;
 	for(const size_t size : {state.handles.size(), state.subjects.size(), state.armyHandles.size(), state.armySlotHandles.size(),
 		state.economy.buildingHandles.size(), state.economy.buildings.size(), state.economy.dwellingHandles.size(),
-		state.economy.dwellings.size(), state.economy.recruitHandles.size(), state.economy.destinationHandles.size()})
+		state.economy.dwellings.size(), state.economy.recruitHandles.size(), state.economy.destinationHandles.size(),
+		state.tavernHandles.size(), state.upgradeHandles.size()})
 		signature.sizes.push_back(size);
 	signature.selectedTavernIndex = state.selectedTavernIndex;
 	signature.selectedRecruitIndex = state.economy.selectedRecruitIndex;
-	signature.tavernHandles = state.tavernHandles;
-	signature.upgradeHandles = state.upgradeHandles;
 	signature.stackParentContext = state.stackParentContext;
 	signature.capabilityParentContext = state.capabilityParentContext;
 	signature.capabilityInspected = state.capabilityInspected;
@@ -1145,7 +1287,8 @@ bool ExplorerRL::signatureMatches(const explorer_rl::CaptureSignature & last, in
 		return false;
 	const size_t sizes[] = {state.handles.size(), state.subjects.size(), state.armyHandles.size(), state.armySlotHandles.size(),
 		state.economy.buildingHandles.size(), state.economy.buildings.size(), state.economy.dwellingHandles.size(),
-		state.economy.dwellings.size(), state.economy.recruitHandles.size(), state.economy.destinationHandles.size()};
+		state.economy.dwellings.size(), state.economy.recruitHandles.size(), state.economy.destinationHandles.size(),
+		state.tavernHandles.size(), state.upgradeHandles.size()};
 	const size_t first = unnotified ? 1 : 0;
 	if(last.sizes.size() != first + std::size(sizes) || (unnotified && last.sizes[0] != position.index))
 		return false;
@@ -1153,7 +1296,6 @@ bool ExplorerRL::signatureMatches(const explorer_rl::CaptureSignature & last, in
 		if(last.sizes[first + i] != sizes[i])
 			return false;
 	if(last.selectedTavernIndex != state.selectedTavernIndex || last.selectedRecruitIndex != state.economy.selectedRecruitIndex
-		|| last.tavernHandles != state.tavernHandles || last.upgradeHandles != state.upgradeHandles
 		|| last.stackParentContext != state.stackParentContext || last.capabilityParentContext != state.capabilityParentContext
 		|| last.capabilityInspected != state.capabilityInspected)
 		return false;
@@ -1245,7 +1387,7 @@ bool ExplorerRL::captureAtSameState(int day, explorer_rl::CaptureSignature & sig
 	for(const auto * town : callback->getTownsInfo())
 		if(town->getOwner() == playerID && state.handle(town->id.getNum()) == state.subject && state.context == "town")
 			openTown = town;
-	auto window = contextualWindow(openHero, openTown);
+	auto window = contextualWindow(openHero, openTown, ownArmiesAsText());
 	const bool changed = window != std::as_const(state.lastObservation)["window"];
 	if(changed)
 	{

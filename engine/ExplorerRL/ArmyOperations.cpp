@@ -11,6 +11,7 @@
 #include "../../lib/mapObjects/army/CStackInstance.h"
 
 #include <algorithm>
+#include <cstring>
 #include <limits>
 
 namespace
@@ -180,6 +181,24 @@ JsonNode slotView(State & state, int anchor, const CArmedInstance & army, int in
 	return result;
 }
 
+/// slotView as typed data: the same handle taken, the same checks.
+explorer_rl::ArmySlotTyped slotTyped(State & state, int anchor, const CArmedInstance & army, int index)
+{
+	const auto key = std::tuple(anchor, army.id.getNum(), index);
+	auto [ref, inserted] = state.armySlotHandles.try_emplace(key);
+	if(inserted) ref->second = "army-slot-" + std::to_string(state.armySlotHandles.size() - 1);
+	explorer_rl::ArmySlotTyped result;
+	result.ref = &ref->second;
+	result.slot = index;
+	const auto * stack = army.getStackPtr(SlotID(index));
+	if(stack && (!stack->getCreature() || stack->getCount() <= 0))
+		throw std::runtime_error("Unsupported scenario interaction: unsupported_interaction: stack details");
+	result.hasCreature = stack != nullptr;
+	result.creature = stack ? stack->getCreatureID().getNum() : 0;
+	result.count = stack ? stack->getCount() : 0;
+	return result;
+}
+
 const CArmedInstance * rowArmy(const State & state, const Rows & rows, const std::string & subject)
 {
 	const int id = subjectID(state, subject);
@@ -187,9 +206,22 @@ const CArmedInstance * rowArmy(const State & state, const Rows & rows, const std
 	throw std::runtime_error("Selected army is not in the current displayed rows");
 }
 
+/// The army and slot of a displayed slot's handle: in ``typed`` when the window's rows are a typed list, else in
+/// their JSON (``wireRows``), searched in the same order.
 std::pair<const CArmedInstance *, int> selectedSlot(const State & state, const Rows & rows,
-	const JsonNode & wireRows, const std::string & ref)
+	const JsonNode & wireRows, const HeroesRowList * typed, const std::string & ref)
 {
+	if(typed)
+	{
+		for(size_t index = 0; index < typed->count; ++index)
+		{
+			const auto & row = typed->rows[index];
+			for(size_t slot = 0; slot < row.count; ++slot)
+				if(row.slots[slot].ref_size == ref.size() && std::memcmp(row.slots[slot].ref, ref.data(), ref.size()) == 0)
+					return {rowArmy(state, rows, std::string(row.subject, row.subject_size)), static_cast<int>(row.slots[slot].slot)};
+		}
+		throw std::runtime_error("Selected slot was not displayed in the current army window");
+	}
 	for(const auto & row : wireRows.Vector())
 		for(const auto & slot : row["slots"].Vector())
 			if(slot["ref"].String() == ref)
@@ -291,6 +323,49 @@ JsonNode ExplorerRL::contextualArmyViews()
 	return result;
 }
 
+uint64_t ExplorerRL::contextualArmyRows()
+{
+	if(!armyManagement || !typedArmyLists) throw std::runtime_error("Typed army rows require the v6 profile and a typed seat");
+	std::vector<explorer_rl::ArmyRowTyped> typed;
+	if(contextState.context == "hero" || contextState.context == "exchange"
+		|| (contextState.context == "town" && contextState.panel == "overview"))
+	{
+		const auto rows = displayedRows(*callback, contextState, contextState.contextJson(),
+			[this](int first, int second) { return activeOwnHeroExchange(first, second); });
+		const int anchor = subjectID(contextState, contextState.subject);
+		typed.reserve(rows.size());
+		for(const auto & row : rows)
+		{
+			// As contextualArmyViews: validated, then the row's handle, its subject's, and each slot's in order.
+			snapshot(*row.army);
+			const auto key = std::pair(anchor, row.army->id.getNum());
+			auto [ref, inserted] = contextState.armyHandles.try_emplace(key);
+			if(inserted) ref->second = "army-" + std::to_string(contextState.armyHandles.size() - 1);
+			auto & shown = typed.emplace_back();
+			shown.ref = &ref->second;
+			shown.role = row.role;
+			shown.subject = contextState.handle(row.army->id.getNum());
+			shown.requiresNonempty = row.army->needsLastStack();
+			for(int slot = 0; slot < 7; ++slot) shown.slots[slot] = slotTyped(contextState, anchor, *row.army, slot);
+		}
+	}
+	return typedArmyLists->rowNumber(typed);
+}
+
+std::shared_ptr<const HeroesRowList> ExplorerRL::shownArmyRows(const JsonNode & armies) const
+{
+	if(!armies.isString())
+		return nullptr;
+	static const size_t mark = std::strlen(explorer_rl_json::RAW_JSON_MARK);
+	const auto & text = armies.String();
+	if(text.size() <= mark || text.compare(0, mark, explorer_rl_json::RAW_JSON_MARK) != 0 || !typedArmyLists)
+		throw std::runtime_error("The window's army rows are neither JSON nor a typed list");
+	auto list = typedArmyLists->rowList(std::stoull(text.substr(mark)));
+	if(!list)
+		throw std::runtime_error("The window's typed army rows are no longer kept");
+	return list;
+}
+
 bool ExplorerRL::executeArmyAction(const JsonNode & action, int64_t decision)
 {
 	const auto kind = action["kind"].String();
@@ -342,8 +417,9 @@ bool ExplorerRL::executeArmyAction(const JsonNode & action, int64_t decision)
 		if(contextState.decision != decision) return false;
 		const auto current = rows();
 		const auto & wire = touchObservation(contextState)["window"]["armies"];
-		const auto [source, from] = selectedSlot(contextState, current, wire, action["selection"].String());
-		const auto [destination, to] = selectedSlot(contextState, current, wire, action["destination"].String());
+		const auto typed = shownArmyRows(wire);
+		const auto [source, from] = selectedSlot(contextState, current, wire, typed.get(), action["selection"].String());
+		const auto [destination, to] = selectedSlot(contextState, current, wire, typed.get(), action["destination"].String());
 		sourceID = source->id.getNum(); destinationID = destination->id.getNum();
 		sourceSlot = from; destinationSlot = to;
 		before = snapshot(current);
@@ -458,7 +534,8 @@ bool ExplorerRL::executeStackAction(const JsonNode & action, int64_t decision)
 			{
 				parent = contextState.contextJson();
 				const auto rows = displayedRows(*callback, contextState, parent, exchange);
-				const auto [army, slot] = selectedSlot(contextState, rows, touchObservation(contextState)["window"]["armies"], selection);
+				const auto & wire = touchObservation(contextState)["window"]["armies"];
+				const auto [army, slot] = selectedSlot(contextState, rows, wire, shownArmyRows(wire).get(), selection);
 				if(!army->hasStackAtSlot(SlotID(slot))) throw std::runtime_error("Cannot open an empty stack slot");
 				contextState.stackParentContext = parent;
 				contextState.selectedUpgradeRef.clear();
