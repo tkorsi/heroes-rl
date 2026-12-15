@@ -27282,3 +27282,204 @@ processor seconds a game from the slot list, the rest from shorter idle slots) a
 same processor time a game (the pipes). The goal of 10 is not met. The slots of both lines are now as busy as the
 base's, so what remains is a game's processor time: 17.2 s on the standing line and 7.2 s on the walk line,
 spread over parts of 1 to 16% of a game each (the entry above).
+
+### 2026-12-15 — Where a game's processor time goes, layer by layer; the ceiling revised; an architectural program registered
+
+**The user's message** (about 19:15 EET), in their words: "The user explicitly authorizes rewriting VCMI if
+necessary to achieve 10×. ... Continue implementing and testing architectural changes on Opus within the included
+quota. Revisit the estimated ceiling using the full cost breakdown. Consider a single-threaded in-process
+simulation per game with direct typed observations, removing serialization, duplicate state and thread handoffs
+where safe. Keep full rules, fidelity, validation and matched base comparisons for Stand and Walk on the M4 Max.
+Investigate remaining differences. Existing local profiling and comparative runs only, no training, paid
+resources or publication. Keep all validation tooling out of commits."
+
+**Method.** One game of each line alone on the current version (`57742bb`, `t13`): standing 53313 (profile of
+17:31) and walking 56880 (profiled at 19:15 for this entry), sampled by macOS `sample` at 1 ms. Every active
+sample (waits left out) goes to the layer of the innermost frame on its stack that names one; allocation, string
+comparison, the standard library and VCMI's bonus system count for the layer that called them. Private tools
+`breakdown.py` and two scripts that split the engine plugin's layers into JSON trees, bonus queries and the rest.
+A profile alone is not the load of 24 games: there a game takes about 1.65 times the processor time, spread
+about evenly over its parts (entry on the load diagnostics above).
+
+| Layer (share of a game's active samples) | standing | walk |
+| --- | ---: | ---: |
+| The policy's network (fastnet: encoders, GRU step, map convolution, tanh, exp) | 9.6% | 12.5% |
+| VCMI's battle AI (fights against neutral stacks) | 1.6% | 10.3% |
+| VCMI's server: the rules applied to requests | 2.3% | 3.3% |
+| Plugin: route planning for moves | 0.3% | 7.5% |
+| Plugin: capture of a seat's view, reading the game (with the bonus queries it makes, 4.5% and 2.4%) | 13.9% | 15.7% |
+| JSON: the plugin's trees (9.4% and 8.1%), its text (3.7%, 2.1%), the seat's parse (9.1%, 6.2%), answers | 23.2% | 16.7% |
+| The client's copy of the game state (packs applied twice), pack transport, threads and wake-ups | 9.7% | 6.9% |
+| The guard: candidate actions (`Walk`) and its tracker | 20.3% | 12.3% |
+| The seat's observation frame (tree, payloads, sorting) | 5.6% | 5.1% |
+| The recorder of training arrays | 4.9% | 2.8% |
+| Plugin: executing actions and noting changes, outside JSON | 3.9% | 2.8% |
+| Other (unsymbolized, the seat's choice and glue) | 4.9% | 3.6% |
+
+**The ceiling, revised from this breakdown.** For each layer a floor that an exact rewrite could reach, the rules,
+the battle AI's decisions, every observation value and every recorded array kept as they are:
+
+- *Realistic floors* (the network with an inlined exact tanh; JSON gone except interning; one game state, no
+  pack transport, one thread; the capture incremental, halved; the guard halved; frame and recorder a third
+  smaller; route planning a third smaller): 46.7% of today's standing game and 56.6% of today's walking game.
+  At today's load penalty that is about **3.9 times the base on the standing line and 7.6 on the walk line**.
+- *Extreme floors* (every layer but the network, the battle AI and the rules at a quarter or less of today):
+  29.7% and 39.5%, about **6 and 11 times**.
+- *Bound:* if everything but the network, the battle AI and the rules cost nothing, 13.5 and 16.5 times.
+- *Reading:* 10 times the base on the standing line would need the view, the guard, the recorder and all the
+  plumbing together below about 5% of today's standing game, against 86% now; I know of no exact way to get
+  there. On the walk line 10 needs about the extreme floors. Both lines' remaining cost is spread over layers of
+  5 to 23% each; no single change gives a multiple. The earlier estimate (about 3 and 6) is raised to about 4
+  and 7.5 for a full exact rewrite, the single-threaded design included.
+
+**What the architecture the user names can take, layer by layer.** Direct typed observations remove most of the
+JSON layer (23.2% and 16.7%); one game state with packs delivered on the requesting thread removes the client's
+second application of every pack, the pack transport and the thread hand-offs (9.7% and 6.9%), and may lower the
+load penalty (one copy of the state, no data moving between cores); the rest of the cost (the view's reading of
+the game, the guard, frames, recorder, route planning) is untouched by the architecture and needs its own
+algorithms. The program, in order of what a step takes off today's game:
+
+1. *Typed transport:* the plugin hands a hosted seat its messages as a binary token stream instead of JSON text
+   (no number formatting or parsing, no escaping, no index of brackets; kept fragments kept as tokens); the seat
+   decodes tokens by the same specs into the same values, with the same memo of repeated subtrees. Expected about
+   7% of a standing game and 5% of a walking game.
+2. *Typed observations:* the capture writes tokens directly instead of building JSON trees, and refers to kept
+   parts instead of copying them: about 10% and 8% more.
+3. *One state, one thread:* packs applied once, to the server's state, and delivered to the plugin on the
+   requesting thread without serialization; the seats' turns as fibers on that thread: about 8% and 6%.
+4. *Incremental capture, guard and frame algorithms, route planning:* about 15 to 20% more on each line.
+
+**The first step, registered before it is built.** *Hypothesis:* the typed transport gives the same games with
+less processor time. *Version:* a new commit on a new runtime `claude-games10x-v10` (only the plugin changes);
+a hosted seat says in its callback table that it reads tokens, and the plugin then sends tokens; a check mode
+(`HEROES_CAPTURE_CHECK=1`) sends both forms and the seat decodes both and requires the same values.
+*Acceptance before a comparison:* the scripted tests pass; local tests (not committed) decode random and fake
+engine messages from both forms to the same values; the ten reference games give their known digests, also in
+the check mode with no message decoded differently; one standing game (53313) and one walking game (56880) alone
+take at least 5% and 3% less processor time than with `t13` (10.45 s and 11.65 s). *Then* a comparison registered
+as the four before it. *Anything else* (a different digest, a check failure) stops the step until explained.
+
+### 2026-12-15 — The remaining walk differences are end-of-game answers; where a game's memory goes; a smaller first step registered
+
+**Question.** Nine walk games of `57742bb` matched no base run in the comparison of 17:51: eight in the "seats"
+class (56870, 56936, 57049, 57090, 57094, 57098, 57137, 57144) and one end-of-game race (56978). Are they outcomes
+the base can give, and where do they differ?
+
+**What ran.** A ninth base run of the walk line's first 126 games (19:23 to 19:30 EET, `run.sh play walk base
+w126e-base 126` with `EXPECT=w300d-t13`, 24 slots), which keeps the training arrays of each seat whose digest the
+new run did not give; the arrays the new run kept of the same games; per-seat answer counts of all base runs.
+
+**Observed.**
+
+- The ninth base run: 126 of 126 games usable; 117 with the new run's digest. Over the nine base runs the base
+  disagrees with itself on 16 of these 126 games.
+- With nine base runs, every game of the 126 has both seats' training arrays equal to those of some base run.
+  56978 moves from the end-race class to the seats class: the ninth run gave both its seats' arrays.
+- In all nine games the remaining difference is the same: one seat gave one answer more than the base runs that
+  recorded the same arrays (choices one more than samples). The answer is to the last decision of a naturally
+  ended game. No trajectory records it, so training reads nothing of it.
+- Where a seat's arrays differ from a given base run's, they differ only in the last rows: in 56870 the base run
+  recorded three more views at the end (all rows before the last 74 tree nodes equal); in 56936 one more decision
+  and its views; in 56964 the new run recorded two more views. Everything before is identical.
+- **Reading.** The hosted engine delivers every message before the game's end is settled, so a seat answers the
+  last open decision every time. Over a socket that answer races the end of the game, and its last views race
+  it too. The new version's games are the base's up to that race, and its training arrays are arrays the base
+  gives. This is consistent with the registered classes; nothing to fix for training's sake.
+
+**Memory of one game** (walk 56880 played alone on `t13`, system allocator, counted in a scratch copy of the seat
+that is not a candidate):
+
+- The heap grows from 374 MB at the game's first message to 1,338 MB at its end; the process takes 116,000 page
+  faults.
+- The seat's memo of whole observation texts holds every distinct view's text: 30,122 texts, 262 MB. Only 3,431
+  lookups hit, every one the text inserted just before. On standing game 53313: 59,174 texts, 234 MB, 5,885 hits,
+  none older than 64 insertions.
+- The rest of the growth is the recorder's training data (about 100 MB at mid-game), memos of the seat's frame
+  features, the policy's tree-encoding arena (128 MB reserved per seat, touched as used) and the engine's state.
+- Under 24 games the system's share of processor time is 12 to 16% (runs of 14:24 to 14:28), against 5% alone.
+
+**The typed transport, re-estimated before it is built.** The functions of the seat's JSON parse that a binary
+transport would remove (bracket index, number and string scanning, the larger subtree hashes) take about 2.3% of
+a standing game; the plugin's text writing would shrink from 3.8% to about 2%. About 4% in all, less than the
+7% registered. It is deferred behind a cheaper exact step.
+
+**Registered: version `t14`.** Two exact changes to `57742bb`:
+
+1. The seat keeps the last 64 observation texts instead of up to 65,536 (a hit returns the value a parse would
+   give, so only the hit rate could change, and no hit above was older than 64).
+2. `contextualEvidenceEnabled` reads the environment once per change of it instead of at every pack and event
+   (1.3% of a standing game, 0.7% of a walking game). Every change the engine makes (the native session's
+   environment, the replay tool) marks the environment changed.
+
+*Acceptance:* the scripted tests pass; the replay tests that cover the environment switches pass; the ten
+reference games give their known digests; alone, games 53313 and 56880 take at least 1% less processor time
+than with `t13`, and the walk game fewer page faults. *Then* a comparison registered as the ones before it,
+against the base and `t13` together if the gain is under 5%.
+
+**`t14` built and checked** (19:38 to 20:03 EET).
+
+- *Implemented.* `heroes/model/native.cpp`: the observation memo is a ring of the last 64 texts whose slots keep
+  their storage (`reset_values` empties it, as it emptied the map); `Json::integer` builds the value from its at
+  most 18 characters instead of a temporary string and `strtoll`. Engine: new patch
+  `0039-cached-evidence-switch.patch` (`contextualEvidenceEnabled` keeps its answer with a generation of the
+  environment; `experimentEnvironmentChanged` starts a new one); the native session's environment setter, the
+  hosted entry point (the host sets the game's environment just before it) and every `setenv` and `unsetenv` of
+  the replay tool announce the change. `python3 tools/prepare_vcmi.py --check` agrees. Runtime
+  `claude-games10x-v10` frozen from it: `libvcmi.dylib` `4763f8188f39…`, `libvcmiclienthost.dylib`
+  `1b80e9c61264…`, `vcmireplay` `0e82982173cf…`; `vcmiclient` and the plugin are `v9e`'s (`0c165fb6b372…`,
+  `edce9729b137…`). Source snapshot `src-t14` (private) is the working tree's `heroes`.
+- *Tested.* The scripted suite twice, 382 of 382 each time (the second run with the integer change). The ten
+  reference games hosted on `t14`: all ten give their known digests.
+- *The real replay check* (`replay_one.py`, walk 56943 and stand 53283) fails on `t14` at record 550 and 657, and
+  fails identically on `t13` with runtime `v9e` (same record, same counts). As recorded on 2026-12-14, it fails on
+  the base too, so it is no gate here; the repository's replay tests, with stand-ins, pass.
+- *Alone,* three alternating rounds (system allocator, both games hosted, about 2.5 processors of the user's
+  programs beside them): standing 53313 takes 13.61 processor seconds on `t13` and 13.48 on `t14` (means; 1.0%
+  less) with 71,000 against 55,600 page faults; walking 56880 takes 14.19 and 14.01 (1.3% less) with 117,000
+  against 102,400 faults. Every game gives its digest. The acceptance (at least 1% less, fewer faults) is met
+  narrowly; the comparison decides.
+
+**The comparison of `t14`, registered before it runs** (list `batch-reg5.list`, private). Protocol and
+acceptance of 2026-12-14; each line: base, `t13`, `t14`, base, `t14`, `t13`, 300 recorded games each, 24 slots.
+Factors against the base as before; `t14` against `t13` by the mean of its two runs over theirs. Reported beside
+them: processor seconds a game, its system share, faults are not counted by the tool. Expected: `t14` 1 to 3%
+above `t13`; under 1% would be no gain.
+
+**The comparison of `t14`: exact, no measurable gain** (20:04:00 to 21:34:46 EET, list `batch-reg5.list`).
+
+Twelve runs of 300 recorded games, 24 slots, in the registered order. Usable games an hour (processor seconds a
+game, system share, processors in use):
+
+| Run | Standing line | Walk line |
+|---|---|---|
+| base 1 | 1,242.7 (34.71, 10.8%, 11.98) | 1,621.8 (29.32, 5.9%, 13.21) |
+| `t13` 1 | 2,819.4 (17.22, 7.3%, 13.48) | 6,296.2 (7.37, 11.0%, 12.89) |
+| `t14` 1 | 2,799.6 (16.93, 7.2%, 13.16) | 6,322.6 (7.26, 11.4%, 12.75) |
+| base 2 | 1,483.9 (32.21, 10.6%, 13.28) | 1,660.8 (29.44, 5.8%, 13.58) |
+| `t14` 2 | 2,541.6 (17.25, 7.1%, 12.18) | 6,660.2 (7.03, 10.7%, 13.00) |
+| `t13` 2 | 2,659.0 (17.20, 7.4%, 12.70) | 6,699.4 (7.26, 10.7%, 13.50) |
+| mean base | 1,363.27 (33.46) | 1,641.32 (29.38) |
+| mean `t13` | 2,739.22 (17.21): **2.009** | 6,497.82 (7.31): **3.959** |
+| mean `t14` | 2,670.59 (17.09): **1.959** | 6,491.39 (7.145): **3.955** |
+
+- *Games.* 3,600 of 3,600 usable, none failed. `t14`'s 1,200 games are `t13`'s, in this batch and in the fourth
+  comparison (every run of either gives one digest a game). Against every base run recorded so far (five labels of
+  the standing line, six of the walk line): standing 600 the same game; walk 582 the same game and 18 of the
+  allowed class "seats" (the extra answer to the last decision of a naturally ended game, 8 times blue and once red
+  in each run). Against this batch's base only: standing 598 the same game and 2 "seats" (53550); walk 570 the
+  same game, 2 "seats" and 28 "end". Nothing in the class that disqualifies. The base's two runs of this batch
+  disagree on 1 standing and 20 walk games. (The comparison tool's note that the runs "differ in settings" comes
+  from the runtime's path inside the settings text; it appeared in every comparison.)
+- *Against `t13`* (the registered measure, the mean of its two runs over theirs): 0.975 on the standing line and
+  0.999 on the walk line. Processor seconds a game: 0.993 and 0.977. Adjacent runs of one version differ by up to
+  10% (the second standing `t14` run had 12.2 processors, the first 13.2), so neither direction is resolved. The
+  registered expectation (1 to 3% above `t13`) is not met: **no gain**. `t14` stays in the product because it is
+  exact and a game holds about 250 MB less; its throughput gain is not demonstrated.
+- *Between batches.* `t13` is the same version as in the fourth comparison, where it gave 1.815 and 4.322; here
+  2.009 and 3.959. Its own games an hour moved by 1 to 2%; the base's moved more (the first standing base run
+  took 869 s instead of 708 to 728 s, at 34.7 processor seconds a game). Over both batches together (four runs a
+  side; not a registered figure): 1.907 and 4.134. A single comparison's factor carries about ±5% from the
+  machine's other load.
+- *Not explained.* The trainer's receiving time for the hosted versions was 58 to 70 s a standing run and 47 to 53
+  s a walk run, against 13 to 15 s and 12 s in the fourth comparison, with the same `t13`. Its effect on games an
+  hour is inside the spread above. Not investigated further.
