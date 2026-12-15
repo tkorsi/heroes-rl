@@ -515,17 +515,49 @@ public:
 			std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - encoded).count(),
 			static_cast<int64_t>(line.size() + 1)}; // with the newline a socket carries
 	}
-	JsonNode receive(native_session::Deadline) override // the answer is computed in the call: no deadline applies
+	JsonNode receive(native_session::Deadline deadline) override
+	{
+		return receiveHeld(deadline, {});
+	}
+	JsonNode receiveHeld(native_session::Deadline, const native_session::AnswerHold & hold) override // the answer is computed in the call: no deadline applies
 	{
 		{
 			std::lock_guard lock(mutex);
 			if(closed) throw std::runtime_error("Policy socket disconnected");
 		}
 		size_t size = 0;
-		if(table->decide(table->context, answer.data(), answer.size(), &size) != 0)
+		Holder holder{&hold, nullptr};
+		const int refused = table->decide(table->context, answer.data(), answer.size(), &size, &CallbackPolicy::holdAnswer, &holder);
+		if(holder.error)
+			std::rethrow_exception(holder.error);
+		if(refused != 0)
 			waitClosed();
 		if(size > 65536) throw std::runtime_error("Policy response exceeds 64 KiB");
 		return answerOfLine(answer.data(), size, checkAnswers);
+	}
+private:
+	/// What ``decide`` calls between working its answer out and giving it; an error of the wait is kept for the
+	/// engine's own thread, which no exception may leave through the host's code.
+	struct Holder
+	{
+		const native_session::AnswerHold * hold;
+		std::exception_ptr error;
+	};
+	static int holdAnswer(void * holder, int wait) noexcept
+	{
+		auto & held = *static_cast<Holder *>(holder);
+		try
+		{
+			if(!wait)
+				return held.hold->needed && held.hold->needed() ? 1 : 0;
+			if(held.hold->wait)
+				held.hold->wait();
+		}
+		catch(...)
+		{
+			held.error = std::current_exception();
+		}
+		return 0;
 	}
 };
 }

@@ -4,6 +4,7 @@
 #include "../lib/json/JsonNode.h"
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <stdexcept>
@@ -26,6 +27,14 @@ struct WriteMetrics
 	int64_t wireBytes = 0; ///< zero for the typed, nonserialized channel
 };
 
+/// When an answer may be given: ``needed`` tells, without waiting, whether it must be held now; ``wait`` returns
+/// when it may be given.
+struct AnswerHold
+{
+	std::function<bool()> needed;
+	std::function<void()> wait;
+};
+
 /// Only already-sanitized ExplorerRL messages cross this interface. It does
 /// not expose CGameState, callbacks, engine IDs outside existing messages,
 /// RNG or authoritative replay evidence. close() must wake receive().
@@ -35,6 +44,15 @@ public:
 	virtual ~PolicyTransport() = default;
 	virtual WriteMetrics send(const JsonNode & message) = 0;
 	virtual JsonNode receive(Deadline deadline) = 0;
+	/// The answer to the open decision, which may be given only when ``hold`` allows it. A transport whose answer
+	/// is worked out elsewhere waits and then receives; one that works the answer out in this call waits between
+	/// working the answer out and giving it.
+	virtual JsonNode receiveHeld(Deadline deadline, const AnswerHold & hold)
+	{
+		if(hold.needed())
+			hold.wait();
+		return receive(deadline);
+	}
 	virtual void close() noexcept = 0;
 	virtual bool cancelled() const noexcept { return false; }
 };

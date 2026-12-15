@@ -138,6 +138,37 @@ JsonNode visibleChangeJson(const explorer_rl::VisibleChange & change, int64_t se
 }
 
 thread_local bool gameStateReadHeld = false;
+
+// A seat's worker and the thread that applies the server's messages write to one record, and two things would
+// otherwise depend on which of them the system runs first.
+//
+// A battle's actions are requests of the battle AI, sent by the applying thread, and nobody waits for them. When the
+// battle is reported as ended the server is still inside the last of them, or inside the answer to a hero's level:
+// what the visited object does next, and the game's end where the battle ends the game. The worker whose move began
+// the battle goes on only when no request of either seat is in flight, so everything the battle caused is in the
+// record before the move's result. A seat's answer is given under the same condition (settleRequests).
+//
+// Where a game ends, the server tells the player whose game ends, then marks the place (PlayerBlocked with
+// EXPERIMENT_GAME_END), then ends the player's game, which takes it long: it copies the game's statistics. The
+// applying thread stops at the mark (gameEndMarked). The worker waiting for a battle then goes on as if the last
+// action were acknowledged: it writes the move's result and its next question, which is what it nearly always did
+// in that long time. Its seat works an answer out, and the worker comes to rest before the answer is given,
+// because the request that ends the game is still in flight. Only then is the end applied, and the answer is
+// never given. So the player that loses its last battle reads the notice of its loss before its move's result,
+// and the winner its move's result before the notices, as they nearly always did; and the end of a game is one
+// record, whatever the threads' timing.
+//
+// A replay takes the order of the game it replays, so none of this is applied there: nothing is counted.
+std::mutex flightMutex; ///< guards the two sets below; taken alone
+std::unordered_set<int> flightRequests; ///< the requests of either seat that the server has not acknowledged
+std::unordered_set<int> earlyAcknowledgements; ///< acknowledged before the request was noted as sent
+std::atomic<int> requestsInFlight{0};
+std::atomic<bool> gameEnding{false}; ///< a mark has come and the request that ends the game is still in flight
+std::atomic<uint64_t> endRound{0}; ///< one for each mark; raised after gameEnding is set
+std::mutex registryMutex; ///< the seats whose workers run; taken before a seat's stateMutex, never after it
+std::vector<ExplorerRL *> seats;
+std::mutex gateMutex;
+std::condition_variable gateChanged;
 }
 
 ExplorerRL::GameStateRead::GameStateRead(const char * actor) : event(actor, "read")
@@ -296,7 +327,20 @@ void ExplorerRL::initGameInterface(std::shared_ptr<Environment> ENV, std::shared
 	dayLines = environmentInteger("EXPLORER_RL_DAY_LINES", 0, 0, 1) == 1;
 	if(battleRecord)
 		openBattleRecord();
-	worker = std::thread([this] { run(); });
+	{
+		std::lock_guard registry(registryMutex);
+		seats.push_back(this);
+		setExperimentGameEndGate(&ExplorerRL::gameEndMarked);
+	}
+	worker = std::thread([this]
+	{
+		run();
+		{
+			std::lock_guard lock(stateMutex);
+			workerExited = true;
+		}
+		gateChanged.notify_all();
+	});
 }
 
 void ExplorerRL::finish()
@@ -309,6 +353,12 @@ void ExplorerRL::finish()
 	if(const auto endpoint = std::atomic_load(&policyTransport)) endpoint->close();
 	if(worker.joinable())
 		worker.join();
+	{
+		std::lock_guard registry(registryMutex);
+		seats.erase(std::remove(seats.begin(), seats.end(), this), seats.end());
+		if(seats.empty())
+			setExperimentGameEndGate(nullptr);
+	}
 	{
 		std::lock_guard lock(stateMutex);
 		if(counts.packs % 8192 != 0)
@@ -422,13 +472,116 @@ JsonNode ExplorerRL::receiveMessage()
 		return explorer_rl::ContextualEvidence::current()->replayResponse(playerID.getNum());
 	const auto endpoint = std::atomic_load(&policyTransport);
 	if(!endpoint) throw std::runtime_error("Policy transport is not connected");
-	auto response = endpoint->receive(timeoutSeconds == 0 ? native_session::Deadline::max()
-		: std::chrono::steady_clock::now() + std::chrono::seconds(timeoutSeconds));
+	// The answer is held while a request of either seat is in flight (settleRequests).
+	auto response = endpoint->receiveHeld(timeoutSeconds == 0 ? native_session::Deadline::max()
+		: std::chrono::steady_clock::now() + std::chrono::seconds(timeoutSeconds),
+		{[] { return requestsInFlight.load() != 0; }, [this] { settleRequests(); }});
 	ExperimentEventGuard event(evidenceActor.c_str(), "receive");
 	if(auto * evidence = explorer_rl::ContextualEvidence::current())
 		evidence->response(playerID.getNum(), response);
 	receivedMessages.fetch_add(1, std::memory_order_relaxed);
 	return response;
+}
+
+void ExplorerRL::rest(uint64_t round)
+{
+	if(restRound != round)
+	{
+		restRound = round;
+		gateChanged.notify_all();
+	}
+}
+
+void ExplorerRL::wakeSeats(bool flightWaitersOnly)
+{
+	std::lock_guard registry(registryMutex);
+	for(auto * seat : seats)
+	{
+		if(flightWaitersOnly && !seat->awaitsFlight.load())
+			continue;
+		{ std::lock_guard lock(seat->stateMutex); } // its worker is before its reading or already waiting
+		seat->changed.notify_all();
+	}
+}
+
+void ExplorerRL::gameEndMarked()
+{
+	if(explorer_rl::ContextualEvidence::replaying())
+		return;
+	const auto start = std::chrono::steady_clock::now();
+	// Set before the round is raised: a worker that reads the new round then reads this as set.
+	gameEnding.store(true);
+	const auto round = endRound.fetch_add(1) + 1;
+	wakeSeats(false);
+	const auto deadline = start + std::chrono::seconds(2);
+	bool rested = false;
+	while(!rested)
+	{
+		rested = true;
+		{
+			std::lock_guard registry(registryMutex);
+			for(auto * seat : seats)
+			{
+				std::lock_guard lock(seat->stateMutex);
+				rested = rested && (seat->workerExited || seat->stopping || seat->terminal || !seat->failure.empty() || seat->restRound >= round);
+			}
+		}
+		if(rested)
+			break;
+		if(std::chrono::steady_clock::now() > deadline)
+		{
+			// The end is applied all the same; its place in a seat's record is then the threads' to decide.
+			logAi->warn("ExplorerRL: a seat was not at rest when the end of the game was applied");
+			break;
+		}
+		std::unique_lock lock(gateMutex);
+		gateChanged.wait_for(lock, std::chrono::microseconds(200));
+	}
+	// Counted with the first seat's counters: the marks are the game's, not a seat's.
+	std::lock_guard registry(registryMutex);
+	if(!seats.empty())
+	{
+		auto & seat = *seats.front();
+		std::lock_guard lock(seat.stateMutex);
+		++seat.counts.endMarks;
+		seat.counts.endGateMicros += static_cast<uint64_t>(microsecondsSince(start));
+		seat.counts.endGateUnrested += rested ? 0 : 1;
+	}
+}
+
+void ExplorerRL::settleRequests()
+{
+	if(requestsInFlight.load() == 0)
+		return;
+	const auto start = std::chrono::steady_clock::now();
+	const auto deadline = start + std::chrono::seconds(timeoutSeconds > 0 ? timeoutSeconds : 120);
+	struct Waiting
+	{
+		std::atomic<bool> & flag;
+		~Waiting() { flag.store(false); }
+	} waiting{awaitsFlight};
+	std::unique_lock lock(stateMutex);
+	while(true)
+	{
+		const auto round = endRound.load();
+		if(!failure.empty())
+			throw std::runtime_error(failure);
+		// The flag is set before the count is read: the thread that lowers the count to nothing then finds the flag
+		// and wakes this one, or this one finds the count lowered.
+		awaitsFlight.store(true);
+		// A game that ended meanwhile releases the answer when its last record is written: the seat then knows of
+		// the end whichever thread runs first.
+		if(stopping || (terminal ? terminalWritten : requestsInFlight.load() == 0) || explorer_rl::ContextualEvidence::cancelled())
+		{
+			++counts.heldAnswers;
+			counts.heldMicros += static_cast<uint64_t>(microsecondsSince(start));
+			return;
+		}
+		if(std::chrono::steady_clock::now() > deadline)
+			throw std::runtime_error("The server did not acknowledge a request before an answer was due");
+		rest(round);
+		changed.wait_for(lock, std::chrono::milliseconds(20));
+	}
 }
 
 bool ExplorerRL::ended()
@@ -477,7 +630,14 @@ void ExplorerRL::run() noexcept
 			QueryID query;
 			{
 				std::unique_lock lock(stateMutex);
-				changed.wait(lock, [this] { return stopping || terminal || !failure.empty() || !decisions.empty() || !turns.empty() || (expandedInterface && contextState.capabilityDialog); });
+				while(true)
+				{
+					const auto round = endRound.load();
+					if(stopping || terminal || !failure.empty() || !decisions.empty() || !turns.empty() || (expandedInterface && contextState.capabilityDialog))
+						break;
+					rest(round);
+					changed.wait(lock);
+				}
 				if(stopping || terminal)
 					return;
 				if(!failure.empty())
@@ -563,6 +723,12 @@ void ExplorerRL::yourTurn(QueryID queryID)
 
 void ExplorerRL::requestSent(const CPackForServer *, int requestID)
 {
+	if(!explorer_rl::ContextualEvidence::replaying())
+	{
+		std::lock_guard flight(flightMutex);
+		if(!earlyAcknowledgements.erase(requestID) && flightRequests.insert(requestID).second)
+			requestsInFlight.fetch_add(1);
+	}
 	if(std::this_thread::get_id() == worker.get_id())
 	{
 		std::unique_lock lock(stateMutex, std::defer_lock);
@@ -634,11 +800,28 @@ void ExplorerRL::requestRealized(PackageApplied * pack)
 		}
 		logAi->error("ExplorerRL acknowledged result failed: %s", error.what());
 	}
+	// The acknowledgement's records are written: the request is in flight no longer. The count is lowered before
+	// this seat's worker hears of the acknowledgement, for which it may wait as well.
+	bool landed = false;
+	if(!explorer_rl::ContextualEvidence::replaying())
+	{
+		std::lock_guard flight(flightMutex);
+		if(flightRequests.erase(pack->requestID))
+			landed = requestsInFlight.fetch_sub(1) == 1;
+		else
+			earlyAcknowledgements.insert(pack->requestID);
+	}
+	if(landed)
+		gameEnding.store(false); // what ended has been applied, with all that this request caused
 	changed.notify_all();
+	if(landed)
+		wakeSeats(true);
 }
 
 void ExplorerRL::playerBlocked(int reason, bool start)
 {
+	if(reason == PlayerBlocked::EXPERIMENT_GAME_END)
+		return; // the server's mark of a game's end blocks nothing; the applying thread met it in gameEndMarked
 	{
 		std::lock_guard lock(stateMutex);
 		if(reason == PlayerBlocked::ONGOING_MOVEMENT)
@@ -931,8 +1114,14 @@ bool ExplorerRL::executeRequest(const std::function<void()> & request, bool wait
 	if(requestID < 0)
 		throw std::runtime_error("Engine did not send the requested action");
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeoutSeconds);
+	struct FlightWait
+	{
+		std::atomic<bool> & flag;
+		~FlightWait() { flag.store(false); }
+	} flightWait{awaitsFlight};
 	while(true)
 	{
+		const auto round = endRound.load(); // before gameEnding is read: see gameEndMarked
 		if(!failure.empty())
 			throw std::runtime_error(failure);
 		if(stopping || terminal)
@@ -949,15 +1138,26 @@ bool ExplorerRL::executeRequest(const std::function<void()> & request, bool wait
 			continue;
 		}
 		const auto acknowledged = acknowledgements.find(requestID);
-		if(acknowledged != acknowledgements.end() && (!waitForAdventure || (!moving && !inBattle)
-			|| (armyManagement && contextState.ownHeroExchange && !contextState.ownHeroExchange->installed && !inBattle)
-			|| (adventureDialogs && contextState.adventureDialog && !contextState.adventureDialog->installed && !inBattle)
+		// A battle is over for the worker when nothing either seat requested is in flight, so that all the battle
+		// caused is applied, or at the mark of the game's end (the note at requestsInFlight). The flag is set before
+		// the count is read: the thread that lowers the count to nothing then finds the flag and wakes this one,
+		// or this one finds the count lowered.
+		bool battleOver = !inBattle;
+		if(battleOver && acknowledged != acknowledgements.end() && !gameEnding.load())
+		{
+			awaitsFlight.store(true);
+			battleOver = requestsInFlight.load() == 0;
+		}
+		if(acknowledged != acknowledgements.end() && (!waitForAdventure || (!moving && battleOver)
+			|| (armyManagement && contextState.ownHeroExchange && !contextState.ownHeroExchange->installed && battleOver)
+			|| (adventureDialogs && contextState.adventureDialog && !contextState.adventureDialog->installed && battleOver)
 			|| (expandedInterface && contextState.capabilityDialog && !contextState.capabilityDialog->installed)))
 		{
 			const bool accepted = acknowledged->second;
 			acknowledgements.erase(acknowledged);
 			return accepted;
 		}
+		rest(round);
 		if(timeoutSeconds == 0)
 		{
 			changed.wait(lock);
@@ -1257,6 +1457,18 @@ void ExplorerRL::gameOver(PlayerColor player, const EVictoryLossCheckResult & re
 		earlierFailure = failure;
 	}
 	changed.notify_all();
+	struct Written
+	{
+		ExplorerRL & self;
+		~Written()
+		{
+			{
+				std::lock_guard lock(self.stateMutex);
+				self.terminalWritten = true;
+			}
+			self.changed.notify_all();
+		}
+	} written{*this};
 	if(!earlierFailure.empty())
 	{
 		// A failed episode never becomes a natural ending, even when the game
@@ -1560,6 +1772,11 @@ void ExplorerRL::writeCaptureCounts(int day)
 	field("view_bytes", counts.viewBytes);
 	field("base_bytes", counts.baseBytes);
 	field("requests", counts.requests);
+	field("held_answers", counts.heldAnswers);
+	field("held_micros", counts.heldMicros);
+	field("end_marks", counts.endMarks);
+	field("end_gate_micros", counts.endGateMicros);
+	field("end_gate_unrested", counts.endGateUnrested);
 	field("sent_messages", sentMessages.load(std::memory_order_relaxed));
 	field("sent_bytes", sentBytes.load(std::memory_order_relaxed));
 	field("received_messages", receivedMessages.load(std::memory_order_relaxed));
