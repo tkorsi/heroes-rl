@@ -1,0 +1,33 @@
+--- a/lib/battle/CBattleInfoEssentials.cpp
++++ b/lib/battle/CBattleInfoEssentials.cpp
+@@ -101,7 +101,9 @@
+ bool CBattleInfoEssentials::battleIsObstacleVisibleForSide(const CObstacleInstance & coi, BattleSide side) const
+ {
+ 	RETURN_IF_NOT_BATTLE(false);
+-	return side == BattleSide::ALL_KNOWING || coi.visibleForSide(side, battleHasNativeStack(side));
++	// A native stack can only make an obstacle visible, and matters only to an obstacle that is not visible without
++	// one: the side's stacks are read for such an obstacle alone, not for every obstacle of every question.
++	return side == BattleSide::ALL_KNOWING || coi.visibleForSide(side, false) || coi.visibleForSide(side, battleHasNativeStack(side));
+ }
+ 
+ bool CBattleInfoEssentials::battleHasNativeStack(BattleSide side) const
+--- a/AI/BattleAI/BattleExchangeVariant.cpp
++++ b/AI/BattleAI/BattleExchangeVariant.cpp
+@@ -530,7 +530,7 @@
+ 	{
+ 		for(const auto & hex : ap.attack.attacker->getHexes())
+ 		{
+-			auto unitsReachingAttacker = getOneTurnReachableUnits(turn, hex);
++			const auto & unitsReachingAttacker = getOneTurnReachableUnits(turn, hex);
+ 			for(auto unit : unitsReachingAttacker)
+ 			{
+ 				if(unit->unitSide() != ap.attack.attacker->unitSide())
+@@ -1058,7 +1058,7 @@
+ 
+ 				if(!reachable)
+ 				{
+-					auto reachableUnits = getOneTurnReachableUnits(0, hex);
++					const auto & reachableUnits = getOneTurnReachableUnits(0, hex);
+ 					if (std::count(reachableUnits.begin(), reachableUnits.end(), unit) > 1)
+ 						blockingScore += ratio * (enemyUnit ? BLOCKING_OWN_ATTACK_PENALTY : BLOCKING_OWN_MOVE_PENALTY);
+ 				}
