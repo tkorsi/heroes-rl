@@ -26887,3 +26887,64 @@ taken. The rate is unchanged.
 that, by the processors used, not a measured property of the version. Three runs are not a proof of a single
 record. The sample the base sometimes has and this version never has is one decision of a won game; what it does
 to an update was not measured, and no training ran.
+
+### 2026-12-15 — What the load costs a game: the same instructions at 1.9 a cycle instead of 3.2; a fifth of a game is allocation (probe and two profiles, described)
+
+**Question.** A standing-line game costs 11 to 12 processor seconds alone and about 19 among the 24 slots of the
+campaign. Is that the efficiency cores, the frequency, the system, or the caches? And where is a game's time now?
+Diagnostics: nothing is decided by them and no version is compared.
+
+**What ran** (14:15–14:23 EET; commit `6d20020`, runtime `v9e`, hosted, TBB's allocator; a music program of the
+user's was running at about half a processor). (1) `probe_load.sh stand t9 53313 p1 1 4 8 12 16 24`: the
+standing line's game 53313 in 1, 4, 8, 12, 16 and 24 copies at once, each a fresh process that reports its own
+accounting (`proc_pid_rusage`, version 6) as it ends. All 65 copies gave the base's digest. A first attempt wrote
+no accounting: the tool leaves without unwinding and my hook ran at exit; the local tool now calls it. (2) The
+same game sampled alone for 9 s and, with 23 copies beside it, for 14 s (`sample`, 1 ms).
+
+| copies | processor s | of it system | share on performance cores | instructions, 10⁹ | cycles, 10⁹ | instructions a cycle (P) | GHz (P) | instructions a cycle (E) | GHz (E) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 12.38 | 0.66 | 1.000 | 147.2 | 45.6 | 3.23 | 3.68 | | |
+| 4 | 14.92 | 1.25 | 0.999 | 147.7 | 52.2 | 2.83 | 3.50 | | |
+| 8 | 17.54 | 2.31 | 0.992 | 147.8 | 60.3 | 2.46 | 3.44 | | |
+| 12 | 19.75 | 2.71 | 0.886 | 148.3 | 66.6 | 2.32 | 3.48 | 1.22 | 2.56 |
+| 16 | 21.64 | 3.13 | 0.812 | 148.4 | 70.4 | 2.24 | 3.41 | 1.33 | 2.55 |
+| 24 | 23.59 | 4.31 | 0.798 | 148.7 | 76.9 | 2.06 | 3.44 | 1.26 | 2.55 |
+
+- *The load adds no work.* A game is 147 to 149 thousand million instructions whatever runs beside it. It takes
+  45.6 thousand million cycles alone and 76.9 among 24.
+- *Most of the cost is instructions a cycle on the performance cores:* 3.23 alone, 2.83 with four copies and 2.46
+  with eight, when every copy still has a performance core to itself, 2.06 with 24. That is the memory the
+  copies share (the machine's cores share their second-level caches by cluster), not waiting for a processor.
+  My arithmetic for 24 copies: at the alone rate the performance cores' part would take 12.0 s, not 18.8.
+- *The efficiency cores* take a fifth of the time at 24 copies and execute a tenth of the instructions: about 2.6
+  of the 23.6 s would go if that part ran on performance cores at the loaded rate. *The frequency* of the
+  performance cores falls 7%.
+- *System time* is 0.7 s alone and 4.3 s among 24 here, where every copy is a new process that loads its
+  libraries; a campaign's game is a copy of a loaded actor and showed 1.3 s in today's comparison.
+- These processes are the single-game tool's, not an actor's copies; the rates are the machine's, the absolute
+  seconds are not the comparison's.
+
+**Where a game's time is** (self samples of the two profiles; shares of the active samples, alone and loaded).
+
+| | alone | among 24 |
+| --- | ---: | ---: |
+| TBB's allocator | 11.8% | 11.0% |
+| the system's allocation entry in front of it (zone lookup at every free, the checked entry at every malloc) | 8.2% | 5.9% |
+| `operator new` and `delete` themselves and their stubs | 1.3% | 2.0% |
+| comparing, moving and clearing memory | 11.2% | 10.1% |
+| maps, sets and hash tables of the standard library | 4.5% | 5.1% |
+| the network's `tanh` and `exp` | 2.8% | 2.6% |
+
+- *Allocation is a fifth of a game* (21% alone), and a third of that is not the allocator but the system's entry
+  that the inserted allocator sits behind. Comparing memory is the largest single named function (5.6%), spread
+  over a dozen callers of which none has a tenth of it (the guard tracker's keys, sorting an observation's
+  values, the capture's signature).
+- *No function concentrates the load's cost:* the shares of the two profiles agree within noise for nearly
+  every function; hash-table lookups (1.8 times), the bonus system's list (3 times) and first calls of
+  `operator new` (4 times) grow. The profile is flat: no single function has 6%.
+
+**What follows** (plans, nothing built). (1) C++ allocations of a hosted game sent straight to TBB's allocator,
+past the system's entry: up to the 6 to 8% above, exact, no game code touched. (2) Fewer allocations where a
+game makes most of them. (3) The engine's content loaded once in the actor before a game's copy is made: a
+game's copy runs VCMI's whole client start, 0.17 s by the engine's own log on a quiet machine. None of this is
+a multiple. My estimate of what exact means can reach stays where it was.
