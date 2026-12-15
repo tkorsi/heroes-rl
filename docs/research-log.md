@@ -27122,3 +27122,16 @@ elsewhere. Games are expected to be those of the earlier runs.
 - *A transfer alone* (private probe, the same kind of pipe, a spawned sender, 44 MB messages, an idle machine):
   49 ms a message with the default buffers (0.94 GB/s), 8.9 ms with 256 KB, 7.7 ms with 1 MB, 12 ms with 4 MB.
 - *Next:* the pool's pipes with send and receive buffers of 1 MB. The bytes sent and received are the same.
+
+### 2026-12-15 — The pool's pipes with send buffers of 1 MB (commit `b454d9d`; check, described before it runs)
+
+**Change** (commit `b454d9d`). `Pool._start` sets send and receive buffers of 1 MB on both ends of each
+actor's pipe. Only the sending end's buffer matters: in the private probe, widening the receiving end alone left a
+44 MB message at 56 ms, widening the sending end gave 8.0 ms. The bytes are the same. The scripted suite passes;
+a local test (not committed) checks both ends and a 23 MB message through them.
+
+**Check, described.** Version `t11` (a snapshot of that commit; runtime `v9e`, hosted, `HEROES_ALLOCATOR=tbb`)
+against `t10`, the first 120 recorded games of each line, 24 slots, in turn, two pairs a line. *Expected:* every
+game the earlier runs'; the trainer's receiving time on the walk line from 34 to 42 s a run to a few seconds; the
+idle slot-seconds a walk game below `t10`'s 3.5 to 3.8. If they fall to 2.5 or less, a registered comparison with
+the base follows.
