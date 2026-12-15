@@ -1,5 +1,6 @@
 #include "StdInc.h"
 #include "RuntimeEnvironment.h"
+#include "../lib/callback/ExperimentHooks.h"
 #include <cstdlib>
 #include <stdexcept>
 namespace native_session_host
@@ -14,6 +15,7 @@ void change(const std::string & key, const std::optional<std::string> & value)
 	if((value ? ::setenv(key.c_str(), value->c_str(), 1) : ::unsetenv(key.c_str())) != 0)
 #endif
 		throw std::runtime_error("Cannot set native runtime selector: " + key);
+	experimentEnvironmentChanged(); // the engine reads its switches again
 }
 }
 void RuntimeEnvironment::set(const std::string & key, const std::optional<std::string> & value)

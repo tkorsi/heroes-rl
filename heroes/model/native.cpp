@@ -1186,7 +1186,11 @@ struct Json {  // a strict JSON reader over one message, decoding by the contrac
         while (p < end && *p >= '0' && *p <= '9') p++;
         if (p < end && (*p == '.' || *p == 'e' || *p == 'E')) fail("expected an integer, not a float");
         if (p - start > 18) fail("integer out of range");
-        return std::strtoll(std::string(start, (size_t)(p - start)).c_str(), nullptr, 10);
+        // At most 18 characters, so at most 18 digits: the value fits, and is the one strtoll gives.
+        const bool negative = *start == '-';
+        int64_t value = 0;
+        for (const char *digit = start + negative; digit < p; digit++) value = value * 10 + (*digit - '0');
+        return negative ? -value : value;
     }
     void skip_string() {  // a string, not kept
         if (p >= end || *p != '"') fail("expected a string");
@@ -1744,9 +1748,13 @@ bool gold_mine_notice(int32_t event) {
 }
 
 // The raw text of an observation decodes to one value given the view before it when it names no map of its own,
-// and to one value regardless of it otherwise: a text met again (about half the views repeat one) is not decoded again.
-struct TextMemo { std::string text; int32_t previous; int32_t value; };
-std::unordered_map<uint64_t, TextMemo> observation_texts;
+// and to one value regardless of it otherwise: a text met again is not decoded again. The texts met again are
+// recent ones (in whole games no hit was older than 64 texts), so the last TEXT_MEMO texts are kept, in a ring
+// whose slots keep their strings' storage: a game no longer keeps every view's text (a quarter of a gigabyte).
+struct TextMemo { uint64_t hash = 0; std::string text; int32_t previous = -1; int32_t value = -1; };
+const size_t TEXT_MEMO = 64;
+std::array<TextMemo, TEXT_MEMO> observation_texts;
+size_t observation_text_next = 0;
 
 int32_t observation_from_text(Json &reader, int32_t previous) {
     reader.ws();
@@ -1766,14 +1774,15 @@ int32_t observation_from_text(Json &reader, int32_t previous) {
     const std::string_view text(start, size);
     const int32_t context = previous;  // a view without its own map takes the previous view's
     hash ^= (uint64_t)(uint32_t)context * 0x9E3779B97F4A7C15ULL;
-    auto found = observation_texts.find(hash);
-    if (found != observation_texts.end() && found->second.previous == context && found->second.text == text) {
-        reader.p = probe.p;
-        return found->second.value;
-    }
+    for (const TextMemo &known : observation_texts)  // reset_values empties every slot (value -1)
+        if (known.hash == hash && known.value >= 0 && known.previous == context && known.text == text) {
+            reader.p = probe.p;
+            return known.value;
+        }
     const int32_t value = parse_observation(reader, previous);
-    if (observation_texts.size() > 65536) observation_texts.clear();
-    observation_texts[hash] = TextMemo{std::string(text), context, value};
+    TextMemo &slot = observation_texts[observation_text_next];
+    observation_text_next = (observation_text_next + 1) % TEXT_MEMO;
+    slot.hash = hash; slot.text.assign(start, size); slot.previous = context; slot.value = value;
     return value;
 }
 
@@ -6506,7 +6515,8 @@ PyObject *py_reset_values(PyObject *, PyObject *) {  // reset_values(): drop the
     for (size_t i = 0; i < vals.size(); i++) val_index.insert(val_hash(vals[i]), (int32_t)i);
     tree_of_value.clear();
     tile_places.clear();
-    observation_texts.clear();
+    for (TextMemo &slot : observation_texts) slot = TextMemo{};
+    observation_text_next = 0;
     handle_tables.clear();
     handles_by_tuple.clear();
     value_generation++;

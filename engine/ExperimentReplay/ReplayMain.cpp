@@ -9,6 +9,7 @@
 #include <chrono>
 #ifdef HEROES_CONTEXTUAL_REPLAY
 #include "ContextualReplay.h"
+#include "../lib/callback/ExperimentHooks.h"
 #endif
 
 #include "../AI/ExplorerRL/VisibleWorld.h"
@@ -35,6 +36,21 @@
 #include "../lib/serializer/ESerializationVersion.h"
 
 #include <fstream>
+
+namespace
+{
+// Every change of the environment is announced: the engine keeps the switches it reads from it until then.
+void setEnvironment(const char * key, const char * value)
+{
+	setenv(key, value, 1);
+	experimentEnvironmentChanged();
+}
+void unsetEnvironment(const char * key)
+{
+	unsetenv(key);
+	experimentEnvironmentChanged();
+}
+}
 
 /// Replays the inputs an experiment's server recorded and stops at the first
 /// divergence from the recorded outcomes, sent-pack digests, state digests or
@@ -395,13 +411,13 @@ public:
 		// The game handler applies these exactly as in the recorded run. The
 		// experiment directory only has to exist for its checks: the replay
 		// records nothing, and the client code that writes evidence is absent.
-		unsetenv("VCMI_EXPERIMENT_REPLAY");
-		unsetenv("VCMI_RECORD_DIR");
+		unsetEnvironment("VCMI_EXPERIMENT_REPLAY");
+		unsetEnvironment("VCMI_RECORD_DIR");
 		if(init["no_cheats"].isNull())
-			unsetenv("VCMI_EXPERIMENT_NO_CHEATS");
+			unsetEnvironment("VCMI_EXPERIMENT_NO_CHEATS");
 		else
-			setenv("VCMI_EXPERIMENT_NO_CHEATS", init["no_cheats"].String().c_str(), 1);
-		setenv("VCMI_EXPERIMENT_DIR", workDirectory.c_str(), 1);
+			setEnvironment("VCMI_EXPERIMENT_NO_CHEATS", init["no_cheats"].String().c_str());
+		setEnvironment("VCMI_EXPERIMENT_DIR", workDirectory.c_str());
 
 		StartInfo startInfo;
 		decodeStartInfo(fromHex(init["start_info"].String()), startInfo);
@@ -643,12 +659,12 @@ int replayMain(int argc, const char * argv[])
 			ContextualReplay::configureControllers(contextualTape.front());
 			if(contextualTape.front()["schema"].String() == "heroes-contextual-builtin-replay-v1")
 				report["schema"].String() = "heroes-contextual-builtin-replay-verification-v1";
-			setenv("VCMI_EXPERIMENT_CONTEXTUAL_EVIDENCE", "1", 1);
-			setenv("EXPLORER_RL_EPISODE", contextualTape.front()["episode"].String().c_str(), 1);
-			setenv("EXPLORER_RL_INTERFACE", contextualTape.front()["interface"].String().c_str(), 1);
+			setEnvironment("VCMI_EXPERIMENT_CONTEXTUAL_EVIDENCE", "1");
+			setEnvironment("EXPLORER_RL_EPISODE", contextualTape.front()["episode"].String().c_str());
+			setEnvironment("EXPLORER_RL_INTERFACE", contextualTape.front()["interface"].String().c_str());
 			replay.setContextual(contextual);
 		}
-		else unsetenv("VCMI_EXPERIMENT_CONTEXTUAL_EVIDENCE");
+		else unsetEnvironment("VCMI_EXPERIMENT_CONTEXTUAL_EVIDENCE");
 #else
 		if(!contextualPath.empty()) throw std::runtime_error("This server-only build has no contextual client replay");
 #endif
