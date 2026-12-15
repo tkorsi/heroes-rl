@@ -26992,3 +26992,35 @@ gave before TBB's proxy was in place would now reach TBB's `free` directly; no s
 games or the reference games, but it is not excluded in general. Neither this library nor TBB's proxy is set by
 the repository's launcher: both are environment settings of my private versions. Making them part of how an
 actor starts is a product change of its own, to be registered and compared like any other.
+
+### 2026-12-15 — `HEROES_ALLOCATOR=tbb` through the pool gives what the inserted libraries gave (check, described)
+
+**What changed** (commit `96fbf9a`). The allocator of the trial above is now a switch of the repository:
+`HEROES_ALLOCATOR=tbb` makes the pool set `DYLD_INSERT_LIBRARIES` for the actors it starts (TBB's proxy, then
+`heroes/model/new_tbb.cpp`, which `heroes/model/allocator.py` builds once per source and TBB, as `native.cpp` is
+built); the trainer keeps its own allocator; macOS only; without TBB the pool refuses to start. Without the switch
+nothing changes. The scripted suite passes (380 tests); a local test (not committed) builds the interposer and
+runs a process with both libraries.
+
+**Check** (14:54:24–15:06:32 EET; version `t10`: a snapshot of `96fbf9a`, runtime `v9e`, hosted, the switch set
+and nothing inserted by hand; `t9n` as in the trial; the first 120 recorded games of each line, 24 slots, in turn;
+other programs of the user's took three to four processors).
+
+| Line, run | usable games an hour | processor s a game | processors used |
+| --- | ---: | ---: | ---: |
+| walk, `t10` | 6,130.7 | 6.76 | 11.52 |
+| walk, `t9n` | 6,531.6 | 6.82 | 12.37 |
+| walk, `t10` | 6,664.4 | 6.74 | 12.48 |
+| stand, `t10` | 2,680.5 | 17.14 | 12.76 |
+| stand, `t9n` | 2,762.2 | 17.19 | 13.19 |
+| stand, `t10` | 2,777.6 | 17.19 | 13.26 |
+
+- All 720 games usable, each with the digest the registered comparison's new runs gave it.
+- Processor seconds a game through the switch are those of the inserted libraries (walk 6.75 against 6.82,
+  standing 17.17 against 17.19), and below the version without the interposer in the trial (7.19 and 18.82). The
+  pool built the interposer when the first run started (`build/heroes_new_tbb-a593449b6e5ce6e4.dylib`); the run's
+  record keeps only `HEROES_*` variables, so it does not show what the loader was given.
+- Games an hour follow the processors the other programs left; they are not read here.
+
+**Limitations.** Described, not registered: no comparison with the base. A registered comparison of `96fbf9a`
+with the switch set would confirm the estimate of about 1.8 and 3.9 times the base.
