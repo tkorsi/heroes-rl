@@ -12,14 +12,19 @@
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 #include <cerrno>
+#include <dlfcn.h>
+#include <pthread.h>
 #include <sys/socket.h>
 #include <poll.h>
 
 #include <arm_neon.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
+#include <condition_variable>
+#include <iostream>
 #include <cmath>
 #include <cstdlib>
 #include <cstdint>
@@ -32,6 +37,7 @@
 #include <array>
 #include <deque>
 #include <map>
+#include <mutex>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -6355,54 +6361,63 @@ void json_value(std::string &out, int32_t value) {
     else { PyErr_SetString(PyExc_ValueError, "an action field that is not a scalar"); throw Fail(); }
 }
 
+std::string answer_line(Producer *self, int32_t action) {  // the response line of an action, with its newline
+    bool answered;
+    const int32_t decision = open_decision(*self->frames, &answered);
+    if (decision < 0 || answered || !self->has_current || !offers_permit((*self->frames)[(size_t)decision].offers, action))
+        producer_failure("Action does not match the current contextual request");
+    const NFrame &frame = (*self->frames)[(size_t)decision];
+    std::string out = "{\"protocol_version\":" + std::to_string(self->protocol) + ",\"type\":\"context_action\",\"episode\":";
+    json_string(out, *self->episode);
+    out += ",\"player\":" + std::to_string(self->player) + ",\"decision_id\":" + std::to_string(self->current_id) + ",\"revision\":";
+    out += frame.has_revision ? std::to_string(frame.revision) : std::string("null");
+    out += ",\"action\":{";
+    const bool old_schema = str(field(action, AFI.schema)) == "heroes-context-actions-v2";
+    const VType &type = vtypes[(size_t)T.action];
+    bool first = true;
+    for (size_t i = 0; i < type.fields.size(); i++) {
+        const std::string &name = type.fields[i].name;
+        if (old_schema && (name == "panel" || name == "selection" || name == "count" || name == "destination")) continue;
+        if (!first) out.push_back(',');
+        first = false;
+        json_string(out, name);
+        out.push_back(':');
+        json_value(out, V(action).items[i]);
+    }
+    out += "}}\n";
+    return out;
+}
+
 PyObject *Producer_answer(Producer *self, PyObject *arg) {  // answer(action value): the response line, as bytes
     const int32_t action = (int32_t)PyLong_AsLong(arg);
     if (PyErr_Occurred()) return nullptr;
     try {
-        bool answered;
-        const int32_t decision = open_decision(*self->frames, &answered);
-        if (decision < 0 || answered || !self->has_current || !offers_permit((*self->frames)[(size_t)decision].offers, action))
-            producer_failure("Action does not match the current contextual request");
-        const NFrame &frame = (*self->frames)[(size_t)decision];
-        std::string out = "{\"protocol_version\":" + std::to_string(self->protocol) + ",\"type\":\"context_action\",\"episode\":";
-        json_string(out, *self->episode);
-        out += ",\"player\":" + std::to_string(self->player) + ",\"decision_id\":" + std::to_string(self->current_id) + ",\"revision\":";
-        out += frame.has_revision ? std::to_string(frame.revision) : std::string("null");
-        out += ",\"action\":{";
-        const bool old_schema = str(field(action, AFI.schema)) == "heroes-context-actions-v2";
-        const VType &type = vtypes[(size_t)T.action];
-        bool first = true;
-        for (size_t i = 0; i < type.fields.size(); i++) {
-            const std::string &name = type.fields[i].name;
-            if (old_schema && (name == "panel" || name == "selection" || name == "count" || name == "destination")) continue;
-            if (!first) out.push_back(',');
-            first = false;
-            json_string(out, name);
-            out.push_back(':');
-            json_value(out, V(action).items[i]);
-        }
-        out += "}}\n";
+        const std::string out = answer_line(self, action);
         return PyBytes_FromStringAndSize(out.data(), (Py_ssize_t)out.size());
     } catch (Fail &) {
         return nullptr;
     }
 }
 
+void submit_action(Producer *self, int32_t action) {  // the frame of an answer sent
+    bool answered;
+    const int32_t decision = open_decision(*self->frames, &answered);
+    if (decision < 0 || answered || !offers_permit((*self->frames)[(size_t)decision].offers, action))
+        producer_failure("Action does not match the current contextual request");
+    NFrame frame;
+    frame.kind = F_SUBMITTED;
+    frame.seq = (int32_t)self->frames->size();
+    frame.day = self->frames->back().day;
+    frame.decision_seq = decision;
+    frame.action = action;
+    self->frames->push_back(frame);
+}
+
 PyObject *Producer_submit(Producer *self, PyObject *arg) {  // submit(action value): the frame of an answer sent
     const int32_t action = (int32_t)PyLong_AsLong(arg);
     if (PyErr_Occurred()) return nullptr;
     try {
-        bool answered;
-        const int32_t decision = open_decision(*self->frames, &answered);
-        if (decision < 0 || answered || !offers_permit((*self->frames)[(size_t)decision].offers, action))
-            producer_failure("Action does not match the current contextual request");
-        NFrame frame;
-        frame.kind = F_SUBMITTED;
-        frame.seq = (int32_t)self->frames->size();
-        frame.day = self->frames->back().day;
-        frame.decision_seq = decision;
-        frame.action = action;
-        self->frames->push_back(frame);
+        submit_action(self, action);
     } catch (Fail &) {
         return nullptr;
     }
@@ -6675,6 +6690,404 @@ PyObject *py_loop(PyObject *, PyObject *args) {
                          issued0, issued1, (long long)sides[0].actions, (long long)sides[1].actions, error_text.c_str(), error, waiting);
 }
 
+// == a game whose engine runs in this process (HostedEnv in env.py) ==============================================
+// The engine's plugin is told, in place of a socket, a table of two functions for each seat (CallbackPolicy,
+// engine/ExplorerRL/SocketPolicyTransport.cpp). ``deliver`` is given each message as the line the socket would
+// carry; ``decide`` is asked for the answer to the open decision. They run on the engine's own threads under the
+// interpreter's lock, which is also what keeps the two seats' shared tables apart. Between them they do what
+// py_loop and NativeEnv do, in the same order: a message is folded as it comes; a decision past a limit is
+// observed, the engine's report on every action it was sent is waited for (NativeEnv._settle), and the game is
+// over at that limit unless it failed or began to end meanwhile; any other decision is observed, sampled, answered
+// and submitted. No decision is answered once either seat has its terminal. The thread that started the game
+// waits in Hosted.wait with the lock released, as it would wait on the sockets.
+
+struct HeroesPolicyCallbacks {  // the table SocketPolicyTransport.h declares
+    uint64_t magic;
+    void *context;
+    int (*deliver)(void *context, const char *data, size_t size);
+    int (*decide)(void *context, char *answer, size_t capacity, size_t *size);
+};
+const uint64_t HEROES_POLICY_CALLBACKS_MAGIC = 0x4845524f45533031ULL;  // "HEROES01"
+
+inline int64_t steady_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+struct HostedShared {  // read without the interpreter's lock; the engine's thread keeps it alive
+    std::mutex mutex;
+    std::condition_variable over_changed, settle_changed;
+    std::atomic<uint64_t> overs{0};     // ends so far: a limit, a failure, the engine's exit
+    std::atomic<uint64_t> messages{0};  // messages folded
+    std::atomic<int64_t> activity{0};   // steady_ns at the end of the engine's latest call
+    std::atomic<int> calls{0};          // calls of the engine in progress
+    std::atomic<bool> exited{false};
+    std::atomic<int> exit_code{0};
+};
+
+enum HostedEnd { H_RUNNING = 0, H_LIMIT = 1, H_EXITED = 2, H_INGEST = 3, H_SEAT = 4 };
+
+struct HostedObject;
+struct HostedSide { HostedObject *game; int index; Producer *producer; SeatObject *seat; int64_t actions; HeroesPolicyCallbacks table; };
+
+struct HostedObject {
+    PyObject_HEAD
+    PyObject *producers, *seats;  // kept alive
+    HostedSide sides[2];
+    long long max_days, max_actions;
+    double settle_seconds;
+    bool over;      // nothing more is folded or answered
+    bool settling;  // a decision past a limit waits for the engine's reports
+    bool started;   // an engine's threads hold the sides: the object is never freed
+    int limit, limit_side;    // 1 the day limit, 2 the action limit; 0 none
+    int failed, failed_side;  // H_INGEST or H_SEAT; 0 none
+    PyObject *error;          // the failure's exception
+    std::shared_ptr<HostedShared> *shared;
+};
+
+PyTypeObject HostedType = {PyVarObject_HEAD_INIT(nullptr, 0)};
+
+bool hosted_ending(const HostedObject &game) { return game.sides[0].producer->terminal >= 0 || game.sides[1].producer->terminal >= 0; }
+
+bool hosted_outstanding(const HostedObject &game) {  // an action sent whose result has not come (NativeEnv._settle)
+    for (const HostedSide &side : game.sides) {
+        bool answered;
+        open_decision(*side.producer->frames, &answered);
+        if (answered) return true;
+    }
+    return false;
+}
+
+void hosted_over(HostedObject &game) {
+    HostedShared &shared = **game.shared;
+    game.over = true;
+    shared.overs.fetch_add(1);
+    { std::lock_guard<std::mutex> lock(shared.mutex); }
+    shared.over_changed.notify_all();
+    shared.settle_changed.notify_all();
+}
+
+void hosted_fail(HostedObject &game, int kind, int side) {  // the Python error that is set becomes the game's failure, if its first
+    PyObject *type = nullptr, *value = nullptr, *trace = nullptr;
+    PyErr_Fetch(&type, &value, &trace);
+    PyErr_NormalizeException(&type, &value, &trace);
+    if (!game.failed && value) {
+        if (trace) PyException_SetTraceback(value, trace);
+        game.failed = kind;
+        game.failed_side = side;
+        game.error = value;
+        value = nullptr;
+    }
+    Py_XDECREF(type); Py_XDECREF(value); Py_XDECREF(trace);
+    hosted_over(game);
+}
+
+// With the interpreter's lock. 0: folded; 1: nothing more is taken.
+int hosted_deliver(HostedSide &side, const char *data, size_t size) {
+    HostedObject &game = *side.game;
+    if (game.over) return 1;
+    if (size > MAX_LINE) {  // what the socket's reader refuses
+        PyErr_SetString(PyExc_ValueError, "Message exceeds 16 MiB");
+        hosted_fail(game, H_INGEST, side.index);
+        return 1;
+    }
+    try {
+        ingest_message(side.producer, data, (Py_ssize_t)size);
+    } catch (JsonError &) {
+        hosted_fail(game, H_INGEST, side.index);
+        return 1;
+    } catch (Fail &) {
+        hosted_fail(game, H_INGEST, side.index);
+        return 1;
+    }
+    HostedShared &shared = **game.shared;
+    shared.messages.fetch_add(1);
+    if (game.settling) {
+        { std::lock_guard<std::mutex> lock(shared.mutex); }
+        shared.settle_changed.notify_all();
+    }
+    return 0;
+}
+
+// With the interpreter's lock. 0: answered, the line without its newline in ``answer``; 1: no answer comes.
+int hosted_decide(HostedSide &side, std::string &answer) {
+    HostedObject &game = *side.game;
+    HostedShared &shared = **game.shared;
+    // Over; or the other seat's decision met a limit and waits for the engine's reports, during which the
+    // environment answers nothing: whichever way that wait ends, this decision gets no answer.
+    if (game.over || game.settling) return 1;
+    try {
+        if (hosted_ending(game)) return 1;  // the engine is ending the game: nothing more is answered
+        bool answered;
+        const int32_t open = open_decision(*side.producer->frames, &answered);
+        if (open < 0 || answered) {
+            PyErr_SetString(PyExc_ValueError, "An answer is awaited without an open decision");
+            hosted_fail(game, H_INGEST, side.index);
+            return 1;
+        }
+        const int32_t day = (*side.producer->frames)[(size_t)open].day;
+        const int past = day > game.max_days ? 1 : side.actions >= game.max_actions ? 2 : 0;
+        seat_observe_to(side.seat, (size_t)open + 1);
+        if (past) {
+            const auto deadline = std::chrono::steady_clock::now()
+                + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(game.settle_seconds));
+            game.settling = true;
+            while (!game.over && !hosted_ending(game) && !shared.exited.load() && hosted_outstanding(game)) {
+                const uint64_t seen = shared.messages.load();
+                bool changed;
+                PyThreadState *saved = PyEval_SaveThread();
+                {
+                    std::unique_lock<std::mutex> lock(shared.mutex);
+                    changed = shared.settle_changed.wait_until(lock, deadline, [&] {
+                        return shared.messages.load() != seen || shared.overs.load() != 0 || shared.exited.load(); });
+                }
+                PyEval_RestoreThread(saved);
+                if (!changed) break;  // the engine stayed silent: stopped as it is
+            }
+            game.settling = false;
+            if (!game.over && !hosted_ending(game) && !shared.exited.load()) {
+                game.limit = past;
+                game.limit_side = side.index;
+                hosted_over(game);
+            }
+            return 1;  // a game that ended on its own meanwhile keeps its real result
+        }
+        const int32_t action = seat_act(side.seat);
+        answer = answer_line(side.producer, action);
+        answer.pop_back();  // the newline
+        // NativeEnv.step sends an answer only while its decision is still open and the game is not ending. The
+        // decision cannot have changed here (the engine's thread that asks is this one); the rest is asked again.
+        if (game.over || game.settling || hosted_ending(game)) return 1;
+        submit_action(side.producer, action);
+        side.actions++;
+        return 0;
+    } catch (Fail &) {
+        hosted_fail(game, H_SEAT, side.index);
+        return 1;
+    }
+}
+
+thread_local PyThreadState *engine_thread = nullptr;  // this engine thread's interpreter state, kept for its life
+
+struct EngineCall {  // the interpreter's lock for one call of an engine thread
+    HostedShared &shared;
+    explicit EngineCall(HostedShared &shared) : shared(shared) {
+        shared.calls.fetch_add(1);
+        if (engine_thread) PyEval_RestoreThread(engine_thread);
+        else { PyGILState_Ensure(); engine_thread = PyThreadState_Get(); }
+    }
+    ~EngineCall() {
+        shared.activity.store(steady_ns());
+        shared.calls.fetch_sub(1);
+        PyEval_SaveThread();
+    }
+};
+
+int hosted_deliver_callback(void *context, const char *data, size_t size) {
+    HostedSide &side = *(HostedSide *)context;
+    EngineCall call(**side.game->shared);
+    return hosted_deliver(side, data, size);
+}
+
+int hosted_decide_callback(void *context, char *answer, size_t capacity, size_t *size) {
+    HostedSide &side = *(HostedSide *)context;
+    EngineCall call(**side.game->shared);
+    std::string line;
+    if (hosted_decide(side, line)) return 1;
+    if (line.size() > capacity) {
+        PyErr_SetString(PyExc_ValueError, "An answer longer than the engine reads");
+        hosted_fail(*side.game, H_SEAT, side.index);
+        return 1;
+    }
+    memcpy(answer, line.data(), line.size());
+    *size = line.size();
+    return 0;
+}
+
+int Hosted_init(HostedObject *self, PyObject *args, PyObject *) {  // Hosted(producers, seats, max_days, max_actions, settle_seconds)
+    PyObject *producers, *seats;
+    long long max_days, max_actions;
+    double settle_seconds;
+    if (!PyArg_ParseTuple(args, "O!O!LLd", &PyTuple_Type, &producers, &PyTuple_Type, &seats, &max_days, &max_actions, &settle_seconds)) return -1;
+    if (self->shared) { PyErr_SetString(PyExc_ValueError, "a hosted game is made once"); return -1; }
+    if (PyTuple_GET_SIZE(producers) != 2 || PyTuple_GET_SIZE(seats) != 2) { PyErr_SetString(PyExc_ValueError, "two producers and two seats"); return -1; }
+    for (int i = 0; i < 2; i++) {
+        PyObject *producer = PyTuple_GET_ITEM(producers, i), *seat = PyTuple_GET_ITEM(seats, i);
+        if (Py_TYPE(producer) != &ProducerType || Py_TYPE(seat) != &SeatType || ((SeatObject *)seat)->producer != producer) {
+            PyErr_SetString(PyExc_TypeError, "producers and their seats");
+            return -1;
+        }
+        self->sides[i] = HostedSide{self, i, (Producer *)producer, (SeatObject *)seat, 0,
+                                    HeroesPolicyCallbacks{HEROES_POLICY_CALLBACKS_MAGIC, &self->sides[i], hosted_deliver_callback, hosted_decide_callback}};
+    }
+    Py_INCREF(producers); Py_INCREF(seats);
+    self->producers = producers; self->seats = seats;
+    self->max_days = max_days; self->max_actions = max_actions; self->settle_seconds = settle_seconds;
+    self->shared = new std::shared_ptr<HostedShared>(std::make_shared<HostedShared>());
+    (*self->shared)->activity.store(steady_ns());
+    return 0;
+}
+
+void Hosted_dealloc(HostedObject *self) {
+    Py_XDECREF(self->producers); Py_XDECREF(self->seats); Py_XDECREF(self->error);
+    delete self->shared;
+    Py_TYPE(self)->tp_free((PyObject *)self);
+}
+
+PyObject *Hosted_table(HostedObject *self, PyObject *arg) {  // table(player): the address of the seat's functions, for the engine
+    const long player = PyLong_AsLong(arg);
+    if (PyErr_Occurred()) return nullptr;
+    if (player < 0 || player > 1) { PyErr_SetString(PyExc_ValueError, "player 0 or 1"); return nullptr; }
+    return PyLong_FromVoidPtr(&self->sides[player].table);
+}
+
+struct EngineStart { int (*entry)(int, char **); std::vector<std::string> arguments; std::shared_ptr<HostedShared> shared; };
+
+void *engine_main(void *given) {
+    std::unique_ptr<EngineStart> start((EngineStart *)given);
+    std::vector<char *> argv;
+    for (std::string &argument : start->arguments) argv.push_back(argument.data());
+    argv.push_back(nullptr);
+    int code;
+    try { code = start->entry((int)start->arguments.size(), argv.data()); } catch (...) { code = 70; }
+    std::cout.flush(); std::cerr.flush(); std::clog.flush();  // what the program's exit would have written
+    fflush(nullptr);
+    HostedShared &shared = *start->shared;
+    shared.exit_code.store(code);
+    shared.exited.store(true);
+    shared.overs.fetch_add(1);
+    { std::lock_guard<std::mutex> lock(shared.mutex); }
+    shared.over_changed.notify_all();
+    shared.settle_changed.notify_all();
+    return nullptr;
+}
+
+// host_preload(library): load the engine's library now. An actor that copies itself for each game (heroes.train)
+// loads it once, before the first copy: every copy then has the library and what it brings with it as loaded
+// images, and the engine's main finds them without loading anything in a process that was copied.
+PyObject *py_host_preload(PyObject *, PyObject *arg) {
+    const char *path = PyUnicode_AsUTF8(arg);
+    if (!path) return nullptr;
+    if (!dlopen(path, RTLD_NOW | RTLD_LOCAL)) { PyErr_Format(PyExc_OSError, "%s", dlerror()); return nullptr; }
+    Py_RETURN_NONE;
+}
+
+PyObject *Hosted_start(HostedObject *self, PyObject *args) {  // start(library, arguments): the engine's main, on a thread of its own
+    const char *path;
+    PyObject *list;
+    if (!PyArg_ParseTuple(args, "sO", &path, &list)) return nullptr;
+    if (self->started) { PyErr_SetString(PyExc_ValueError, "the engine was started"); return nullptr; }
+    auto start = std::make_unique<EngineStart>();
+    PyObject *sequence = PySequence_Fast(list, "arguments");
+    if (!sequence) return nullptr;
+    for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(sequence); i++) {
+        const char *text = PyUnicode_AsUTF8(PySequence_Fast_GET_ITEM(sequence, i));
+        if (!text) { Py_DECREF(sequence); return nullptr; }
+        start->arguments.push_back(text);
+    }
+    Py_DECREF(sequence);
+    void *handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!handle) { PyErr_Format(PyExc_OSError, "%s", dlerror()); return nullptr; }
+    start->entry = (int (*)(int, char **))dlsym(handle, "heroes_vcmi_main");
+    if (!start->entry) { PyErr_Format(PyExc_OSError, "%s has no heroes_vcmi_main", path); return nullptr; }
+    start->shared = *self->shared;
+    // The program's main thread has 8 MB of stack; a thread's default here is 512 KB.
+    pthread_attr_t attributes;
+    pthread_attr_init(&attributes);
+    pthread_attr_setstacksize(&attributes, 8u << 20);
+    pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    pthread_t thread;
+    const int failed = pthread_create(&thread, &attributes, engine_main, start.get());
+    pthread_attr_destroy(&attributes);
+    if (failed) { PyErr_Format(PyExc_OSError, "pthread_create: %s", strerror(failed)); return nullptr; }
+    start.release();
+    self->started = true;
+    Py_INCREF(self);  // the engine's threads hold its sides for as long as the process lives
+    Py_RETURN_NONE;
+}
+
+// wait(seconds) -> (code, side, value, error or None, seconds the engine has been silent)
+// code 0: still running after ``seconds``; 1: over at a limit (value 1 the day limit, 2 the action limit); 2: the
+// engine's main returned (value its status); 3: a message could not be folded (error; side); 4: a seat failed (error).
+PyObject *Hosted_wait(HostedObject *self, PyObject *args) {
+    double seconds;
+    if (!PyArg_ParseTuple(args, "d", &seconds)) return nullptr;
+    HostedShared &shared = **self->shared;
+    const auto deadline = std::chrono::steady_clock::now()
+        + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(seconds));
+    int code = H_RUNNING, side = -1, value = 0;
+    while (true) {
+        if (self->failed) { code = self->failed; side = self->failed_side; break; }
+        if (self->limit) { code = H_LIMIT; side = self->limit_side; value = self->limit; break; }
+        if (shared.exited.load()) { code = H_EXITED; value = shared.exit_code.load(); self->over = true; break; }
+        if (std::chrono::steady_clock::now() >= deadline) break;
+        const uint64_t seen = shared.overs.load();
+        Py_BEGIN_ALLOW_THREADS
+        {
+            std::unique_lock<std::mutex> lock(shared.mutex);
+            shared.over_changed.wait_until(lock, deadline, [&] { return shared.overs.load() != seen; });
+        }
+        Py_END_ALLOW_THREADS
+    }
+    const double silent = shared.calls.load() > 0 ? 0.0 : (double)(steady_ns() - shared.activity.load()) / 1e9;
+    PyObject *error = code == H_INGEST || code == H_SEAT ? self->error : Py_None;
+    return Py_BuildValue("(iiiOd)", code, side, value, error ? error : Py_None, silent);
+}
+
+PyObject *Hosted_deliver(HostedObject *self, PyObject *args) {  // deliver(player, line): as the engine's thread does (tests)
+    int player;
+    Py_buffer line;
+    if (!PyArg_ParseTuple(args, "iy*", &player, &line)) return nullptr;
+    if (player < 0 || player > 1) { PyBuffer_Release(&line); PyErr_SetString(PyExc_ValueError, "player 0 or 1"); return nullptr; }
+    const int code = hosted_deliver(self->sides[player], (const char *)line.buf, (size_t)line.len);
+    PyBuffer_Release(&line);
+    (*self->shared)->activity.store(steady_ns());
+    return PyLong_FromLong(code);
+}
+
+PyObject *Hosted_decide(HostedObject *self, PyObject *arg) {  // decide(player): the answer line, or None when none comes (tests)
+    const long player = PyLong_AsLong(arg);
+    if (PyErr_Occurred()) return nullptr;
+    if (player < 0 || player > 1) { PyErr_SetString(PyExc_ValueError, "player 0 or 1"); return nullptr; }
+    std::string line;
+    const int code = hosted_decide(self->sides[player], line);
+    (*self->shared)->activity.store(steady_ns());
+    if (code) Py_RETURN_NONE;
+    return PyBytes_FromStringAndSize(line.data(), (Py_ssize_t)line.size());
+}
+
+PyObject *Hosted_exited(HostedObject *self, PyObject *arg) {  // exited(status): the engine ended with it (tests)
+    const long status = PyLong_AsLong(arg);
+    if (PyErr_Occurred()) return nullptr;
+    HostedShared &shared = **self->shared;
+    shared.exit_code.store((int)status);
+    shared.exited.store(true);
+    shared.overs.fetch_add(1);
+    { std::lock_guard<std::mutex> lock(shared.mutex); }
+    shared.over_changed.notify_all();
+    shared.settle_changed.notify_all();
+    Py_RETURN_NONE;
+}
+
+PyObject *Hosted_get(HostedObject *self, void *which) {
+    switch ((intptr_t)which) {
+        case 0: return Py_BuildValue("(LL)", (long long)self->sides[0].actions, (long long)self->sides[1].actions);
+        case 1: return PyBool_FromLong(self->over);
+    }
+    Py_RETURN_NONE;
+}
+
+PyMethodDef hosted_methods[] = {
+    {"table", (PyCFunction)Hosted_table, METH_O, "table(player): the address of the seat's functions, for the engine"},
+    {"start", (PyCFunction)Hosted_start, METH_VARARGS, "start(library, arguments): run the engine's main on a thread of its own"},
+    {"wait", (PyCFunction)Hosted_wait, METH_VARARGS, "wait(seconds): (code, side, value, error, silent seconds)"},
+    {"deliver", (PyCFunction)Hosted_deliver, METH_VARARGS, "deliver(player, line): fold a message as the engine's thread does (tests)"},
+    {"decide", (PyCFunction)Hosted_decide, METH_O, "decide(player): the answer line or None, as the engine's thread asks (tests)"},
+    {"exited", (PyCFunction)Hosted_exited, METH_O, "exited(status): the engine ended (tests)"},
+    {nullptr, nullptr, 0, nullptr}};
+
+PyGetSetDef hosted_getset[] = {
+    {"actions", (getter)Hosted_get, nullptr, "answers given, by seat", (void *)0},
+    {"over", (getter)Hosted_get, nullptr, "whether nothing more is folded or answered", (void *)1},
+    {nullptr, nullptr, nullptr, nullptr, nullptr}};
+
 PyMethodDef methods[] = {
     {"configure", py_configure, METH_VARARGS, "configure(policy, contract, fn_text, fn_number, fn_node)"},
     {"observation_tree", py_observation_tree, METH_O, "policy.observation_semantics, from the native DAG"},
@@ -6702,6 +7115,7 @@ PyMethodDef methods[] = {
     {"walks", py_walks, METH_VARARGS, "walks(producer, guarded): the walk of each answered decision (tests)"},
     {"guard_supports", py_guard_supports, METH_VARARGS, "guard_supports(producer, the guard's settings...): GuardSupport fields (tests)"},
     {"guard_checks", py_guard_checks, METH_VARARGS, "guard_checks(producer, settings, candidates): supports, permits and movement coordinates (tests)"},
+    {"host_preload", py_host_preload, METH_O, "host_preload(library): load the engine's library for hosted games"},
     {nullptr, nullptr, 0, nullptr}};
 
 PyModuleDef module = {PyModuleDef_HEAD_INIT, "heroes_native", nullptr, -1, methods};
@@ -6733,5 +7147,16 @@ PyMODINIT_FUNC PyInit_heroes_native(void) {
     if (PyType_Ready(&SeatType) < 0) return nullptr;
     Py_INCREF(&SeatType);
     if (PyModule_AddObject(made, "Seat", (PyObject *)&SeatType) < 0) return nullptr;
+    HostedType.tp_name = "heroes_native.Hosted";
+    HostedType.tp_basicsize = sizeof(HostedObject);
+    HostedType.tp_flags = Py_TPFLAGS_DEFAULT;
+    HostedType.tp_new = PyType_GenericNew;
+    HostedType.tp_init = (initproc)Hosted_init;
+    HostedType.tp_dealloc = (destructor)Hosted_dealloc;
+    HostedType.tp_methods = hosted_methods;
+    HostedType.tp_getset = hosted_getset;
+    if (PyType_Ready(&HostedType) < 0) return nullptr;
+    Py_INCREF(&HostedType);
+    if (PyModule_AddObject(made, "Hosted", (PyObject *)&HostedType) < 0) return nullptr;
     return made;
 }

@@ -26122,3 +26122,88 @@ line only / with the standing line only, the pooled sign test's p, and the two p
 **Still to read.** stand2 at 2216 and 2228 against walk2-1 and walk2-2 (described), and the second decisive
 reading at 2240, stand2-6 against walk2-3, when stand2-6's follow-up has written its benchmark; the last is
 expected about 12:30–13:00 EET.
+
+### 2026-12-15 — Stage 2 built: a game in one process, the engine inside a copy of its actor and the seats called by function (scripted engines only; not run on the real engine)
+
+**Question.** In the base every decision crosses two processes twice: the plugin writes a line to a socket, the
+actor's process is woken, reads and folds it, samples and writes the answer, and the engine's thread is woken
+and reads it. A game is also two program starts, and on the standing line a third: an actor that played more
+than 20,000 decisions is replaced by a new Python process, and every standing-line game is that long. Stage 2 of
+the program asks how much of a game this is and removes it without changing any game.
+
+**Design.**
+- *The engine as a library.* `libvcmiclienthost.dylib` is the client's own entry point
+  (`clientapp/EntryPoint.cpp`, unchanged, its `main` renamed when compiled) with
+  `engine/NativeSession/HostEntry.cpp`, which exports `heroes_vcmi_main(argc, argv)`. It reads its options,
+  starts, waits for the game and cleans up exactly as the program does. No VCMI source file changes and there is
+  no new patch; `vcmiclient` is not rebuilt.
+- *A third transport in the plugin* (`CallbackPolicy` in `engine/ExplorerRL/SocketPolicyTransport.cpp`), chosen
+  by `EXPLORER_RL_CALLBACKS_<player>`, the address of a table of two functions. A message is written to the same
+  line as for a socket and handed to `deliver`; the answer is asked of `decide` and read by the same code as a
+  socket's line. What is exchanged is byte for byte what the socket carried, so this half of the stage removes
+  the transport, the waking of two processes and the actor's reading loop, and keeps the JSON text. A function
+  that returns nonzero (the policy takes or answers nothing more) leaves the engine's thread waiting, under no
+  deadline, until the engine closes the seat; it then ends as a closed socket ends.
+- *The two functions* (`Hosted` in `heroes/model/native.cpp`) run on the engine's own threads under the
+  interpreter's lock and do what `py_loop` and `NativeEnv` do, in their order: a message is folded as it comes;
+  a decision is observed, sampled, answered and submitted; a decision past a limit is observed, the engine's
+  reports on every action already sent are waited for (five seconds at most), and the game is over at that
+  limit unless it failed or began to end meanwhile. While one seat's decision waits so, the other seat's is not
+  answered, as the environment answers nothing while it settles; nothing is answered once either seat has its
+  terminal.
+- *The environment* (`HostedEnv` in `heroes/engine/env.py`) prepares the game's folders as before
+  (`Engine.prepare`, split from `Engine.launch`), gives the process the variables, working folder, empty input and
+  output file the program is given, starts the engine's `main` on a thread with the program's stack size, and
+  waits. The end is classified by `Env._classify`, unchanged, with `main`'s return value where the exit status
+  was read. A silent engine fails the game as before; the hosting process's stacks are kept.
+- *One process, one game.* The engine starts once in a process, as its program does, and a game stopped at a
+  limit leaves its threads where they wait. With `HEROES_HOSTED_ENGINE=1`, and the library beside the binary, an
+  actor (`heroes.train.worker`) therefore never plays: for each game it copies itself (`fork`), the copy plays
+  the game with everything the actor had loaded, sends it to the trainer over the actor's pipe and ends without
+  tearing anything down. The actor loads the engine's library once, before its first copy
+  (`HEROES_HOSTED_PRELOAD=0` leaves that to each copy). It removes the game's folder after the copy has ended,
+  reports a copy that ended without its game as a failed game (`engine_error` when the engine's log names a
+  failure of its own, else `actor_died`, with the end of the log), ends its copy first when told to stop, and
+  is not replaced after a long game, since it holds nothing of one.
+  The copy ends when its actor is gone, and the actor when the trainer is.
+- Without the variable nothing of this is used: the default is the base's path, unchanged.
+
+**What it should save**, to be measured: the socket writes and reads and both wake-ups of every message; the
+actor's poll loop; the start of the engine as a program for each game; on the standing line the start of a new
+Python actor after each game (the interpreter, torch, the model and the policy's twin). It keeps the JSON text
+the engine writes and the producer reads, and everything the engine does to make it.
+
+**One reading from saved data.** A kept game's engine log (walk2-3, game 60129) has the engine's whole start, from
+its first line to the server's first, in 0.22 s of wall time on the fully loaded machine ("Initialization of VCMI
+(together): 203 ms"). The engine's own start is therefore a few tenths of a second of a game's 36 processor
+seconds, and loading its data once per actor instead of once per game is left until the rest is measured.
+
+**Tested on scripted engines.** A local test library stands where `libvcmiclienthost.dylib` would: its
+`heroes_vcmi_main` runs the scripted engine inside the game's process and calls the seats through the same table
+of functions the plugin is given. In the local test file (not committed, as the user asked):
+- six whole games of the scripted world under the training, fighting, stacks and tour guards are the games
+  `NativeEnv` plays over sockets with the same script, seeds and weights: every field the existing comparison
+  of seat kinds checks, the tallies and the digest of `tools/perf/one_game.py`;
+- five games stopped at a day or at a count of answers, training's own last day among them, end alike;
+- the scripted engine's natural end, its closure by the terminal, a crash, a refusal to start and a game with
+  events end alike, with equal status, reason and detail; a silent engine fails both alike;
+- through a run's actors, five games are the games the actors play over sockets, and the actors were not
+  replaced though every game was over the renewal limit; a game whose process is killed, is killed after the
+  engine logged a failure, or ends with status 0 without its game comes back as a failed game, its folder kept,
+  and its actor plays the next; an actor told to stop ends its copy and removes the game's folder; and
+  `python -m heroes train` trained two updates on four hosted games.
+- The whole suite with the local files passes on the final code (376 tests), so the default path is as it was.
+  A private tool for the first trials (`games-10x/tool/hosted_one.py`: one recorded game alone, over sockets,
+  hosted in a new process, or in a copy) gave one game three ways on the scripted engine.
+
+**Not run, and open.** Nothing here has run on the real engine. What only it can show: whether VCMI's `main`
+runs on a thread of a process that is a copy of a Python process on macOS (the library links Cocoa, unused
+without a window; the Objective-C runtime's check after a copy is switched off for the actors by
+`OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES`); whether its exit paths behave inside such a process; what its output
+buffers hold when a game is stopped. The first trial after the queue is one hosted game in a process of its own,
+compared with the same recorded game; then the actors. If a copy cannot host the engine, the fallback is a
+process started for each game, which keeps the function calls and loses the saved starts.
+
+**Acceptance** is unchanged: each line's 300 recorded games equal game for game, and no failure the base lacks.
+A failure's name may differ for the same event (an engine that crashes without a line of its own is
+`actor_died` when hosted and `unclean_exit` over sockets), so failures are compared by game and by count.

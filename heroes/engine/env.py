@@ -32,6 +32,7 @@ import select
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -862,3 +863,152 @@ class NativeEnv(Env):
             self.request = Request(side.player, (), limit, decision)
             return self.request
         return None
+
+
+_HOSTED_RUNNING, _HOSTED_LIMIT, _HOSTED_EXITED, _HOSTED_INGEST, _HOSTED_SEAT = range(5)
+HOST_LIBRARY = "libvcmiclienthost.dylib"  # beside the binary: its own entry point as a library
+
+
+class _ThisProcess:
+    """What ``engine_process.capture_stacks`` asks of a process, for the one that hosts the engine."""
+
+    def __init__(self):
+        self.pid = os.getpid()
+
+    def poll(self):
+        return None
+
+
+class HostedEnv(NativeEnv):
+    """``NativeEnv`` whose engine runs inside this process and calls the seats itself.
+
+    The engine is the library beside the binary (``HOST_LIBRARY``: ``vcmiclient``'s own entry point, compiled as a
+    library), started on a thread of its own with the arguments, environment variables, working folder and output
+    file the program is given. Its plugin hands each message to the seat's producer and asks the seat for each
+    answer by a function call (``Hosted`` in ``heroes.model.native``), so there is no socket and no second
+    process, and no thread waits for another to wake it between a decision and its answer.
+
+    One process hosts one game and then ends, as a ``vcmiclient`` process plays one game: ``heroes.train.worker``
+    plays each game in a forked copy of itself. A game stopped at a limit leaves the engine's threads where they
+    wait, as ``Env`` leaves a process it is about to kill; nothing of the engine is torn down or used again.
+
+    The game, each seat's frames, the checks of its end and its result are ``NativeEnv``'s: ``run`` follows
+    ``NativeEnv.play``, ``stop`` and ``_finish`` step for step, with the engine's exit status where the process's
+    was read. ``HEROES_HOSTED_ENGINE=1`` asks for it; without it nothing here is used.
+    """
+    hosted = True
+
+    def __init__(self, engine, limits=Limits()):
+        super().__init__(engine, limits)
+        self.started = False
+
+    @staticmethod
+    def library(engine):
+        return Path(engine.binary).resolve().parent / HOST_LIBRARY
+
+    @staticmethod
+    def usable(engine):
+        """Whether games of this engine are hosted here: asked for, the library is beside the binary, the process
+        can be copied for a game, and native seats play the engine (``NativeEnv.usable``)."""
+        if os.environ.get("HEROES_HOSTED_ENGINE", "0") in ("", "0") or not hasattr(os, "fork"):
+            return False
+        if not HostedEnv.library(engine).is_file() or not NativeEnv.usable(engine):
+            return False
+        from ..model import native
+        return hasattr(native.module(), "Hosted")
+
+    def reset(self, directory, episode, seed, game_map=None, players=(0, 1)):
+        """Prepare game ``episode`` in the new folder ``directory``: its producers and its log. ``run`` plays it."""
+        if tuple(players) != (0, 1):
+            raise ValueError("A hosted game is played on both seats")
+        if self.started or self.sides:
+            raise RuntimeError("A process hosts one game")
+        from ..model import native
+        native.module().reset_values()
+        self.directory = Path(directory).expanduser().resolve()
+        self.directory.mkdir(parents=True)
+        self.request = self.result = self.failure = self.exit_code = self.limit = None
+        self.sides = tuple(_Side(player, self._producer(episode, player), None) for player in (0, 1))
+        self.seat_of = {side.player: side for side in self.sides}
+        (self.directory / "logs").mkdir()
+        self.log = (self.directory / "logs" / "process.log").open("w")
+        self._game = (episode, seed, game_map)
+        return None
+
+    def _start(self, game, command, environment):
+        """Start the engine in this process as ``Engine.launch`` starts its program: the same variables (those the
+        engine owns are replaced, the rest stay), no input, both outputs in the game's log, its own folder."""
+        for key in [key for key in os.environ if key.startswith(engine_process._OWNED_VARIABLES)]:
+            del os.environ[key]
+        os.environ.update(environment)
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except (OSError, ValueError):
+                pass
+        null = os.open(os.devnull, os.O_RDONLY)
+        os.dup2(null, 0)
+        os.close(null)
+        os.dup2(self.log.fileno(), 1)
+        os.dup2(self.log.fileno(), 2)
+        os.chdir(Path(command[0]).parent)
+        game.start(str(self.library(self.engine)), list(command))
+
+    def run(self, seats, on_progress=None):
+        """Play the prepared game to its end with native ``seats``, one per side; returns its ``End``.
+
+        ``on_progress`` is called about every second with the game day and each seat's answered decisions.
+        """
+        from ..model import native
+        if self.started or not self.sides:
+            raise RuntimeError("A process hosts one game, after reset")
+        self.started = True
+        game = native.module().Hosted(tuple(side.producer for side in self.sides), tuple(seats), self.limits.max_days,
+                                      self.limits.max_actions, SETTLE_SECONDS)
+        episode, seed, game_map = self._game
+        extra = {} if game_map is None else {"game_map": game_map}
+        command, environment = self.engine.prepare(self.directory, episode, seed, tables=(game.table(0), game.table(1)),
+                                                   **extra)
+        self._start(game, command, environment)
+        idle, stopped, returncode = self.limits.idle_seconds, False, None
+        while True:
+            code, player, value, error, silent = game.wait(1.0)
+            for side, actions in zip(self.sides, game.actions):
+                side.actions = actions
+            if code == _HOSTED_RUNNING:
+                if on_progress is not None:
+                    on_progress(self.day, tuple(seat.answered for seat in seats))
+                if idle is not None and silent >= idle:
+                    # The threads of a hung engine show what it waits for; this process ends with the game.
+                    engine_process.capture_stacks(_ThisProcess(), self.directory / "logs" / "stacks.txt")
+                    self._fail("engine_silent", f"No engine event for {idle} s")
+                    stopped = True
+                    break
+                continue
+            if code == _HOSTED_LIMIT:
+                self.limit, stopped = "game_day_limit" if value == 1 else "agent_action_limit", True
+            elif code == _HOSTED_EXITED:
+                returncode = self.exit_code = value
+            elif code == _HOSTED_INGEST:
+                if isinstance(error, NativeFailure):
+                    self._fail("engine_error", f"{COLORS[player]}: {error}")
+                elif isinstance(error, (KeyError, TypeError, ValueError, AttributeError, IndexError)):
+                    self._fail("protocol_error", f"{COLORS[player]}: {type(error).__name__}: {error}")
+                else:
+                    raise error
+                stopped = True
+            else:  # a seat could not read or answer: the actor's error, as from NativeEnv.play
+                raise error
+            break
+        self.result = self._classify(returncode, stopped)
+        return self.result
+
+    def step(self, action):
+        raise ValueError("A hosted game is played by run")
+
+    play = stop = step
+
+    def close(self):
+        """Close the game's log. The engine's threads are not stopped: the process ends with its game."""
+        if self.log is not None and not self.log.closed:
+            self.log.close()

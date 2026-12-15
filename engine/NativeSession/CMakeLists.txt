@@ -18,3 +18,13 @@ target_link_libraries(native_session_benchmark PRIVATE native_engine_session)
 add_dependencies(native_session_benchmark ExplorerRL Nullkiller BattleAI)
 vcmi_set_output_dir(native_session_benchmark "")
 enable_pch(native_session_benchmark)
+# The ordinary client's own entry point as a library, for a game hosted in the process of its policy (HostEntry.cpp).
+# Nothing else links it; vcmiclient is built from the same source as before.
+add_library(vcmiclienthost SHARED HostEntry.cpp ${CMAKE_SOURCE_DIR}/clientapp/EntryPoint.cpp)
+set_source_files_properties(${CMAKE_SOURCE_DIR}/clientapp/EntryPoint.cpp PROPERTIES
+	COMPILE_DEFINITIONS "main=heroes_vcmi_client_main" SKIP_PRECOMPILE_HEADERS ON)
+set_source_files_properties(HostEntry.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+target_include_directories(vcmiclienthost PRIVATE ${CMAKE_SOURCE_DIR}/clientapp)
+target_link_libraries(vcmiclienthost PRIVATE vcmiclientcommon)
+add_dependencies(vcmiclienthost ExplorerRL Nullkiller BattleAI)
+vcmi_set_output_dir(vcmiclienthost "")

@@ -341,7 +341,19 @@ void ExplorerRL::connectPolicy()
 		// EXPLORER_RL_SOCKET_<player>: the policy also listens on a local socket at that path, which is used instead
 		const std::string socketKey = "EXPLORER_RL_SOCKET_" + std::to_string(playerID.getNum());
 		const char * path = std::getenv("EXPLORER_RL_PLAYERS") ? std::getenv(socketKey.c_str()) : nullptr;
-		if(path && *path)
+		// EXPLORER_RL_CALLBACKS_<player>: the policy is in this process (a hosted game) and the value is the
+		// address, in decimal, of its table of functions (HeroesPolicyCallbacks); no socket is opened
+		const std::string tableKey = "EXPLORER_RL_CALLBACKS_" + std::to_string(playerID.getNum());
+		const char * table = std::getenv("EXPLORER_RL_PLAYERS") ? std::getenv(tableKey.c_str()) : nullptr;
+		if(table && *table)
+		{
+			char * end = nullptr;
+			const auto address = std::strtoull(table, &end, 10);
+			if(!address || !end || *end)
+				throw std::runtime_error(tableKey + " is not an address");
+			endpoint = makeCallbackPolicyTransport(reinterpret_cast<const HeroesPolicyCallbacks *>(static_cast<uintptr_t>(address)));
+		}
+		else if(path && *path)
 			endpoint = makeLocalSocketPolicyTransport(path, timeoutSeconds);
 		else
 		{
