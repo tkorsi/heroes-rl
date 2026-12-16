@@ -28987,3 +28987,15 @@ project's `.gitignore` keeps a local game folder `/HotA/` out of Git, and on thi
 also matched `hota/`, so the first commit of the work held only the journal. The package is now `hota_engine/`
 (commands `python3 -m hota_engine inventory|check|instance|command`, `python3 -m hota_engine.pe build`); the rule
 stays as it is. Nothing else changed.
+
+**F2j** (15:20 EET, `probe4`, whose prefix is an APFS clone of `probe3`'s, built with `--prefix-from probe3`): the
+game's window existed 3.6 s after the start (6.7 s with a fresh prefix). With `AutoUpdate=false` in
+`HotA_Settings.ini` (a key `HotA.dll` reads; the game kept it) the game still made four HTTP attempts from four
+threads, all refused by the sandbox; their source stays unknown. No archive changed.
+
+*Recording.* `hota_engine/record.py` defines one JSON line per game: configuration as chosen in the game's menus,
+players with their controllers (`native-ai`, `native-ai-gosolo` for a human slot handed to the AI, or `neural:` with a
+checkpoint digest) and observed starting conditions, the map's identity, per-player decision streams and battles as
+files with digests, the game's own saves kept, result, failures and processor time. `games_in_window` counts a game
+only if it started and ended inside the measured window, reached a natural end and recorded no failure; everything
+else is reported by reason (local test: a cut-off, a failed and a late game are excluded).

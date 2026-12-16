@@ -19,6 +19,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("check", help="is the user's game running; which prefixes are busy (read-only)")
     build = commands.add_parser("instance", help="build an isolated research instance (starts nothing)")
     build.add_argument("name")
+    build.add_argument("--prefix-from", help="clone the initialized Wine prefix of this instance (not running)")
     show = commands.add_parser("command", help="print the command that starts an instance")
     show.add_argument("name")
     arguments = parser.parse_args(argv)
@@ -30,7 +31,9 @@ def main(argv: list[str] | None = None) -> int:
         prefixes = sorted((instance.research_dir() / "instances").glob("*/prefix"))
         print(json.dumps(check.report(installation, prefixes), indent=2))
     elif arguments.command == "instance":
-        built = instance.build(installation, arguments.name)
+        source = instance.Instance(instance.research_dir() / "instances" / arguments.prefix_from) \
+            if arguments.prefix_from else None
+        built = instance.build(installation, arguments.name, prefix_from=source)
         print(f"Built {built.root}\nStart it with: {built.launcher}")
     elif arguments.command == "command":
         print((instance.research_dir() / "instances" / arguments.name / "launch.sh").read_text(), end="")
