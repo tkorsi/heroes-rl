@@ -28314,3 +28314,43 @@ use):
 registered range on both lines. It stays in the product: `t22` is the fastest confirmed version, 2.37 and 4.60
 times the base. The goal of 10 is not met. The build-level changes (allocator, profiles, link-time optimisation)
 are now used up; the next gains must come from removing work.
+
+### 2026-12-16 — Slice 8: VCMI started once in each actor, before its games are copied (registered before it is built)
+
+*Why.* Every game pays VCMI's start-up again: it is played in a new copy of its actor, and the copy runs the
+client's start-up from the first line of its `main`. The shortest walk game of the comparisons (56870's line,
+game 57027: 189 decisions, 6 days) took 0.72 s under load. Alone in a copy of an actor, as training plays it, it
+took 0.32 processor seconds (0.19 user, 0.13 system; 28,000 page faults); by its log, 182 ms of that is VCMI's
+start-up before the game (indexing the data archives 91 ms, loading the library's content 85 ms), and the game
+itself about 55 ms (09:23 EET, two runs each in the copy and in a new process, the same digest). The library's
+content is the same in every game: it is read from the installation and the Heroes III data. Of the settings file
+written for each game (seed, equipment policy, AI names, logging), the loading reads only the mods' validation
+level and the language, which no game sets, and it writes only three session values (language, its confidence,
+encoding), which are never saved to the file. The profiles of `t22` at 09:18 (one game of each line alone) put
+the rest of a game where it was: the seat's decision 40% of a standing game, the plugin's capture 18%.
+
+*Hypothesis.* Starting VCMI's filesystem and library once in each actor, before its games are copied, gives the
+same games with less processor time each: about 0.15 to 0.2 s alone, more under load.
+
+*Version `t23`.* `t22`'s source and builds plus:
+1. Engine (`engine/NativeSession/HostEntry.cpp` and a new patch 0041 of `clientapp/EntryPoint.cpp`): the host
+   library offers a preparation that runs the client's start-up to the end of the library's loading as `main` runs
+   it (the filesystem, the settings, the mods' filesystem, then the library on a thread of its own). A `main`
+   called after it in the same process or a copy skips those steps, has the filesystem list its user folders again
+   (each game writes its map and settings after the preparation), loads the game's settings file again and keeps
+   the session values the loading wrote; everything else in `main` runs as before.
+2. Python: an actor that hosts its games prepares VCMI once, after loading its library, with a VCMI profile folder
+   of its own in the run's state; each game writes its map and settings there as well as into its own folder,
+   and VCMI reads them from there. The switch `HEROES_HOSTED_PREPARE=1` asks for it (off by default).
+3. Runtime `claude-games10x-v20`: the build of `v19` (ThinLTO, profile `engine-v1`) with patch 0041. The seat's
+   module is built with `t22`'s profile `seat-v1` again, because its source changes.
+
+*Acceptance before a comparison.* The scripted tests pass. The 22 gate games of the earlier slices (both lists, in
+the plain and the check mode, and the two short games with typed rows off) give their known digests played in a
+copy of a prepared actor (`hosted_one.py --mode copy`, the switch on). A short run of several games for each
+actor gives `t22`'s digests, so that games after an actor's first are checked too. Alone, four rounds in the copy
+path: `t23` at least 0.1 s fewer processor seconds a game than `t22` on games 57027, 53313 and 56880. *Then* the
+twelfth registered comparison (base, `t22`, `t23`, base, `t23`, `t22`; labels `s300k-*` and `w300k-*`): every game
+usable and `t23`'s games `t22`'s; expected 2 to 6% fewer processor seconds a game than `t22` on the walk line and 1
+to 3% on the standing line (an actor's preparation is counted in its run). *Anything else* (a different digest, a
+failure) stops the step until explained.
