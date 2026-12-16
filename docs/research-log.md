@@ -27972,3 +27972,48 @@ comparison. The allocator explains about two fifths of the gap on the standing l
 rest belongs to the load of 24 slots, not measured apart. Scaled by the same ratios (0.68 and 0.60), `t19`'s alone
 savings predict about 2.8% and 1.3% in the comparison, inside the registered 2 to 5% and 1 to 3%. With TBB loaded,
 53313 takes 22% less processor time alone than with the system's allocator (8.34 s against 10.73 s with `t18`).
+
+### 2026-12-16 — The registered comparison of `t19`: every game `t18`'s; 3.5% and 1.4% fewer processor seconds a game; 2.20 and 4.43 times the base
+
+**What ran** (04:23:06 to 05:38:54 EET, list `batch-reg9.list`, private). Commit `e350cb2` with runtime
+`claude-games10x-v16` and the source snapshot `src-t19` (its `heroes/model/native.cpp` is the commit's),
+`HEROES_HOSTED_ENGINE=1 HEROES_ALLOCATOR=tbb`; `t18` as in the eighth comparison; the base, commit `37a529f` on
+runtime `claude-nk-econ-v1`. Twelve runs of 300 recorded games, 24 slots, in the registered order, with the jobs,
+checkpoints, settings and 365-day limit of every registered comparison. The load average was 2.2 when it started
+(the user's applications) and rose to 58 during the walk runs. Usable games an hour (processor seconds a game,
+system share, processors in use):
+
+| Run | Standing line | Walk line |
+|---|---|---|
+| base 1 | 1,638.4 (31.44, 10.1%, 14.31) | 1,780.7 (28.86, 5.4%, 14.28) |
+| `t18` 1 | 3,532.7 (14.80, 7.7%, 14.52) | 7,743.1 (6.69, 11.4%, 14.40) |
+| `t19` 1 | 3,633.5 (14.26, 7.6%, 14.39) | 7,909.0 (6.56, 11.1%, 14.42) |
+| base 2 | 1,643.0 (31.42, 10.1%, 14.34) | 1,782.8 (28.86, 5.5%, 14.29) |
+| `t19` 2 | 3,585.4 (14.24, 7.9%, 14.18) | 7,863.0 (6.61, 11.7%, 14.43) |
+| `t18` 2 | 3,504.0 (14.73, 7.4%, 14.34) | 7,795.2 (6.66, 11.0%, 14.42) |
+| mean base | 1,640.68 (31.431) | 1,781.76 (28.861) |
+| mean `t18` | 3,518.39 (14.764): **2.144** | 7,769.15 (6.676): **4.360** |
+| mean `t19` | 3,609.44 (14.250): **2.200** | 7,886.01 (6.584): **4.426** |
+
+- *Games.* 3,600 of 3,600 usable, none failed; in each standing run 22 games ended naturally and 278 at the day
+  limit, in each walk run 161 and 139. Each version's two runs give one digest a game. `t19`'s 1,200 games are
+  `t18`'s, and `t18`'s are the eighth comparison's (all 600 of each line in the class "game"). Against every base
+  run recorded so far (eight labels of the standing line, nine of the walk line): standing 600 the same game; walk
+  584 the same game and 16 "seats", in each run eight of the nine games known since the fifth comparison (57049
+  now equals a base run's game). Against this batch's base only: standing 598 the same game and 2 "seats" (53485,
+  where both of this batch's base runs took one answer fewer than every new run and the earlier base runs); walk
+  580 the same game, 2 "seats" (57144) and 18 "end". Nothing in the class that disqualifies. The base's two runs
+  disagree on 3 standing and 21 walk games.
+- *Against `t18`* (the registered measure): processor seconds a game 0.965 on the standing line (14.250 against
+  14.764, 3.5% fewer) and 0.986 on the walk line (6.584 against 6.676, 1.4% fewer); microseconds a decision 216.4
+  and 216.1 against 224.5 and 223.5 standing, 389.5 and 392.2 against 397.3 and 395.2 walking. Every `t19` run is
+  below every `t18` run on both lines (on the walk line the closest pair is 6.61 against 6.66). The registered
+  expectation (2 to 5% and 1 to 3%) is met on both lines; the alone measure with TBB, scaled by the eighth
+  comparison's ratios, had predicted 2.8% and 1.3%. Usable games an hour are 1.026 and 1.015 times `t18`'s.
+- *Against the base:* 2.200 and 4.426 times its usable games an hour; `t18` gave 2.144 and 4.360 in this batch and
+  2.133 and 4.311 in the eighth. Every run had 14.2 to 14.5 processors in use. The trainer's receiving time was 35
+  to 42 s a standing run and 17 to 21 s a walk run for the hosted versions (89 to 92 and 159 to 170 s for the
+  base).
+
+**Assessment.** Slice 4 is exact and saves 3.5% and 1.4% of a game's processor time, inside its registered range;
+it stays in the product. The goal of 10 is not met: 2.20 and 4.43 times the base.
