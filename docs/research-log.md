@@ -27846,3 +27846,55 @@ average 4.4 at the start and 4.3 at the end from the user's own processes):* 533
 (mean 11.425) and 10.68 to 10.77 s with `t18` (mean 10.732), a ratio of 0.939; 56880 took 12.21 to 12.30 s (mean
 12.242) and 11.87 to 11.91 s (mean 11.895), 0.972. Every run of `t18` took less than every run of `t17b`, and all
 sixteen gave their known digests. Both registered bars (3% and 1.5%) are met, so the comparison follows.
+
+### 2026-12-16 — The registered comparison of `t18`: every game `t17b`'s; 3.4% and 1.2% fewer processor seconds a game; 2.13 and 4.31 times the base
+
+**What ran** (02:48:02 to 04:05:06 EET, list `batch-reg8.list`, private). Commit `1fc1661` with runtime
+`claude-games10x-v16` and the source snapshot `src-t18` (its `heroes/model/native.cpp` is the commit's),
+`HEROES_HOSTED_ENGINE=1 HEROES_ALLOCATOR=tbb`; `t17b` with `src-t17`, the same runtime and environment; the base,
+commit `37a529f` on runtime `claude-nk-econ-v1`. Twelve runs of 300 recorded games, 24 slots, in the registered
+order, with the jobs, checkpoints, settings and 365-day limit of every registered comparison. The load average was
+4.7 when it started (the user's applications) and rose to 61 during the walk runs. Usable games an hour
+(processor seconds a game, system share, processors in use):
+
+| Run | Standing line | Walk line |
+|---|---|---|
+| base 1 | 1,604.1 (31.18, 10.3%, 13.89) | 1,788.4 (28.88, 5.5%, 14.35) |
+| `t17b` 1 | 3,279.7 (15.31, 7.7%, 13.95) | 7,574.9 (6.72, 10.7%, 14.13) |
+| `t18` 1 | 3,435.4 (14.75, 7.8%, 14.07) | 7,787.3 (6.69, 11.4%, 14.48) |
+| base 2 | 1,648.5 (31.46, 10.1%, 14.40) | 1,793.3 (28.87, 5.4%, 14.38) |
+| `t18` 2 | 3,502.1 (14.85, 7.8%, 14.44) | 7,652.4 (6.65, 11.3%, 14.14) |
+| `t17b` 2 | 3,387.9 (15.33, 7.1%, 14.43) | 7,685.9 (6.79, 11.1%, 14.49) |
+| mean base | 1,626.26 (31.321) | 1,790.82 (28.874) |
+| mean `t17b` | 3,333.81 (15.321): **2.050** | 7,630.43 (6.752): **4.261** |
+| mean `t18` | 3,468.71 (14.796): **2.133** | 7,719.82 (6.672): **4.311** |
+
+- *Games.* 3,600 of 3,600 usable, none failed; in each standing run 22 games ended naturally and 278 at the day
+  limit, in each walk run 161 and 139. Each version's two runs give one digest a game. `t18`'s 1,200 games are
+  `t17b`'s, and `t17b`'s are the seventh comparison's `t17` games (all 600 of each line in the class "game"; the
+  two walk runs of `t17` had disagreed on one game, the first-view race that `t17b` repairs). Against every base
+  run recorded so far (seven labels of the standing line, eight of the walk line): standing 600 the same game;
+  walk 582 the same game and 18 "seats", in each run the nine games known since the fifth comparison (8 times
+  blue, once red). Against this batch's base only: standing 600 the same game; walk 574 the same game, 4 "seats"
+  (56985 and 57108) and 22 "end". Nothing in the class that disqualifies. The base's two runs disagree on 3
+  standing and 16 walk games.
+- *Against `t17b`* (the registered measure): processor seconds a game 0.966 on the standing line (14.796 against
+  15.321, 3.4% fewer) and 0.988 on the walk line (6.672 against 6.752, 1.2% fewer); microseconds a decision 223.8
+  and 225.3 against 232.3 and 232.6 standing, 397.3 and 394.7 against 398.7 and 402.8 walking. Every `t18` run is
+  below every `t17b` run on both lines, but on the walk line the closest pair (6.69 against 6.72) is inside the
+  1.0% by which `t17b`'s own two runs differ, so that difference is only just resolved. The registered expectation
+  (5 to 9% and 2 to 5% fewer) is missed on both lines: the comparison shows about 56% and 43% of what the alone
+  A/B showed (6.1% and 2.8%). Usable games an hour are 1.040 and 1.012 times `t17b`'s.
+- *Why the alone measure overstated it (candidates, not tested).* The alone A/B used the system allocator, the
+  comparison tbb, and the slice removed mostly allocations (the recorder's string keys, the guard's joined keys),
+  which cost more with the system allocator; in the gates (alone, tbb, single runs) 53313 took 5.3% less than in
+  the gates of `t17b`. With 24 slots a game's processor seconds also include costs the slice does not touch (shared
+  caches and memory, the efficiency cores). From the next slice on, the alone A/B uses the comparison's allocator.
+- *Against the base:* 2.133 and 4.311 times its usable games an hour; `t17b` gave 2.050 and 4.261 in this batch,
+  `t17` 2.073 and 4.265 in the seventh. Every run had 13.9 to 14.5 processors in use. The trainer's receiving time
+  was 32 to 44 s a standing run and 18 to 20 s a walk run for the hosted versions (100 to 101 and 157 to 161 s for
+  the base).
+
+**Assessment.** Slice 3 is exact (every game `t17b`'s) and saves 3.4% and 1.2% of a game's processor time in the
+registered comparison, less than registered; it stays in the product, since it changes no game. The goal of 10 is
+not met: 2.13 and 4.31 times the base.
