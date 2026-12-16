@@ -24,8 +24,9 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 PROGRAMS = ("vcmiclient", "vcmiserver", "vcmireplay", "vcmimapgen", "libvcmi.dylib")
 PLUGINS = ("BattleAI", "EmptyAI", "ExplorerRL", "Nullkiller", "StupidAI")
-# Copied when the build has them: the client's entry point as a library, for a game hosted in its policy's process.
-OPTIONAL = ("libvcmiclienthost.dylib",)
+# Copied when the build has them: the client's entry point as a library, for a game hosted in its policy's process,
+# and VCMI's default adventure AI, Nullkiller2, which the HotA path's built-in games use (docs/research-log.md).
+OPTIONAL = ("libvcmiclienthost.dylib", "AI/libNullkiller2.dylib")
 
 
 def run(*command):

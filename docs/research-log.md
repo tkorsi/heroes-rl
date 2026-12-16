@@ -29106,3 +29106,82 @@ VCMI among them ("We do not condone the use of HotA resources in any other proje
 official rules or AI library, SDK, API, plugin interface or dataset was found; the official documentation covers the
 editors, the event system, the template format and gameplay notes, not the base formulas; the license of the
 Complete edition was not read.
+
+## 2026-12-16 — VCMI with the HotA port: versions pinned, the pipeline's restrictions found, first L game registered
+
+*The user's verification notes* (received about 15:36, while this work ran), summarized: `process.py` and
+`EngineSession.cpp` set `lastDifficulty=0`, and patch 0023 requires Easy for the legacy learner-against-bot
+evaluator, a check that stays for that mode; for target A verify StartInfo difficulty 4 (King), both actual
+Nullkiller seats, the effective bonuses and the "Experiment AI visibility" lines of both colors; the isolated profile
+links Data and Maps while `tools/freeze_runtime.py` takes Mods from the build, so the active port must be
+confirmed in the worker itself; `heroes/game/contract.py` requires one level and `heroes/model/policy.py` indexes
+tiles as y*width+x, to be checked with surface and underground tiles that share coordinates.
+
+*Found (read-only, 15:37).*
+- Engine: VCMI 1.7.5, upstream commit `6901839ae976` (`dependencies/vcmi.json`); the checkout matches the pinned
+  upstream, the 42 root patches and the overlays exactly (`tools/prepare_vcmi.py --check`).
+- Port: the official mod index for VCMI 1.7 (`vcmi/vcmi-mods-repository`, `vcmi-1.7.json`) names the release
+  `1.7` of `vcmi-mods/horn-of-the-abyss` (tag commit `5bb6802229e7`): mod version 1.8.005, which needs VCMI 1.7.3
+  or later. Downloaded from that release 15:32:04 to 15:33:43 into private storage
+  (`~/Projects/Heroes-artifacts/vcmi-hota/`): `horn-of-the-abyss-vcmi-1.7.zip`, 443,923,784 bytes, SHA-256
+  `69befce3...` as published, and the release's `mod.json` (`07ed6e7b...`, the archive's own plus the index's
+  download fields). The archive (269 files, 529 MB unpacked) holds no scripts or programs. Its `mod.json` credits
+  "Assets created by HotA Crew" and names Creative Commons Attribution-ShareAlike 4.0; the repository has no license
+  file. Submods are active unless marked `keepDisabled` (campaign heroes, music, legacy menu, famous maps, extra
+  RMG biomes, `supplementary`, `textPolishing`); several cosmetic ones need mods that are not installed.
+- Mods: VCMI 1.7.5 activates only what the profile's `config/modSettings.json` names (a missing file means only the
+  built-in `vcmi`), and the runtime's `Mods` folder, copied from the build, holds only `vcmi`. Neither the
+  existing profile nor the runtime would load the port.
+- AI: VCMI 1.7.5 has Nullkiller and Nullkiller2; its settings schema makes Nullkiller2 the default adventure AI
+  (changelog: "an improved Nullkiller2 adventure map AI as the default option"; "Removed map hack from Nullkiller2
+  AI"). The pipeline names Nullkiller, and its build recipe (`docs/architecture.md`) turns Nullkiller2 and MMAI
+  off, so the current build has no Nullkiller2. At King, Nullkiller's settings ask for the map reveal when cheats
+  are allowed (`openMap`); Nullkiller2's do not. BattleAI is the default tactical AI.
+- Difficulty: in `--testmap` games StartInfo takes `general.lastDifficulty` (`CServerHandler.cpp`), logged by
+  the line "Experiment effective state". `config/difficulty.json` gives AI seats at King 10,000 gold, 15 wood, 15
+  ore and 7 of each rare resource, with no global or battle bonuses (whether the port changes this is to be seen).
+- Maps: `vcmimapgen` defaults to 36 by 36, one level, Castle for every player and no water; the configured map is
+  the fixed 36 by 36 scenario.
+
+*Changes intended before the first run.* Build Nullkiller2 (recipe and build option on); a new engine patch that
+writes Nullkiller2's visibility line and a module line (player, module, StartInfo difficulty, battle AI); the profile
+links the port into its `Mods` and writes a `modSettings.json` with the port's default submods; `vcmimapgen`
+learns `--faction random` (each player's town chosen by the generator); the legacy modes keep their settings
+(difficulty 0, Nullkiller, patch 0023's check).
+
+*First run registered* (target A path, one game, not a rate): generate a 108 by 108 two-level map with the port
+loaded (two players, random factions, random water and monsters, a template the generator allows), then one
+headless game on it with both seats Nullkiller2 at difficulty 4, BattleAI, cheats off, to its natural end or a
+failure. Acceptance: the worker's log names the port and its active submods; the map has two levels and towns of
+the port's factions are possible; "Experiment effective state" shows difficulty 4 and cheats off; for both colors
+"will be lead by Nullkiller2", a visibility line with open map 0 and a module line; one player defeated by the
+game's own rules. Generation and game wall times are recorded; nothing is counted toward A from a single game.
+
+**First L game, what ran so far** (clock times). Built with Nullkiller2 on (15:39:xx; `libNullkiller2.dylib`,
+`vcmimapgen`) and the client with patch 0044 (15:40:28). Runner: `tools/perf/hota_game_local.py` (local,
+git-excluded), binaries from `vcmi/build/bin`, port at `~/Projects/Heroes-artifacts/vcmi-hota/mods-1.7/hota`.
+
+- *Attempt 1* (seed 1001, 15:40:55 to 15:40:58): the map generated in 2.4 s (template `hota.templates:[HotA]
+  2sm4d(3)`, two levels, 3,320 objects; Red's Necropolis underground, Blue's Conflux on the surface). The client
+  stopped after 0.6 s: "VCMI installation is corrupted! Built-in font was not found!". Cause: the profile's
+  `modSettings.json` named only `hota`, which left VCMI's own built-in mod `vcmi` (holding the font) inactive.
+  The runner now names `vcmi` and `hota`. A profile error, not a game outcome.
+- *Attempt 2* (seed 1002, client from 15:41:52; running at 15:43). The worker's own lines: "Player red will be lead by
+  Nullkiller2", "Player blue will be lead by Nullkiller2"; for players 0 and 1 "Experiment AI visibility ...
+  cheats_allowed=0 open_map=0 use_object_graph=0" and "Experiment AI module ... adventure=Nullkiller2 difficulty=4
+  battle=BattleAI"; "Experiment active mods: count=62" (`core`, `hota@1.8.5` and its submods with versions);
+  "Experiment town factions: count=12" (the nine of the original game, `hota.cove:cove`, `hota.factory:factory`,
+  `hota.bulwark:bulwark`); "Experiment effective state: cheats_allowed=0 difficulty=4". Metadata: 108 by 108, two
+  levels, 23,328 tiles per player, 97 visible to each at the start. VCMI wrote a CRC-32 for each active mod into the
+  profile's `modSettings.json` (`validatedMods`), recorded per game. No archive of the port changes the
+  difficulty table, so each seat starts with the AI's King resources (10,000 gold, 15 wood, 15 ore, 7 of each
+  rare resource) and no other bonus; this is read from the configuration, not yet from the game's state.
+- *Trace.* The replay recorder (`VCMI_EXPERIMENT_REPLAY=1`) writes each seat's requests as "input" records
+  (player, request type, serialized request) and each application with state digests as "applied" records. At about
+  15:43:30: 29,527 inputs (Red 16,148, Blue 12,307, neutral 1,072; 4.0 MB as JSON) and as many "applied" records
+  (10.1 MB); 259 end-turn requests, so about 130 game days in about two minutes of play; the client used 2.2 cores
+  and 328 MB. The inputs are both seats' complete decision streams; the JSON form is not compact.
+- *Not yet done for target B:* `move_to` has x and y only (no level), the contract refuses maps with more than one
+  level (two places), the guard keeps to the hero's level, and the policy's map encoder, coordinate head, `fast.py`
+  and the native seat index tiles as y*width+x. A two-level game needs a level in the action, the contract's bounds,
+  the engine's action reading and every index; this is the next change on the network side.

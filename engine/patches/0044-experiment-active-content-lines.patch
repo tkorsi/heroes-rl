@@ -1,0 +1,45 @@
+diff --git a/client/CServerHandler.cpp b/client/CServerHandler.cpp
+--- a/client/CServerHandler.cpp
++++ b/client/CServerHandler.cpp
+@@ -58,7 +58,12 @@
+ #include "../lib/mapping/CMapInfo.h"
+ #include "../lib/mapObjects/CGTownInstance.h"
+ #include "../lib/mapObjects/MiscObjects.h"
++#include "../lib/modding/CModHandler.h"
++#include "../lib/modding/ModDescription.h"
+ #include "../lib/modding/ModIncompatibility.h"
++#include "../lib/modding/ModVerificationInfo.h"
++#include "../lib/entities/faction/CFaction.h"
++#include "../lib/entities/faction/CTownHandler.h"
+ #include "../lib/rmg/CMapGenOptions.h"
+ #include "../lib/serializer/GameConnection.h"
+ #include "../lib/UnlockGuard.h"
+@@ -101,6 +106,28 @@
+ 	metadata["map_uri"].String() = options->mapname;
+ 	metadata["map_name"].String() = gameState.getMap().name.toString();
+ 	metadata["game_day"].Integer() = gameState.day;
++	// The content this worker actually loaded: its active mods and factions (the HotA path checks both).
++	std::string activeMods;
++	for(const auto & modID : LIBRARY->modh->getActiveMods())
++	{
++		const auto info = LIBRARY->modh->getModInfo(modID).getVerificationInfo();
++		JsonNode entry;
++		entry["id"].String() = modID;
++		entry["version"].String() = info.version.toString();
++		entry["gameplay"].Bool() = info.impactsGameplay;
++		metadata["active_mods"].Vector().push_back(entry);
++		activeMods += (activeMods.empty() ? "" : ",") + modID + "@" + info.version.toString();
++	}
++	std::string factions;
++	for(const auto & faction : LIBRARY->townh->objects)
++	{
++		if(!faction || !faction->hasTown())
++			continue;
++		metadata["town_factions"].Vector().emplace_back(faction->getJsonKey());
++		factions += (factions.empty() ? "" : ",") + faction->getJsonKey();
++	}
++	logGlobal->info("Experiment active mods: count=%d mods=%s", metadata["active_mods"].Vector().size(), activeMods);
++	logGlobal->info("Experiment town factions: count=%d factions=%s", metadata["town_factions"].Vector().size(), factions);
+ 	if(const auto explorerPlayer = client.configuredExplorerPlayer())
+ 		metadata["requested_agent_player"].Integer() = explorerPlayer->getNum();
+ 	else
