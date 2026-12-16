@@ -30145,3 +30145,35 @@ shortcuts if the median is at most 0.95 and the ON arm has no failures. The 19:4
 and threshold for (b); the P/Q rule's verified-share condition is not used here, because (a) established that the
 shortcuts compute the stock results, so they cannot change a game except through the engine's existing
 nondeterminism. Verified shares are reported.
+
+## 2026-12-16 — Shortcut speed check: threshold not met, not adopted; one-hour A windows registered (written at 22:01)
+
+*What ran.* 21:20:20-22:00:24, check (b) as registered at 21:20: switch off (OFF) against on (ON, `--fast-paths 1`),
+parallel AI loops, saved maps 4101-4112, 5 games per arm at once, window 2,400 s, `--start-time 1797400000`.
+
+*Starts.* All twelve pairs had byte-equal map files, raw StartInfo, start digest and start chain (patch 0051); no
+normalization was needed and no pair was excluded.
+
+*Result.* No failures or crashes in either arm. OFF: 12 started, 8 verified natural, 4 cut off; ON: 12, 11, 1. Per
+map ON/OFF processor seconds at red's turn start on the largest common tenth day: 4101 1.203, 4102 1.012, 4103
+1.185, 4104 0.968, 4105 0.859, 4106 0.916, 4107 0.770, 4108 0.940, 4109 0.897, 4110 1.012, 4111 0.695, 4112
+1.039; median 0.954. Over all game days of each arm: 2.297 (OFF) and 2.033 (ON) processor seconds per day.
+
+*Decision by the registered rule.* Adopt if the median is at most 0.95 and ON has no failures: the median is 0.954,
+so the shortcuts are not adopted; they stay opt-in and off. The per-map ratios spread from 0.70 to 1.20 because games
+diverge after their identical start (Nullkiller2 is not deterministic, so the same map gives different games); with
+twelve maps this comparison cannot resolve an effect of the size expected (5-15%). The all-days figure (-11.5%) is
+not the registered metric and is not used; between runs of the same configuration it varied by about 10% (2.08 in
+the 20:05 P arm, 2.30 here). A lower-noise design (for example both computations timed side by side within the same
+calls) would need its own registration.
+
+*Registered: one-hour A windows (the hourly target).* Configuration as chosen: the 20:48 build with every opt-in
+switch off (0047 serial loops, 0049/0050 shortcuts, 0051 start time), Nullkiller2 in both seats at difficulty 4
+(King) with BattleAI, parallel AI loops, 4 threads per game (0045), recording on (`--compress`). Fresh maps
+generated per game: full random L 108x108x2, two players, all eligible templates, VCMI's own random factions, water
+requested (`--water normal`) and checked on the generated terrain (`--require-water`: a map without water is
+reported apart and the worker generates another), fog on and no cheats checked per game. 16 games at once, window
+3,600 s, nothing else running. A game counts only if it started in the window and ended in it, naturally and
+verified (no carry-over); generation and dry-map retries are inside the elapsed time; failures, crashes, cut-offs and
+dry maps are reported apart. Two windows back to back, seeds from 6001 and from 6501. Expected from recent
+processor time per game: roughly 35-50 verified games per window, against the target of 1,000 per hour.
