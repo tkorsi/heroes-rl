@@ -28539,3 +28539,40 @@ processor seconds a game than `t24` on game 56880 and no more than 0.5% more on 
 registered comparison (base, `t24`, `t25`, base, `t25`, `t24`; labels `s300m-*` and `w300m-*`) after the
 thirteenth: every game usable and `t25`'s games `t24`'s; expected 2 to 5% fewer processor seconds a game than
 `t24` on the walk line and less than 1% on the standing line. *Anything else* stops the step until explained.
+
+### 2026-12-16 — Slice 9's checks: exact, but no time saved; not adopted, and slice 10 rebased on `t23`
+
+**What ran** (11:06:01 to 11:20:35, after the twelfth comparison; private chain `chain-t24.sh`). (a) The two copies
+against torch's functions, all 4,294,967,296 float inputs: tanh differs on 0, exp on 0; `fn_math` took both copies.
+`tanh_all` over 165,888 floats: 362.7 µs with the copy, 406.0 µs with torch's function (10.7% less). (b) The block
+unfold against the row unfold: 5,404 sizes, 0 differ. (c) The scripted tests on the working tree (`t24`'s source):
+382 passed in 368 s. (d) The 22 gate games in the prepared copy path, plainly and in the check mode: 22 the same
+digests, nothing else. (e) Alone, four rounds of `t23`, `t24` with `HEROES_FASTNET_COPY=0` (the unfold alone) and
+`t24`, the copy's processor seconds a game (mean, range):
+
+| Game | `t23` | `t24`, copies off | `t24` |
+|---|---|---|---|
+| 57027 (walk, short) | 0.145 (0.14 to 0.16) | 0.143 (0.14 to 0.15) | 0.143 (0.14 to 0.15) |
+| 53313 (standing) | 7.718 (7.53 to 8.15) | 7.737 (7.63 to 7.89), +0.3% | 7.815 (7.55 to 8.17), +1.3% |
+| 56880 (walk) | 9.282 (9.12 to 9.59) | 9.275 (9.19 to 9.48), −0.1% | 9.360 (9.10 to 9.67), +0.8% |
+
+Every game gave its known digest. The machine also carried the user's applications (a music application near half
+a processor, the window server about as much), and the load average was 9.8 when the rounds began; `t23`'s rounds
+took 7% more than in the morning's alone timing, and the ranges of all three versions overlap.
+
+**Assessment.** Slice 9 is exact, and (a) to (d) pass, but (e) fails: neither change saves a measurable share of a
+game (the bars were 2% and 0.5%). The copies make `tanh_all` 10.7% faster on a long array, and tanh is about 8% of
+the walking game, so at most about 0.9% could be expected; the registration's expectation (2 to 6%) assumed far
+more from running four copies side by side than the processor gave, since it already overlaps the calls of torch's
+function. The unfold's copies were not a measurable cost. **Not adopted:** `fastnet.c` returns to `t23`'s, the
+thirteenth comparison as registered for `t24` is not run, and `t23` stays the fastest confirmed version.
+
+**Slice 10 rebased.** Slice 10 (tanh of the coordinate head on the walk's cells only, as revised today) is applied
+to `t23`'s source: version `t25` = `t23` plus slice 10 (source snapshot `src-t25`, runtime `claude-games10x-v20`).
+Its acceptance as revised, with `t23` in place of `t24`: (b) the scripted tests pass; (c) the 22 gates give their
+known digests, plainly and in the check mode; (d) alone, four rounds of `t23`, `t25` with
+`HEROES_COORDINATE_SUBSET=0` and `t25`: `t25` at least 2% fewer processor seconds a game than `t23` on 56880 and no
+more than 0.5% more on 53313. *Then* the thirteenth registered comparison (base, `t23`, `t25`, base, `t25`, `t23`;
+labels `s300l-*` and `w300l-*`): every game usable and `t25`'s games `t23`'s; expected 2 to 5% fewer processor
+seconds a game than `t23` on the walk line and less than 1% on the standing line. *Anything else* stops the step
+until explained.
