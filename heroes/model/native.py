@@ -150,7 +150,7 @@ class SampleFrame:
 
 
 _ADDRESSES = ("fn_used", "fn_step", "fn_value", "fn_query", "fn_logits", "fn_quantity", "fn_coordinate", "fn_map",
-              "fn_map_use")
+              "fn_map_use", "fn_coordinate_chosen")
 
 
 def guard_settings(guard):
