@@ -1,0 +1,20 @@
+diff --git a/server/battles/BattleActionProcessor.cpp b/server/battles/BattleActionProcessor.cpp
+index 1d36ff2..52cacfb 100644
+--- a/server/battles/BattleActionProcessor.cpp
++++ b/server/battles/BattleActionProcessor.cpp
+@@ -1087,7 +1087,14 @@ void BattleActionProcessor::makeAttack(const CBattleInfoCallback & battle, const
+ 		applyBattleEffects(battle, bat, attackerState, fireShield, defender, healInfo, distance, false);
+ 
+ 	//multiple-hex normal attack
+-	const auto & [attackedCreatures, useCustomAnimation] = battle.getAttackedCreatures(attacker, targetHex, bat.shot()); //creatures other than primary target
++	const auto & [attackedSet, useCustomAnimation] = battle.getAttackedCreatures(attacker, targetHex, bat.shot()); //creatures other than primary target
++	// By unit id, not by address (the set's order): each stack's damage roll is then drawn in the same order in every
++	// run of the same game, so a recorded game replays exactly (as patch 0024 orders a spell's targets).
++	std::vector<const CStack *> attackedCreatures(attackedSet.begin(), attackedSet.end());
++	std::sort(attackedCreatures.begin(), attackedCreatures.end(), [](const CStack * left, const CStack * right)
++	{
++		return left->unitId() < right->unitId();
++	});
+ 	for(const CStack * stack : attackedCreatures)
+ 	{
+ 		if(stack != defender && stack->alive()) //do not hit same stack twice

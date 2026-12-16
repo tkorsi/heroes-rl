@@ -32,6 +32,11 @@
 #include "../lib/mapObjects/CGObjectInstance.h"
 #include "../lib/mapping/CMap.h"
 #include "../lib/networkPacks/NetPacksBase.h"
+#include "../lib/networkPacks/PacksForServer.h"
+#include "../lib/mapObjects/CGHeroInstance.h"
+#include "../server/queries/BattleQueries.h"
+#include "../server/queries/MapQueries.h"
+#include "../server/queries/QueriesProcessor.h"
 #include "../lib/serializer/CTypeList.h"
 #include "../lib/serializer/ESerializationVersion.h"
 
@@ -57,7 +62,13 @@ void unsetEnvironment(const char * key)
 /// the players' recorded observation digests.
 ///
 /// vcmireplay --log <engine>/replay.jsonl --observations <engine> --report <report.json>
-///            [--trace <trace.jsonl>] [--prefix] [--allow-platform-mismatch]
+///            [--trace <trace.jsonl>] [--demonstrations <demonstrations.jsonl>] [--prefix] [--allow-platform-mismatch]
+///
+/// --demonstrations writes one line for every recorded input, before it is applied: who sent it, the day, its pack
+/// type and the facts it names; for each recorded player also the digest of that player's own visible capture at
+/// that moment, its explored tiles and visible objects, and which of the objects and tiles the command names that
+/// capture does not contain. It pairs every decision of a game with its player's pre-action view, rebuilt from the
+/// recorded inputs alone; nothing in it reaches a player.
 ///
 /// --prefix accepts a log the environment cut short by stopping the engine:
 /// its records are replayed in full, and observations the clients recorded
@@ -247,6 +258,7 @@ class Replay
 	std::map<int, int64_t> observationsLoaded;
 	std::map<int, int64_t> observationsChecked;
 	std::ofstream trace;
+	std::ofstream demonstrations; ///< --demonstrations
 	int64_t inputs = 0;
 	std::map<std::string, int64_t> boundaries;
 	JsonNode terminals;
@@ -324,6 +336,191 @@ class Replay
 		trace << jsonLine(frame) << '\n';
 	}
 
+	static std::string queryKind(const CQuery * query)
+	{
+		if(!query)
+			return "none";
+		if(dynamic_cast<const CHeroLevelUpDialogQuery *>(query))
+			return "hero_level_up";
+		if(dynamic_cast<const CCommanderLevelUpDialogQuery *>(query))
+			return "commander_level_up";
+		if(dynamic_cast<const CGarrisonDialogQuery *>(query))
+			return "garrison";
+		if(dynamic_cast<const CTeleportDialogQuery *>(query))
+			return "teleport";
+		if(dynamic_cast<const CBlockingDialogQuery *>(query))
+			return "blocking";
+		if(dynamic_cast<const OpenWindowQuery *>(query))
+			return "open_window";
+		if(dynamic_cast<const CBattleDialogQuery *>(query))
+			return "battle_dialog";
+		if(dynamic_cast<const CGenericQuery *>(query))
+			return "generic";
+		return "other";
+	}
+
+	/// One --demonstrations line for a recorded input, before it is applied (see the file's head comment).
+	void writeDemonstration(const JsonNode & input, const CPackForServer & pack)
+	{
+		if(!demonstrations.is_open())
+			return;
+		PhaseTimer timer(timings["demonstrations"]);
+		const auto & state = gameHandler->gameState();
+		const auto & map = state.getMap();
+		const int player = static_cast<int>(input["player"].Integer());
+		JsonNode line;
+		line["seq"].Integer() = input["seq"].Integer();
+		line["player"].Integer() = player;
+		line["day"].Integer() = state.getDate(Date::DAY);
+		line["type"].Integer() = input["type"].Integer();
+		JsonNode detail;
+		detail.Struct();
+		std::vector<int64_t> objects; // the objects the command names
+		std::vector<int3> tiles; // the map tiles it names, as visitable positions
+		const auto name = [&](ObjectInstanceID id)
+		{
+			if(id.hasValue())
+				objects.push_back(id.getNum());
+		};
+		const auto tile = [](const int3 & value)
+		{
+			JsonNode node;
+			for(const int64_t part : {int64_t{value.x}, int64_t{value.y}, int64_t{value.z}})
+				node.Vector().emplace_back(part);
+			return node;
+		};
+		const CCallback * callback = callbacks.count(player) ? callbacks.at(player).get() : nullptr;
+		if(const auto * move = dynamic_cast<const MoveHero *>(&pack))
+		{
+			name(move->hid);
+			const auto * hero = dynamic_cast<const CGHeroInstance *>(map.getObject(move->hid));
+			for(const auto & step : move->path)
+				tiles.push_back(hero ? hero->convertToVisitablePos(step) : step);
+			detail["steps"].Integer() = static_cast<int64_t>(move->path.size());
+			detail["transit"].Bool() = move->transit;
+			if(!tiles.empty())
+				detail["to"] = tile(tiles.back());
+			if(hero)
+				detail["from"] = tile(hero->visitablePos());
+		}
+		else if(const auto * arrange = dynamic_cast<const ArrangeStacks *>(&pack))
+		{
+			detail["what"].Integer() = arrange->what;
+			detail["same_army"].Bool() = arrange->id1 == arrange->id2;
+			name(arrange->id1);
+			name(arrange->id2);
+		}
+		else if(const auto * recruit = dynamic_cast<const RecruitCreatures *>(&pack))
+		{
+			name(recruit->tid);
+			name(recruit->dst);
+			detail["creature"].Integer() = recruit->crid.getNum();
+			detail["amount"].Integer() = recruit->amount;
+			const auto * source = map.getObject(recruit->tid);
+			detail["from_town"].Bool() = source && source->ID == Obj::TOWN;
+		}
+		else if(const auto * trade = dynamic_cast<const TradeOnMarketplace *>(&pack))
+		{
+			name(trade->marketId);
+			name(trade->heroId);
+			detail["mode"].Integer() = static_cast<int64_t>(trade->mode);
+			detail["lots"].Integer() = static_cast<int64_t>(trade->r1.size());
+			const auto * market = map.getObject(trade->marketId);
+			detail["market"].Integer() = market ? market->ID.getNum() : -1;
+		}
+		else if(const auto * exchange = dynamic_cast<const ExchangeArtifacts *>(&pack))
+		{
+			name(exchange->src.artHolder);
+			name(exchange->dst.artHolder);
+			detail["same_holder"].Bool() = exchange->src.artHolder == exchange->dst.artHolder;
+		}
+		else if(const auto * build = dynamic_cast<const BuildStructure *>(&pack))
+		{
+			name(build->tid);
+			detail["building"].Integer() = build->bid.getNum();
+		}
+		else if(const auto * cast = dynamic_cast<const CastAdvSpell *>(&pack))
+		{
+			name(cast->hid);
+			detail["spell"].Integer() = cast->sid.getNum();
+			detail["target"] = tile(cast->pos);
+			if(map.isInTheMap(cast->pos))
+				detail["target_seen"].Bool() = callback && callback->isVisible(cast->pos);
+		}
+		else if(const auto * swap = dynamic_cast<const GarrisonHeroSwap *>(&pack))
+			name(swap->tid);
+		else if(const auto * disband = dynamic_cast<const DisbandCreature *>(&pack))
+			name(disband->id);
+		else if(const auto * upgrade = dynamic_cast<const UpgradeCreature *>(&pack))
+		{
+			name(upgrade->id);
+			detail["creature"].Integer() = upgrade->cid.getNum();
+		}
+		else if(const auto * hire = dynamic_cast<const HireHero *>(&pack))
+		{
+			name(hire->tid);
+			detail["hero"].Integer() = hire->hid.getNum();
+			bool offered = false;
+			if(callback)
+				if(const auto * tavern = map.getObject(hire->tid))
+					for(const auto * hero : callback->getAvailableHeroes(tavern))
+						offered = offered || (hero && hero->getHeroTypeID() == hire->hid);
+			detail["offered"].Bool() = offered;
+		}
+		else if(const auto * buy = dynamic_cast<const BuyArtifact *>(&pack))
+		{
+			name(buy->hid);
+			detail["artifact"].Integer() = buy->aid.getNum();
+		}
+		else if(const auto * boat = dynamic_cast<const BuildBoat *>(&pack))
+			name(boat->objid);
+		else if(const auto * reply = dynamic_cast<const QueryReply *>(&pack))
+		{
+			const auto query = gameHandler->queries->getQuery(reply->qid);
+			detail["query"].String() = queryKind(query.get());
+			detail["own"].Bool() = query && std::find(query->players.begin(), query->players.end(), PlayerColor(player)) != query->players.end();
+			if(reply->reply)
+				detail["reply"].Integer() = *reply->reply;
+			if(const auto * blocking = dynamic_cast<const CBlockingDialogQuery *>(query.get()))
+				detail["flags"].Integer() = blocking->bd.flags;
+		}
+		else if(const auto * action = dynamic_cast<const MakeAction *>(&pack))
+		{
+			detail["action"].Integer() = static_cast<int64_t>(action->ba.actionType);
+			const auto * battle = state.getBattle(action->battleID);
+			detail["side_player"].Integer() = battle ? battle->getSidePlayer(action->ba.side).getNum() : -2;
+		}
+		line["detail"] = detail;
+		if(callback)
+		{
+			const auto snapshot = explorer_rl::captureVisible(explorer_rl::CallbackWorld{*callback, PlayerColor(player), callback->getMapSize()});
+			line["view"].String() = digestHex(explorer_rl::snapshotDigest(snapshot));
+			int64_t explored = 0;
+			for(const auto value : snapshot.tiles)
+				explored += value ? 1 : 0;
+			line["explored"].Integer() = explored;
+			line["visible_objects"].Integer() = static_cast<int64_t>(snapshot.objects.size());
+			auto & unseenObjects = line["unseen_objects"].Vector();
+			unseenObjects.clear();
+			for(const auto id : objects)
+			{
+				const auto * object = map.getObject(ObjectInstanceID(static_cast<si32>(id)));
+				const bool own = object && object->getOwner() == PlayerColor(player);
+				if(!own && !snapshot.objects.count(id))
+					unseenObjects.emplace_back(id);
+			}
+			int64_t unseenTiles = 0;
+			for(const auto & place : tiles)
+			{
+				const bool inside = map.isInTheMap(place);
+				const size_t index = inside ? place.x + snapshot.width * (place.y + static_cast<size_t>(snapshot.height) * place.z) : 0;
+				unseenTiles += inside && snapshot.tiles[index] ? 0 : 1;
+			}
+			line["unseen_tiles"].Integer() = unseenTiles;
+		}
+		demonstrations << jsonLine(line) << '\n';
+	}
+
 	void writeTraceMap()
 	{
 		if(!trace.is_open())
@@ -376,6 +573,13 @@ public:
 	{
 		trace.open(path, std::ios::out | std::ios::trunc);
 		if(!trace)
+			throw std::runtime_error("Cannot write " + path);
+	}
+
+	void openDemonstrations(const std::string & path)
+	{
+		demonstrations.open(path, std::ios::out | std::ios::trunc);
+		if(!demonstrations)
 			throw std::runtime_error("Cannot write " + path);
 	}
 
@@ -482,6 +686,7 @@ public:
 			if(!pack)
 				throw Divergence(stage, "pack", "a pack for the server", "another pack type");
 			expectEqual(stage, "type", text(input["type"]), std::to_string(CTypeList::getInstance().getTypeID(pack)));
+			writeDemonstration(input, *pack);
 #ifdef HEROES_CONTEXTUAL_REPLAY
 			if(contextual) contextual->input(input);
 #endif
@@ -593,6 +798,7 @@ int replayMain(int argc, const char * argv[])
 	std::string observationDirectory;
 	std::string reportPath;
 	std::string tracePath;
+	std::string demonstrationsPath;
 	std::string contextualPath;
 	bool allowPlatformMismatch = false;
 	bool prefix = false;
@@ -613,6 +819,8 @@ int replayMain(int argc, const char * argv[])
 			reportPath = value();
 		else if(argument == "--trace")
 			tracePath = value();
+		else if(argument == "--demonstrations")
+			demonstrationsPath = value();
 		else if(argument == "--contextual")
 			contextualPath = value();
 		else if(argument == "--allow-platform-mismatch")
@@ -627,7 +835,8 @@ int replayMain(int argc, const char * argv[])
 	}
 	if(logPath.empty() || reportPath.empty())
 	{
-		std::cerr << "Usage: vcmireplay --log replay.jsonl --report report.json [--observations dir] [--trace trace.jsonl] [--prefix]\n";
+		std::cerr << "Usage: vcmireplay --log replay.jsonl --report report.json [--observations dir] [--trace trace.jsonl]"
+			" [--demonstrations demonstrations.jsonl] [--prefix]\n";
 		return 2;
 	}
 
@@ -685,6 +894,8 @@ int replayMain(int argc, const char * argv[])
 		}
 		if(!tracePath.empty())
 			replay.openTrace(tracePath);
+		if(!demonstrationsPath.empty())
+			replay.openDemonstrations(demonstrationsPath);
 		report["summary"] = replay.run(records, allowPlatformMismatch, prefix,
 			boost::filesystem::absolute(reportPath).parent_path().string());
 #ifdef HEROES_CONTEXTUAL_REPLAY

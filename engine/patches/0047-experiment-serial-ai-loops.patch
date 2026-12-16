@@ -1,0 +1,160 @@
+diff --git a/lib/AsyncRunner.h b/lib/AsyncRunner.h
+--- a/lib/AsyncRunner.h
++++ b/lib/AsyncRunner.h
+@@ -12,6 +12,7 @@
+ #include <tbb/task_arena.h>
+ #include <tbb/task_group.h>
+ #include <tbb/global_control.h>
++#include <tbb/parallel_for.h>
+ 
+ VCMI_LIB_NAMESPACE_BEGIN
+ 
+@@ -65,4 +66,27 @@
+ 	}
+ };
+ 
++/// Experiments: with VCMI_EXPERIMENT_SERIAL_AI=1 the AIs' parallel loops (experimentParallelFor) run their whole range
++/// on the calling thread, in order, and wake no worker. Each such loop body takes any subrange, so the same work is
++/// done; its results are gathered in the serial order, one a parallel run can also produce, and no two parts of it
++/// contend for a lock. Without the variable this is tbb::parallel_for.
++inline bool experimentSerialAI()
++{
++	static const bool serial = []
++	{
++		const char * value = std::getenv("VCMI_EXPERIMENT_SERIAL_AI");
++		return value && std::string(value) == "1";
++	}();
++	return serial;
++}
++
++template<typename Range, typename Body>
++void experimentParallelFor(const Range & range, const Body & body)
++{
++	if(experimentSerialAI())
++		body(range);
++	else
++		tbb::parallel_for(range, body);
++}
++
+ VCMI_LIB_NAMESPACE_END
+diff --git a/AI/Nullkiller2/AIUtility.h b/AI/Nullkiller2/AIUtility.h
+--- a/AI/Nullkiller2/AIUtility.h
++++ b/AI/Nullkiller2/AIUtility.h
+@@ -36,6 +36,7 @@
+ #include "tbb/concurrent_vector.h"
+ #include "tbb/parallel_for.h"
+ #include "tbb/parallel_invoke.h"
++#include "../../lib/AsyncRunner.h"
+ 
+ /*********************** TBB.h ********************/
+ 
+diff --git a/AI/Nullkiller2/pforeach.h b/AI/Nullkiller2/pforeach.h
+--- a/AI/Nullkiller2/pforeach.h
++++ b/AI/Nullkiller2/pforeach.h
+@@ -11,7 +11,7 @@
+ {
+ 	for(int z = 0; z < mapSize.z; ++z)
+ 	{
+-		tbb::parallel_for(
++		experimentParallelFor(
+ 			tbb::blocked_range<size_t>(0, mapSize.x),
+ 			[&](const tbb::blocked_range<size_t> & r)
+ 			{
+diff --git a/AI/Nullkiller2/Pathfinding/AINodeStorage.cpp b/AI/Nullkiller2/Pathfinding/AINodeStorage.cpp
+--- a/AI/Nullkiller2/Pathfinding/AINodeStorage.cpp
++++ b/AI/Nullkiller2/Pathfinding/AINodeStorage.cpp
+@@ -128,7 +128,7 @@
+ 
+ 	//Each thread gets different x, but an array of y located next to each other in memory
+ 
+-	tbb::parallel_for(tbb::blocked_range<size_t>(0, sizes.x), [&](const tbb::blocked_range<size_t>& r)
++	experimentParallelFor(tbb::blocked_range<size_t>(0, sizes.x), [&](const tbb::blocked_range<size_t>& r)
+ 	{
+ 		int3 pos;
+ 
+@@ -563,7 +563,7 @@
+ 	std::vector<std::vector<CGPathNode *>> results(maxConcurrency);
+ 	logAi->trace("AINodeStorage::calculateHeroChain for %d items with %d maxConcurrency", tiles.size(), maxConcurrency);
+ 
+-	tbb::parallel_for(
++	experimentParallelFor(
+ 		tbb::blocked_range<size_t>(0, tiles.size(), 10),
+ 		[&](const tbb::blocked_range<size_t> & r)
+ 		{
+@@ -1259,7 +1259,7 @@
+ #if 0
+ 	if (actorsVector.size() * initialNodes.size() > 1000)
+ 	{
+-		tbb::parallel_for(tbb::blocked_range<size_t>(0, actorsVector.size()), [&](const tbb::blocked_range<size_t> & r)
++		experimentParallelFor(tbb::blocked_range<size_t>(0, actorsVector.size()), [&](const tbb::blocked_range<size_t> & r)
+ 			{
+ 				for(int i = r.begin(); i != r.end(); i++)
+ 				{
+diff --git a/AI/Nullkiller2/Pathfinding/AIPathfinder.cpp b/AI/Nullkiller2/Pathfinding/AIPathfinder.cpp
+--- a/AI/Nullkiller2/Pathfinding/AIPathfinder.cpp
++++ b/AI/Nullkiller2/Pathfinding/AIPathfinder.cpp
+@@ -150,7 +150,7 @@
+ 		}
+ 	}
+ 
+-	tbb::parallel_for(tbb::blocked_range<size_t>(0, heroesVector.size()), [this, &heroesVector, &heroes, mainScanDepth, scoutScanDepth](const tbb::blocked_range<size_t> & r)
++	experimentParallelFor(tbb::blocked_range<size_t>(0, heroesVector.size()), [this, &heroesVector, &heroes, mainScanDepth, scoutScanDepth](const tbb::blocked_range<size_t> & r)
+ 		{
+ 			for(auto i = r.begin(); i != r.end(); i++)
+ 			{
+diff --git a/AI/Nullkiller2/Analyzers/ObjectClusterizer.cpp b/AI/Nullkiller2/Analyzers/ObjectClusterizer.cpp
+--- a/AI/Nullkiller2/Analyzers/ObjectClusterizer.cpp
++++ b/AI/Nullkiller2/Analyzers/ObjectClusterizer.cpp
+@@ -326,7 +326,7 @@
+ 		objs = aiNk->memory->visitableIdsToObjsVector(*aiNk->cc);
+ 	}
+ 
+-	tbb::parallel_for(
++	experimentParallelFor(
+ 		tbb::blocked_range<size_t>(0, objs.size()),
+ 		[&](const tbb::blocked_range<size_t> & r)
+ 		{
+diff --git a/AI/Nullkiller2/Behaviors/CaptureObjectsBehavior.cpp b/AI/Nullkiller2/Behaviors/CaptureObjectsBehavior.cpp
+--- a/AI/Nullkiller2/Behaviors/CaptureObjectsBehavior.cpp
++++ b/AI/Nullkiller2/Behaviors/CaptureObjectsBehavior.cpp
+@@ -170,7 +170,7 @@
+ 
+ 	std::mutex sync;
+ 	logAi->debug("Scanning objects, count %d", objs.size());
+-	tbb::parallel_for(
++	experimentParallelFor(
+ 		tbb::blocked_range<size_t>(0, objs.size()),
+ 		[this, &objs, &sync, &result, nullkiller](const tbb::blocked_range<size_t> & r)
+ 		{
+diff --git a/AI/Nullkiller2/Engine/Nullkiller.cpp b/AI/Nullkiller2/Engine/Nullkiller.cpp
+--- a/AI/Nullkiller2/Engine/Nullkiller.cpp
++++ b/AI/Nullkiller2/Engine/Nullkiller.cpp
+@@ -198,7 +198,7 @@
+ {
+ 	TaskPlan taskPlan;
+ 
+-	tbb::parallel_for(
++	experimentParallelFor(
+ 		tbb::blocked_range<size_t>(0, tasks.size()),
+ 		[this, &tasks, priorityTier](const tbb::blocked_range<size_t> & r)
+ 		{
+diff --git a/AI/BattleAI/BattleEvaluator.cpp b/AI/BattleAI/BattleEvaluator.cpp
+--- a/AI/BattleAI/BattleEvaluator.cpp
++++ b/AI/BattleAI/BattleEvaluator.cpp
+@@ -14,6 +14,7 @@
+ #include "StackWithBonuses.h"
+ #include "EnemyInfo.h"
+ #include "tbb/parallel_for.h"
++#include "../../lib/AsyncRunner.h"
+ #include "SpellTargetsEvaluator.h"
+ #include "../../lib/CStopWatch.h"
+ #include "../../lib/CThreadHelper.h"
+@@ -697,7 +698,7 @@
+ #if BATTLE_TRACE_LEVEL >= 1
+ 	tbb::blocked_range<size_t> r(0, possibleCasts.size());
+ #else
+-	tbb::parallel_for(tbb::blocked_range<size_t>(0, possibleCasts.size()), [&](const tbb::blocked_range<size_t> & r)
++	experimentParallelFor(tbb::blocked_range<size_t>(0, possibleCasts.size()), [&](const tbb::blocked_range<size_t> & r)
+ 		{
+ #endif
+ 			for(auto i = r.begin(); i != r.end(); i++)
