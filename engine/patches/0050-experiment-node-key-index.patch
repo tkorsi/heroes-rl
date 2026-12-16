@@ -1,7 +1,15 @@
 diff --git a/AI/Nullkiller2/Pathfinding/AINodeStorage.h b/AI/Nullkiller2/Pathfinding/AINodeStorage.h
 --- a/AI/Nullkiller2/Pathfinding/AINodeStorage.h
 +++ b/AI/Nullkiller2/Pathfinding/AINodeStorage.h
-@@ -138,12 +138,25 @@
+@@ -14,6 +14,7 @@
+ constexpr int NK2AI_GRAPH_TRACE_LEVEL = 0; // To actually enable graph visualization, enter `/vslog graph` in game chat
+ #define NK2AI_TRACE_LEVEL 0
+ 
++#include "../../../lib/ExperimentSwitches.h"
+ #include "../../../lib/pathfinder/CGPathNode.h"
+ #include "../../../lib/pathfinder/INodeStorage.h"
+ #include "Actions/SpecialAction.h"
+@@ -138,12 +139,25 @@
  	FINAL // same as SINGLE but for heroes from CHAIN pass
  };
  
@@ -27,16 +35,17 @@ diff --git a/AI/Nullkiller2/Pathfinding/AINodeStorage.h b/AI/Nullkiller2/Pathfin
  public:
  	static std::mutex locker;
  	static uint32_t version;
-@@ -156,6 +169,18 @@
+@@ -155,7 +169,19 @@
+ 	boost::detail::multi_array::sub_array<AIPathNode, 1> get(int3 tile) const
  	{
  		return (*nodes)[tile.z][tile.x][tile.y];
- 	}
++	}
 +
 +	STRONG_INLINE
 +	bool hasKeys() const
 +	{
 +		return keys != nullptr;
-+	}
+ 	}
 +
 +	STRONG_INLINE
 +	boost::detail::multi_array::sub_array<AINodeKey, 1> getKeys(int3 tile) const
@@ -46,6 +55,62 @@ diff --git a/AI/Nullkiller2/Pathfinding/AINodeStorage.h b/AI/Nullkiller2/Pathfin
  };
  
  class AINodeStorage : public INodeStorage
+@@ -290,6 +316,9 @@
+ 	void calculateTownPortalTeleportations(std::vector<CGPathNode *> & neighbours);
+ 	void fillChainInfo(const AIPathNode * node, AIPath & path, int parentIndex) const;
+ 
++	/// Patch 0050, verify mode: whether a slot's own fields give the validity its key gave.
++	void experimentCheckSlot(const AIPathNode & node, bool validByKey, EPathfindingLayer layer) const;
++
+ 	template<typename Fn>
+ 	void iterateValidNodes(const int3 & pos, EPathfindingLayer layer, Fn fn)
+ 	{
+@@ -297,6 +326,22 @@
+ 			return;
+ 
+ 		auto chains = nodes.get(pos);
++		if(nodes.hasKeys())
++		{
++			// The compact keys tell which slots are valid: the same slots, in the same order.
++			auto keys = nodes.getKeys(pos);
++			for(size_t i = 0; i < chains.size(); i++)
++			{
++				const bool valid = keys[i].version == AISharedStorage::version && keys[i].layer == layer;
++				if(experimentFastPaths() == ExperimentFastPaths::VERIFY)
++					experimentCheckSlot(chains[i], valid, layer);
++
++				if(valid)
++					fn(chains[i]);
++			}
++			return;
++		}
++
+ 		for(AIPathNode & node : chains)
+ 		{
+ 			if(node.version != AISharedStorage::version || node.layer != layer)
+@@ -313,6 +358,22 @@
+ 			return false;
+ 
+ 		auto chains = nodes.get(pos);
++		if(nodes.hasKeys())
++		{
++			// As in iterateValidNodes: the keys select the same slots in the same order.
++			auto keys = nodes.getKeys(pos);
++			for(size_t i = 0; i < chains.size(); i++)
++			{
++				const bool valid = keys[i].version == AISharedStorage::version && keys[i].layer == layer;
++				if(experimentFastPaths() == ExperimentFastPaths::VERIFY)
++					experimentCheckSlot(chains[i], valid, layer);
++
++				if(valid && predicate(chains[i]))
++					return true;
++			}
++			return false;
++		}
++
+ 		for(AIPathNode & node : chains)
+ 		{
+ 			if(node.version != AISharedStorage::version || node.layer != layer)
 diff --git a/AI/Nullkiller2/Pathfinding/AINodeStorage.cpp b/AI/Nullkiller2/Pathfinding/AINodeStorage.cpp
 --- a/AI/Nullkiller2/Pathfinding/AINodeStorage.cpp
 +++ b/AI/Nullkiller2/Pathfinding/AINodeStorage.cpp
@@ -99,12 +164,10 @@ diff --git a/AI/Nullkiller2/Pathfinding/AINodeStorage.cpp b/AI/Nullkiller2/Pathf
  }
  
  void AIPathNode::addSpecialAction(std::shared_ptr<const SpecialAction> action)
-@@ -189,6 +203,72 @@
- 	if(blocked(pos, layer))
- 	{
+@@ -191,6 +205,72 @@
  		return std::nullopt;
-+	}
-+
+ 	}
+ 
 +	if(nodes.hasKeys())
 +	{
 +		// The same scan over the compact keys: the first slot not taken in this version, or the slot of this actor
@@ -169,6 +232,43 @@ diff --git a/AI/Nullkiller2/Pathfinding/AINodeStorage.cpp b/AI/Nullkiller2/Pathf
 +			keys[found] = AINodeKey{actor, AISharedStorage::version, layer};
 +		}
 +		return &node;
- 	}
- 
++	}
++
  	for(auto i = 0; i < total; i++)
+ 	{
+ 		AIPathNode & node = chains[i];
+@@ -1290,6 +1370,19 @@
+ 	const CGPathNode * source,
+ 	const AIPathNode & candidateNode) const
+ {
++	if(experimentFastPaths() != ExperimentFastPaths::OFF)
++	{
++		// The candidate by reference instead of a copy per call (patch 0050): the comparison only reads it, and
++		// nothing changes it during the scan.
++		return iterateValidNodesUntil(
++			candidateNode.coord,
++			candidateNode.layer,
++			[this, &source, &candidateNode](const AIPathNode & node) -> bool
++			{
++				return isOtherChainBetter(source, candidateNode, node);
++			});
++	}
++
+ 	return iterateValidNodesUntil(
+ 		candidateNode.coord,
+ 		candidateNode.layer,
+@@ -1299,6 +1392,14 @@
+ 		});
+ }
+ 
++void AINodeStorage::experimentCheckSlot(const AIPathNode & node, bool validByKey, EPathfindingLayer layer) const
++{
++	const bool valid = node.version == AISharedStorage::version && node.layer == layer;
++	if(valid != validByKey)
++		logAi->error("Experiment fast paths mismatch: slot at %s layer %d valid %d, by key %d",
++			node.coord.toString(), static_cast<int>(layer), valid, validByKey);
++}
++
+ template<class NodeRange>
+ bool AINodeStorage::hasBetterChain(
+ 	const CGPathNode * source,

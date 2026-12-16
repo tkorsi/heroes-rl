@@ -29971,3 +29971,10 @@ by Nullkiller2, 22 technical packs, and 17,306 battle actions of the neutral sid
 
 *Limits.* Eleven games of one build; whether each recorded command was executable in the interface at that moment
 (validated executable labels) is still not checked; the earlier games (before 0048) are not covered.
+
+*Addendum at 20:07, before any build of 0049/0050.* Patch 0050 now also covers Nullkiller2's two other scans of a
+tile's 32 slots (`iterateValidNodes`, `iterateValidNodesUntil`: the keys select the same valid slots in the same
+order; verify mode checks each slot's own fields against its key) and `hasBetterChain`, which copied the whole
+candidate node (with a shared pointer) into its predicate on every call and now takes it by reference (the predicate
+only reads it). In the serial arm's profiles `hasBetterChain` was 2.9% of busy samples. The registered criteria
+are unchanged.
