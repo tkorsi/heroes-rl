@@ -28597,3 +28597,34 @@ Every game gave its known digest. The load average was 4.9 when the rounds began
 `t23`, every round below every round of `t23` and of the switched-off `t25`. On the standing game the ranges of the
 three overlap: the switched-off `t25`, which computes as `t23` does, differs from `t23` by more than `t25` does,
 so these rounds carry several percent of noise there. The thirteenth registered comparison follows.
+
+### 2026-12-16 — Slice 11: small C++ blocks from per-thread lists (registered before its checks and timing)
+
+*Why.* In the `t22` profiles TBB's allocator itself is about 500 samples at the top of the stack in each game,
+about 15% of the standing game's active samples and 13% of the walking game's; its callers are mostly the C++
+operator new and delete that `HEROES_ALLOCATOR=tbb` sends to it, spread over hundreds of places (no caller above
+about 7% of it). A game copy allocates and frees small blocks millions of times and exits when the game ends.
+
+*Hypothesis.* A pool that serves C++ blocks of up to 1,024 bytes from per-thread lists does a fraction of TBB's
+work for each block. An allocator decides where memory is, not what a game does: every game stays the same unless
+some code depends on addresses (an order of pointers), which the change from the system's allocator to TBB's never
+showed.
+
+*Implementation.* `heroes/model/new_pool.cpp`, inserted after TBB's proxy when `HEROES_ALLOCATOR=pool`
+(`heroes/model/allocator.py`): blocks of 16 to 1,024 bytes in 24 sizes, carved from pages of 64 KiB of one
+reserved stretch of 32 GiB of addresses that is never returned (a page is touched when it is first carved); a
+block's size is read from a table by page. A thread takes blocks from and gives them to its own list; a list past
+its limit (64 KiB of blocks, at least 64) gives half to a shared list of that size under a spin lock, and a thread
+with an empty list takes from the shared list before it carves. A thread that ends gives its blocks to the shared
+lists; the locks are held across a fork. Larger and over-aligned blocks, and any pointer the pool did not give, go
+to TBB as before; `malloc` stays with TBB's proxy. Version `t26` = `t25` with `HEROES_ALLOCATOR=pool` (source
+snapshot `src-t26`, runtime `claude-games10x-v20`).
+
+*Acceptance.* (a) A private stress check (8 and 16 threads; blocks of 1 to 2,048 bytes, some over-aligned, each
+filled with its own pattern and checked when freed; a share freed by another thread; threads that come and go; a
+fork in the middle whose child goes on alone): no damaged pattern, no crash. (b) The scripted tests pass. (c) The
+22 gate games give their known digests with `HEROES_ALLOCATOR=pool`, plainly and in the check mode. (d) Alone,
+four rounds of `t25` (TBB) and `t26`: `t26` at least 3% fewer processor seconds a game than `t25` on 53313 and on
+56880. *Then* the fourteenth registered comparison (base, `t25`, `t26`, base, `t26`, `t25`; labels `s300m-*` and
+`w300m-*`): every game usable and `t26`'s games `t25`'s; expected 3 to 8% fewer processor seconds a game than
+`t25` on both lines. *Anything else* stops the step until explained.
