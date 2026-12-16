@@ -28238,3 +28238,31 @@ floating-point contraction stays what each file's compile decides (`-ffp-contrac
 
 The alone runs and the gates receive `t22`'s build flags from the private tools' environment, as the comparison's
 runs receive a version's.
+
+### 2026-12-16 — Slice 7's gates and alone timing: exact; 4.3% and 3.3% fewer processor seconds than `t21`
+
+- *The engine's build* (07:45:57 to 07:47:06 EET, `vcmi/build-lto`): the options and profile of slice 6's final
+  build, with `-flto=thin` added to the C and C++ flags and to the executable, shared and module linker flags. Its
+  objects are LLVM bitcode, and `libvcmi.dylib` is 9.5 MB against 10.5 MB in the build of slice 6. Frozen as
+  runtime `claude-games10x-v19`.
+- *Gates of `t22a`* (07:47:49 to 07:51:47): the known digest in 22 of 22 games with TBB loaded, no check failure.
+- *Profiles of the seat* (07:51:47 to 07:52:53): the six training games gave their recorded digests with the seat's
+  module and the kernel instrumented. Each game wrote two profiles (one an image), merged into
+  `seat-v1.profdata` (2,394,488 bytes, 11,557 functions, sha256 `b64bf47f...dd1a`). The instrumented kernel was a
+  file built on 2026-12-01 under the same build name (the same source, flags and interpreter), and it was reused.
+- *Gates of `t22`* (07:52:53 to 07:56:56): the known digest in 22 of 22 games with TBB loaded, no check failure.
+  The profile-guided seat module is 1.19 MB against 0.93 MB.
+- *Alone* (07:56:56 to 08:00:35, four rounds with TBB; load average 2.5 at the start; private log `ab-t22.log`):
+  processor seconds a game, mean (range).
+
+  | Game | `t21` | `t22a` | `t22` |
+  |---|---|---|---|
+  | standing 53313 | 7.735 (7.71 to 7.78) | 7.668 (7.66 to 7.68) | 7.405 (7.40 to 7.42) |
+  | walk 56880 | 9.137 (9.12 to 9.16) | 8.985 (8.98 to 8.99) | 8.835 (8.82 to 8.87) |
+
+  `t22a` against `t21`: 0.991 on the standing game and 0.983 on the walk game (0.9% and 1.7% fewer). `t22`
+  against `t21`: 0.957 and 0.967 (4.3% and 3.3% fewer); every `t22` run is below every `t21` run on both. The
+  registered bars (2% each) are met; all 24 digests are the known ones and all 24 games ran with TBB. Most of the
+  gain is the seat's: its profile-guided build saves 3.4% and 1.7% after the engine's link-time optimisation.
+
+The eleventh registered comparison started at 08:01 EET (list `batch-reg11.list`).
