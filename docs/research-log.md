@@ -29421,3 +29421,248 @@ count for nothing toward B; their days per hour are reported as adventure-only r
 
 *Addendum to the target A thread-cap registration (same time, before either run):* the three neural games above
 run beside it, one at a time; its measured rate therefore has one more busy process than the baseline had.
+
+## 2026-12-16 — Target B: natural-end games, first attempt and fixes (written at 17:03)
+
+*First attempt (16:54:15-17:01:33, beside the target A run).* Seeds 5002-5004 as registered, replay log on.
+
+| seed | template | how it ended |
+|---|---|---|
+| 5002 | `vcmi:Golems Aplenty` (Red Conflux, Blue Inferno) | day 1, 0.7 s: "town economy data" (Red) |
+| 5003 | `vcmi:Panic` (Red Necropolis, Blue Bulwark) | day 1, 0.8 s: "town economy data" (Blue) |
+| 5004 | `hota.templates:[HotA] 2sm4d(3)` | day 1,765, 427 s: "recruitment auto-merge" (Red) |
+
+*Causes.* (1) As with the heroes, the plugin's town economy accepted only base-game building names
+(`building.core.<faction>.<building>.name`); the port adds buildings in its own scopes (Bulwark's, and Conflux's
+Vault of Ashes). The same base-game-only patterns were also in the plugin's creature names in dialogs and
+notices and its reward names (spells, skills, artifacts) in notices, and in four of the contract's text-id
+patterns. All now take the shared form: a scope of up to four parts and identifiers that may begin with a digit.
+(2) The port enables a setting under which recruiting into an army with no free slot merges two stacks of one
+creature to make room. The interface has no action for that merge, so the plugin refused the case. With
+delegation it now keeps the interface's own rule, no free slot and no recruit, logged as
+`recruitment-merge-refused`; without delegation it still fails the game as before.
+
+*Seed 5004 before its failure.* 1,765 days, 455,265 and 365,699 decisions, 73 BattleAI openings, delegated:
+Red 43 notices not shown, Blue 45. Processor time: seats 156 s, engine 226 s, in 427 s of play beside ten
+target A games. The engine's share is about 3.6 times attempt 4's for a similar number of days: the replay log
+was on, which digests the game state after every request. Its file was 62.8 MB; zstd made it 10.7 MB in 0.9 s.
+Starting bonuses differ per player as the game draws them (gold, resource or artifact); every player had at
+least the King table.
+
+The same three seeds are being played again with the fixed plugin (built 17:03:09), as registered.
+
+## 2026-12-16 — Target A: thread cap with more games at once, result (written at 17:35)
+
+*What ran.* As registered: `--threads 4 --workers 10 --compress`, window 16:54:13-17:34:13, seeds 3001-3027.
+Beside it, as registered in the addendum, the target B natural-end games ran (one client at a time), and the
+plugin was rebuilt once (2 s, 4 jobs, 17:03); the user's own applications ran throughout. A sample at 17:11:02:
+load average 22.8, 85.3% user and 14.4% system time, 0.6% idle; the eleven game clients (ten A, one B) 1,088%
+processor in all, about 1.2 cores for each A game (about 1.8 in the baseline); 11.8 GB resident.
+
+| measure | baseline (16 threads, 6 games) | thread cap (4 threads, 10 games) |
+|---|---|---|
+| games started / verified natural | 18 / 10 | 27 / 17 |
+| cut off at the window's end / crashes / failures | 6 / 2 / 0 | 10 / 0 / 0 |
+| verified natural games per hour in the window (lower bound) | 15.0 | 25.5 |
+| mean wall time of the counted games | 712 s | 963 s |
+| upper bound from the counted games' mean | 30.3 | 37.4 |
+| Red won / lost | 7 / 3 | 8 / 9 |
+
+*What it supports.* With the same template mix and stock Nullkiller2, capping each game at four threads and
+running ten at once raised the verified natural games in a 40-minute window from 10 to 17 under similar (not
+equal) outside load. Both numbers are short-run estimates, not repeated hour-long measurements, and the B game
+beside this run is not part of either rate. No crash in 27 games after patch 0046 (two in 18 before it): consistent
+with the race being the cause, not a proof. The counted games lasted 69 to 1,121 days (median 411) and 31 to 2,086
+s; the window's longest cut-off game had run 2,397 s.
+
+*An observation for the gaps.* Each player's main town takes a random faction from VCMI's own generator (the
+wrapper leaves it to it). Over the 45 maps of both runs (90 main towns) Inferno has 19 and Dungeon 16, Castle 3
+and Conflux 2; uniform would be 7.5 each (chi-square 39 on 11 degrees of freedom). Every faction appears at least
+twice. The cause is not examined; one hypothesis is the generator matching factions to zone terrain.
+
+*Replay logs.* zstd level 10: 1.0 to 23.3 MB a verified game (6 to 145 MB raw), checked by reading back.
+
+## 2026-12-16 — The user's instruction of about 17:24; the purchase merge and two checks registered (written at 17:35)
+
+*Instruction (received about 17:24, both runs left running).* The re-run's seed 5002 reached the wall limit on day
+3,866 with 2,712 and 13,039 refused merges (`recruitment-merge-refused`). After the current runs this blocker
+comes first: look for repeated refused actions; support VCMI's legal merge on purchase through the player's own
+action; verify on the same seed, then on fresh maps; report delegated actions and BattleAI apart. These B runs
+are diagnostics only. Before scaling, verify a finished target A game (for example 3017) from its recorded inputs
+with neither AI playing and check the final digests; confirm that hidden state cannot affect B's inputs or legal
+actions; list which games-10x optimizations are enabled in each mode (TBB included) and the gaps. Final timed A
+and B measurements run apart. Scope unchanged: local and offline, no training, publication or outside contact.
+
+*Repeated refusals, from seed 5002's engine log.* Red's 2,712 refused merges fell on 6 days (1,189 on day 2,017
+alone), Blue's 13,039 on 18 days (1,924 on day 2,346): the policy chose the same refused purchase hundreds of
+times a day. The log showed only the merge refusals; other refused actions were not logged before this step.
+
+*Implementation (source, built after the B re-run ends).*
+- `TownRecruitment.cpp`: VCMI's recruitment window (`CRecruitmentWindow::buy`), with no free slot and the
+  setting the port turns on (`DWELLINGS_ACCUMULATE_WHEN_OWNED`), merges two stacks of one creature
+  (`CCreatureSet::mergeableStacks`, the first into the second) and buys into the slot this frees. The plugin's
+  purchase now sends the same two requests in that order; the purchase stays the action's one issued command, and
+  the existing check of the exact army, stock and resource effects now expects the merged army. The rule
+  `recruitment-merge-refused` is removed; each merge is logged (`Experiment recruitment merge`) and counted as
+  part of the seat's own purchase, not as a delegated answer. Without the setting nothing changes.
+- `Contextual.cpp`: with delegation on (the HotA runs), every result the interface or the engine refused is logged
+  (`Experiment refused: player day status`); the B runner reports per seat and status the total, the days and the
+  most on one day, beside the delegated answers, the merges and the BattleAI battles, each apart.
+
+*Check 1, registered: the merge on seed 5002, then fresh maps (diagnostics).* The same arms, weights and settings
+as the natural-end games; seed 5002 first, then seeds 5005-5007; wall 900 s, 10,000,000 decisions a seat; alone
+on the machine apart from the user's applications. Pass: no game fails on the merge or on an effect check;
+merges are logged; the refused actions are reported. Whether a game ends naturally is observed, not required.
+
+*Check 2, registered: game 3017 from its recorded inputs.* `vcmireplay` (it links no AI library) applies every
+recorded input of game 3017 (Red lost on day 257) to a fresh server from the recorded start, in the game's own
+profile. Pass: the replay verifies (packs, game end and state digests at every boundary), reaches the recorded
+`game_end` boundary with its digest, and its log names no AI.
+
+## 2026-12-16 — Target B natural-end re-run: three wall limits, loops of refused purchases (written at 17:50)
+
+*What ran (17:03-17:49).* Seeds 5002-5004 again after the name fixes, with the merge refused under delegation
+(the build of 17:03); beside the target A run until 17:34, alone after it. Wall 900 s, 10,000,000 decisions a
+seat. Diagnostics only.
+
+| seed | template | day at the wall limit | decisions (Red, Blue) | refused merges (Red, Blue) | BattleAI openings |
+|---|---|---|---|---|---|
+| 5002 | `vcmi:Golems Aplenty` | 3,866 | 752,675 / 907,023 | 2,712 / 13,039 | 142 |
+| 5003 | `vcmi:Panic` | 1,961 | 521,485 / 1,356,275 | 0 / 1,205 | 79 |
+| 5004 | `hota.templates:[HotA] 2sm4d(3)` | 5,304 | 2,252,634 / 2,055,260 | 5,251 / 31,251 | 165 |
+
+Other delegated answers, per seat (Red; Blue): 5002 dialogs declined 3, notices not shown 2; notices 38, puzzle
+map 1, thieves' guild 1. 5003 market 1, notices 12; dialogs 7, market 1, notices 19, tavern 6. 5004 market 1,
+notices 35; dialog 1, notices 54. No game ended naturally; each stopped at the wall limit (the runner recorded
+the engine's end by signal as `unclean_exit` with `cutoff: wall-limit`; it now names such a game a cutoff).
+Other refused actions were not logged in this build; the build of 17:50 logs every one.
+
+## 2026-12-16 — Check 2: game 3017 verified from its recorded inputs alone (written at 17:50)
+
+*What ran (17:49:44-17:49:57).* `tools/perf/hota_replay_local.py` (local) on game 3017 of the thread-cap run, with
+the binaries that recorded it (the build of 16:39): `vcmireplay` in the game's own profile, no client, no AI.
+
+*Result: passed.* 70,582 recorded inputs applied in 13.0 s; the 402,867 packs the server sent matched; the state
+digest matched at all 988 boundaries (475 battle ends, 512 turn ends, the game's end); the replayed end equals
+the recorded one (Red lost, Blue won); the final digest `b64f397382ea5d2f` at `game_end`; the replay's log names
+no AI. The server's own work for the whole game took about 2.5 s of the replay (9.0 s went to the digests),
+against 538 s of play: nearly all of a target A game's time is the two AIs' search, not the game's rules.
+
+## 2026-12-16 — Which games-10x optimizations each mode uses (inventory from the sources, read-only)
+
+A read-only pass over the campaign's entries (lines 25546-28830), the patch set, the build and both runners;
+three of its claims checked again here.
+- *Both modes:* engine patches 0037 (battle code), 0039, 0040 (morale's undead check) and 0042 (bonus lists) in
+  the current build (`-O3`, no profile, no LTO). Patch 0040 is exact only if no undead bonus has a limiter
+  (line 28047); the port defines and overrides no undead bonus (its zips searched: the mentions are spell
+  targets, commented-out artifact text and map text), so the condition holds for HotA as well.
+- *Target A only:* the thread cap (0045, `--threads`); TBB's allocator or the pool only with `--allocator`
+  (not yet run on HotA).
+- *Target B only:* the plugin's capture savings, the native seats with the native guard, the guard's slot list,
+  slices 3-4 and 10. Slice 13 (the map read through the team's fog directly) is in the plugin although its
+  registered checks never ran; its own cross-check (`HEROES_CAPTURE_CHECK=1`, every tile and object answer
+  compared with the callback's) is on in check 1. Fixed costs in B: the server's replay log and the seat
+  recorder (training arrays) always run.
+- *Neither mode:* the hosted engine and VCMI started once per actor (B uses the socket client), the 1 MB pipes,
+  TBB in B (nothing sets it for B's client), the thread cap in B (the launcher drops `VCMI_EXPERIMENT_*`), and the
+  profile-guided and LTO builds (they lack Nullkiller2 and predate the HotA patches and the two-level plugin).
+
+## 2026-12-16 — Hidden state and B's inputs and legal actions (code review; one part tested in check 1)
+
+- Tiles and objects come from the team's fog for each (x, y, z) and the player's object visibility; monster
+  sizes are the displayed bands (`getQuantityID`); threat levels are off in B.
+- Routes and move targets come from the plugin's knowledge planner: a map that answers the pathfinder only from
+  the player's knowledge and throws on every other query; teleports are never planned through, so the other
+  level is reached only by sending a hero onto a gate or teleport it sees.
+- Delegated answers (teleport exits, closed windows, declined dialogs, unshown notices) give the network no input;
+  only their visible effects follow. The purchase merge reads only the seat's own army and a game setting.
+- The new log lines (delegated, refused, merges, starting resources, effective state) go to the engine's log,
+  which the seats never read; the runner gives the seats nothing but the plugin's observations.
+- Not covered: BattleAI fights every battle from its own view of the battlefield; notices not shown leave the
+  network less than a human player would see. Tested so far: none of the above apart from slice 13's
+  cross-check, which check 1 runs.
+
+## 2026-12-16 — Check 1 on seed 5002: the purchase merge passes; refused purchases with a full army loop (written at 18:08)
+
+*Attempts.* The build of 17:50 (merge, refusals logged) played seed 5002 from 17:50:2x with the capture
+cross-check on; stopped by me at 17:51:54 (its client, by its exact PID; the runner wrote its record): by day 321
+Blue had 12,305 refused actions, and the log did not name the action. The build of 17:53:04 adds the action's
+kind to each refusal line; the same game ran again, 17:53:09-18:08:18, alone apart from the user's applications.
+
+*Result of the registered check: passed.* 13 purchase merges (Red 1, Blue 12) with no failed effect check and no
+other failure; slice 13's cross-check found no difference in 3,001 days; the refused actions are reported:
+
+| seat | refused action: status | total | days | most on one day |
+|---|---|---|---|---|
+| Red | recruit: no_capacity | 7,110 | 15 | 2,524 |
+| Red | swap_garrison: rejected | 25 | 23 | 2 |
+| Blue | recruit: no_capacity | 112,584 | 326 | 4,323 |
+| Blue | swap_garrison: rejected | 649 | 213 | 15 |
+
+Delegated answers: Red declined 3 dialogs and was shown 2 notices fewer; Blue 35 notices fewer and 1 thieves'
+guild ignored. BattleAI opened 111 times; no battle is the network's. The game reached the wall limit on day
+3,001 (472,421 and 723,490 decisions); no natural end. Processor time: seats 149 s, engine 839 s (the
+cross-check re-reads every tile and object through the callback).
+
+*What it supports.* The merge removes the refusals it was meant to remove. The larger loop is another one:
+with a full army and no two stacks of one creature, VCMI's own window refuses a purchase too ("no room"), and
+the policy asks again at another count; the guard's repeat rule excludes only the exact previous command. 16% of
+Blue's decisions were such refusals. A guard rule that keeps a refused action excluded at every count until the
+visible world changes (as the guard already does for a move that failed) is proposed to the user, not added.
+
+## 2026-12-16 — Target A: TBB's allocator against the system's, registered (written at 18:09)
+
+*Question.* Does TBB's allocator (the campaign's `HEROES_ALLOCATOR=tbb`: TBB's proxy and the C++ interposer,
+inserted by the loader) lower the processor time of a stock Nullkiller2 game on full L maps? An allocator decides
+where memory is, not what the game does; Nullkiller2's own play is not deterministic, so games are compared by
+their cost per day, not move by move.
+
+*Design.* After the target B diagnostics end, nothing of B beside it: two arms at once, five games each, both with
+`--threads 4 --compress`, seeds from 4001 in both (the same maps by seed), window 1,800 s; arm S with the
+system's allocator, arm T with `--allocator tbb`. The runner now records each client's own processor seconds
+and peak memory from its exit (`wait4`), and for arm T whether TBB's proxy is among the client's loaded files.
+A one-game smoke test of the new runner code (60 s, then cut off) comes first.
+
+*Measures.* Primary: processor seconds per game day over every game of an arm, cut off or not. Secondary: the
+per-seed ratio of the arms' processor seconds per day; verified natural games in the window.
+
+*Criteria.* TBB is used in the final timed target A run if arm T's processor seconds per day are at least 5%
+below arm S's, every arm T client loaded the proxy, and arm T has no crash or failure.
+
+## 2026-12-16 — Target B: the machine's adventure-only rate, registered (written at 18:14)
+
+*Question.* With games at once and B alone on the machine, how many game days and seat decisions an hour do the
+neural seats play on fresh full L maps with the port, and how many games end naturally? Every battle is BattleAI's,
+so the rates are of the adventure map only; the weights are S-trained (stand2-6 SGa and SGb, update 2240), and the
+refused-purchase loop of check 1 is in them. These are preliminary rates, not of completed games.
+
+*Design.* The B runner's new window mode (local tool): 12 games at once, each in a runner process of its own, fresh
+seeds from 6001, window 3,600 s, wall limit 900 s a game (a game still running at the window's end is cut off
+there), the capture cross-check off, the replay log on (zstd), delegation `native-rules-v1`. Nothing else of mine
+runs beside it; the user's applications do.
+
+*Measures.* Natural ends (each replay-verified before it counts), cutoffs by kind, truncations and failures; days
+per hour and decisions per second of the window; processor seconds per day for the seats and for the engine;
+generation and compression seconds; delegated answers, refused actions, merges and BattleAI battles, apart.
+
+*Criteria.* None for adoption: the run measures. It is valid if no game fails and every game names both weights.
+
+## 2026-12-16 — Why the start factions are skewed: VCMI's generator ties a random faction to the level (written at 18:15)
+
+*Observed.* In the 47 maps of the two target A short runs, the 94 player start towns: 46 on the underground level,
+44 of them Inferno (17), Dungeon (16) or Necropolis (11), and 2 Fortress; on the surface 48, of nine other
+factions (Rampart 9, Cove 7, Stronghold 6, Tower 6, Bulwark 5, Factory 4, Castle 4, Conflux 3, Fortress 2) and 2
+Inferno. Both colors start underground equally often (red and blue levels: (0,0) 12, (0,1) 11, (1,0) 13, (1,1) 11).
+
+*Cause, in VCMI's source (read only).* With a random faction, the zone placer spreads the player zones evenly over
+the two levels unless the template forces a level (`CZonePlacer`, "even distribution for surface / underground
+zones"); the town placer then picks a player's random faction only among the factions whose
+`preferUndergroundPlacement` matches the zone's level (`TownPlacer::getRandomTownType(true)`). Three factions
+set it (Dungeon, Inferno, Necropolis; the port's factions do not). So a player starting underground is one of
+those three, about half of all starts: each of them about 16% of starts, each other faction about 5.6%, where a
+uniform choice would give 8.3%.
+
+*Gap and option (for the user).* This is VCMI's own random-map behaviour, not the runners'. Whether original HotA's
+generator does the same is not checked. The generator tool could take one faction per player, drawn uniformly from
+the seed by the runner, so that "random" means a uniform faction for each player; that changes the maps of every
+later run, so it is proposed, not made. The current runs keep VCMI's behaviour.

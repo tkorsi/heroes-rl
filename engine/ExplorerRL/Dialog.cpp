@@ -96,8 +96,8 @@ bool templateID(const Token & token, int index)
 }
 bool creatureName(const Token & token, bool pluralOnly = false)
 {
-	static const std::regex any("creatures\\.core\\.[A-Za-z][A-Za-z0-9_]{0,63}\\.name\\.(singular|plural)");
-	static const std::regex plural("creatures\\.core\\.[A-Za-z][A-Za-z0-9_]{0,63}\\.name\\.plural");
+	static const std::regex any("creatures\\.[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){0,3}\\.[A-Za-z0-9][A-Za-z0-9_]{0,63}\\.name\\.(singular|plural)");
+	static const std::regex plural("creatures\\.[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){0,3}\\.[A-Za-z0-9][A-Za-z0-9_]{0,63}\\.name\\.plural");
 	return token.operation == REPLACE_TEXT && std::regex_match(token.text, pluralOnly ? plural : any);
 }
 bool gold(const Component & component)

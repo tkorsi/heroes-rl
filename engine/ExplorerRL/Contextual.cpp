@@ -1723,6 +1723,11 @@ JsonNode ExplorerRL::contextualResultRecords(JsonNode result, int64_t decision)
 		{
 			auto record = contextState.record("result", callback->getDate(Date::DAY));
 			record["decision_id"].Integer() = decision;
+			// In the HotA runs every action the interface or the engine refused is logged, so that a policy that
+			// repeats a refused action can be seen and counted.
+			if(delegation && result["accepted"].isBool() && !result["accepted"].Bool())
+				logGlobal->info("Experiment refused: player=%d day=%d status=%s kind=%s", playerID.getNum(),
+					callback->getDate(Date::DAY), result["status"].String(), refusalKind);
 			record["result"] = std::move(result);
 			contextState.records.push_back(std::move(record));
 			contextState.decision.reset();
@@ -2063,6 +2068,13 @@ bool ExplorerRL::executeContextualAction(const JsonNode & action, int64_t decisi
 		// An action reads the latest view to find what it names, and such a read may leave a mark in it.
 		std::lock_guard lock(stateMutex);
 		contextState.lastPrint.reset();
+		if(delegation)  // the refusal log names the action (a word of the action schema, or "other")
+		{
+			const std::string & named = action["kind"].isString() ? action["kind"].String() : std::string();
+			const bool word = !named.empty() && named.size() <= 40
+				&& std::all_of(named.begin(), named.end(), [](char c) { return (c >= 'a' && c <= 'z') || c == '_'; });
+			refusalKind = word ? named : std::string("other");
+		}
 		if(!captureCountsPath.empty())
 		{
 			const std::string & named = action["kind"].String();

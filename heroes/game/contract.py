@@ -257,7 +257,10 @@ class Action:
 
 BUILDING_STATUSES = ("have_capital", "no_water", "forbidden", "add_mages_guild", "already_present",
                      "cant_build_today", "no_resources", "allowed", "prerequires", "missing_base")
-_BUILDING_TEXT_ID = re.compile(r"building\.core\.[A-Za-z][A-Za-z0-9_]{0,63}\.[A-Za-z][A-Za-z0-9_]{0,63}\.(name|description)")
+# A text id's scope is "core" for the base game or a mod's own (up to four parts, such as "hota.bulwark"), and an
+# identifier may begin with a digit (the HotA port's "03illor"): still static ids of types, never their state.
+_SCOPED = r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){0,3}\.[A-Za-z0-9][A-Za-z0-9_]{0,63}"
+_BUILDING_TEXT_ID = re.compile(r"building\." + _SCOPED + r"\.[A-Za-z0-9][A-Za-z0-9_]{0,63}\.(name|description)")
 
 
 def _building_text(value, suffix):
@@ -399,7 +402,7 @@ class RecruitmentPanel:
 
 # A hero type's static name, "hero.<mod scope>.<identifier>.name": the base game's scope is "core", a mod's is its
 # own (the HotA port's are like "hero.hota.cove.03illor.name"). It names a type, never a hero's army or history.
-_HERO_NAME_TEXT_ID = re.compile(r"hero\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){0,3}\.[A-Za-z0-9][A-Za-z0-9_]{0,63}\.name")
+_HERO_NAME_TEXT_ID = re.compile(r"hero\." + _SCOPED + r"\.name")
 HERO_RECRUIT_STATUSES = ("allowed", "no_gold", "total_limit", "map_limit", "visitor_present", "no_offer")
 
 
@@ -1669,12 +1672,12 @@ DIALOG_NOTICE_TEXT_IDS = frozenset({
 })
 CAPABILITY_NOTICE_TEXT_IDS = frozenset({*(f"core.genrltxt.{index}" for index in (70, 123, 124, 125, 135, 221, 335, 336, 337, 580)), "heroes.notice.period", "heroes.experiment.no_artifacts_v1"})
 NECROMANCY_NOTICE_TEXT_IDS = frozenset({"core.genrltxt.145", "core.genrltxt.146"})
-_REWARD_NOTICE_TEXT_ID = re.compile(r"(?:spell|skill|artifact)\.core\.[A-Za-z][A-Za-z0-9_]{0,63}\.name")
-_ARTIFACT_EVENT_TEXT_ID = re.compile(r"artifact\.core\.[A-Za-z][A-Za-z0-9_]{0,63}\.event")
+_REWARD_NOTICE_TEXT_ID = re.compile(r"(?:spell|skill|artifact)\." + _SCOPED + r"\.name")
+_ARTIFACT_EVENT_TEXT_ID = re.compile(r"artifact\." + _SCOPED + r"\.event")
 # VCMI CCreature::getName{Singular,Plural}TextID uses the plural "creatures"
 # namespace. The producer must still prove the delivered template/operation
 # sequence and that the referenced creature is legitimate player information.
-_CREATURE_NOTICE_TEXT_ID = re.compile(r"creatures\.core\.[A-Za-z][A-Za-z0-9_]{0,63}\.name\.(?:singular|plural)")
+_CREATURE_NOTICE_TEXT_ID = re.compile(r"creatures\." + _SCOPED + r"\.name\.(?:singular|plural)")
 _NOTICE_CONTENT_ID = re.compile(r"core:[A-Za-z][A-Za-z0-9_]{0,63}")
 NOTICE_RESOURCES = ("wood", "mercury", "ore", "sulfur", "crystal", "gems", "gold")
 

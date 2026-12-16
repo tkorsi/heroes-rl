@@ -8,6 +8,7 @@
 #include "../../lib/mapObjects/army/CStackInstance.h"
 
 #include <limits>
+#include <optional>
 
 namespace
 {
@@ -60,6 +61,10 @@ bool ExplorerRL::executeRecruitmentAction(const JsonNode & action, int64_t decis
 	CGDwelling::TCreaturesSet beforePools;
 	ArmySnapshot beforeArmy;
 	bool noCapacity = false;
+	// Native CRecruitmentWindow::buy with no free slot: under the setting that lets owned dwellings accumulate (the
+	// HotA port's), two stacks of one creature (CCreatureSet::mergeableStacks) are merged first, the first into the
+	// second, and the creatures are recruited into the slot this frees. Both are the native window's own requests.
+	std::optional<std::pair<SlotID, SlotID>> merge;
 
 	// As for construction, all helpers run with the engine read lock and
 	// stateMutex held. The popup never offers a visiting hero as destination.
@@ -154,6 +159,15 @@ bool ExplorerRL::executeRecruitmentAction(const JsonNode & action, int64_t decis
 		const auto * destination = town->getUpperArmy();
 		if(town->id != townID || destination->id != destinationID || destination->getOwner() != playerID)
 			throw std::runtime_error("Revalidated recruitment destination changed");
+		if(merge)
+		{
+			// Sent first and not this action's issued command: the purchase's acknowledgement completes the action,
+			// and the server applies the merge before it. Its effect is checked with the purchase's below.
+			contextState.issueArmed = false;
+			callback->mergeStacks(destination, destination, merge->first, merge->second);
+			contextState.issueArmed = true;
+			logGlobal->info("Experiment recruitment merge: player=%d day=%d", playerID.getNum(), callback->getDate(Date::DAY));
+		}
 		callback->recruitCreatures(town, destination, creatureID, static_cast<ui32>(count), level);
 		// Native CRecruitmentWindow::buy closes a level-specific popup after
 		// onRecruit, before the acknowledgement and incoming state mutations.
@@ -179,13 +193,16 @@ bool ExplorerRL::executeRecruitmentAction(const JsonNode & action, int64_t decis
 		// The server clamps overstock quantities. This guard shares the lock
 		// with the actual send, so the requested count can never be substituted.
 		slot = destination->getSlotFor(creatureID);
+		std::pair<SlotID, SlotID> toMerge;
+		if(!slot.validSlot() && callback->getSettings().getBoolean(EGameSettings::DWELLINGS_ACCUMULATE_WHEN_OWNED)
+			&& destination->mergeableStacks(toMerge))
+		{
+			merge = toMerge;
+			slot = toMerge.first;
+		}
 		if(!slot.validSlot())
 		{
 			consume("adapter");
-			std::pair<SlotID, SlotID> toMerge;
-			if(callback->getSettings().getBoolean(EGameSettings::DWELLINGS_ACCUMULATE_WHEN_OWNED)
-				&& destination->mergeableStacks(toMerge))
-				throw std::runtime_error("Unsupported scenario interaction: unsupported_interaction: recruitment auto-merge");
 			noCapacity = true;
 			auto event = contextState.record("event", callback->getDate(Date::DAY));
 			event["event"] = explorer_rl::recruitmentCapacityNotice();
@@ -197,6 +214,17 @@ bool ExplorerRL::executeRecruitmentAction(const JsonNode & action, int64_t decis
 		destinationID = destination->id;
 		beforePools = town->creatures;
 		beforeArmy = recruitmentArmy(*destination);
+		if(merge)
+		{
+			// The army the purchase finds: the first stack's creatures moved onto the second, its slot empty.
+			const auto from = beforeArmy.find(merge->first.getNum()), into = beforeArmy.find(merge->second.getNum());
+			if(from == beforeArmy.end() || into == beforeArmy.end() || from->second.first != into->second.first)
+				throw std::runtime_error("Recruitment merge does not name two stacks of one creature");
+			if(from->second.second + into->second.second > std::numeric_limits<int32_t>::max())
+				throw std::runtime_error("Unsupported scenario interaction: unsupported_interaction: recruitment stack overflow");
+			into->second.second += from->second.second;
+			beforeArmy.erase(from);
+		}
 		if(const auto existing = beforeArmy.find(slot.getNum()); existing != beforeArmy.end()
 			&& existing->second.second + count > std::numeric_limits<int32_t>::max())
 			throw std::runtime_error("Unsupported scenario interaction: unsupported_interaction: recruitment stack overflow");
