@@ -28981,3 +28981,9 @@ time of a game is known yet.
 Wine and no library reads the key. The installed HD mod has its own plugin mechanism (`_HD3_Data\Packs\<name>\*.dll`,
 the launcher's "Plugins" list); a capture plugin placed in a research instance's own `_HD3_Data` would leave the
 installation unchanged. Nothing of the kind is built or run until the user chooses how instances may see the game.
+
+*Correction (15:16 EET).* The entries above name the package `hota/` and the commands `python3 -m hota ...`. The
+project's `.gitignore` keeps a local game folder `/HotA/` out of Git, and on this case-insensitive disk that rule
+also matched `hota/`, so the first commit of the work held only the journal. The package is now `hota_engine/`
+(commands `python3 -m hota_engine inventory|check|instance|command`, `python3 -m hota_engine.pe build`); the rule
+stays as it is. Nothing else changed.
