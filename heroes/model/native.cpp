@@ -1995,6 +1995,46 @@ void typed_window_check(const std::vector<int32_t> &items, int32_t checked) {
 
 // One observation object: the fields of Observation, a missing map taken from the previous view, tile changes
 // laid on the previous view's tiles (decode_observation with unchanged_map).
+// A field of the observation whose text is one met before for it decodes to the value decoded then, so it is not
+// decoded again: the views alternate between the players, and a player's towns, map size, army information and
+// resources repeat in nearly every view (a field under SUBTREE_MIN bytes escapes Json::value's memo). Two texts are
+// kept a field, one for each player's views mostly; a reset of the values (value_generation) empties them. The text
+// met again must be followed by what ends a value, so a number is never taken for a longer one.
+struct FieldText { std::string text; int32_t value = -1; };
+std::vector<std::array<FieldText, 2>> observation_fields;
+std::vector<uint8_t> observation_field_next;
+uint64_t observation_fields_generation = UINT64_MAX;
+
+int32_t observation_field(Json &reader, size_t index, int32_t spec) {
+    if (observation_fields_generation != value_generation) {
+        observation_fields.clear();
+        observation_field_next.clear();
+        observation_fields_generation = value_generation;
+    }
+    if (observation_fields.size() <= index) {
+        observation_fields.resize(index + 1);
+        observation_field_next.resize(index + 1, 0);
+    }
+    reader.ws();
+    const char *start = reader.p;
+    const size_t left = (size_t)(reader.end - start);
+    for (const FieldText &known : observation_fields[index]) {
+        const size_t size = known.text.size();
+        if (known.value < 0 || size >= left || std::memcmp(start, known.text.data(), size) != 0) continue;
+        const char after = start[size];
+        if (after == ',' || after == '}' || after == ' ' || after == '\n' || after == '\r' || after == '\t') {
+            reader.p = start + size;
+            return known.value;
+        }
+    }
+    const int32_t value = reader.value(spec);
+    FieldText &slot = observation_fields[index][observation_field_next[index]];
+    observation_field_next[index] ^= 1;
+    slot.text.assign(start, (size_t)(reader.p - start));
+    slot.value = value;
+    return value;
+}
+
 int32_t parse_observation(Json &reader, int32_t previous) {
     const VType &type = vtypes[(size_t)T.observation];
     std::vector<int32_t> items(type.fields.size(), -1);
@@ -2033,7 +2073,7 @@ int32_t parse_observation(Json &reader, int32_t previous) {
             if (sorted_guess < count && type.fields[sorted_guess].name == key) index = sorted_guess;
             else if (auto found = type.by_name.find(key); found != type.by_name.end()) index = (size_t)found->second;
             if (index == count) { PyErr_SetString(PyExc_ValueError, "Unknown fields in Observation"); reader.fail("unknown field"); }
-            items[index] = reader.value(type.fields[index].spec);
+            items[index] = observation_field(reader, index, type.fields[index].spec);
             sorted_guess = type.sorted_next[index];
         } while (reader.take(','));
         reader.expect('}');
