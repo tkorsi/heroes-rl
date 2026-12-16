@@ -4732,6 +4732,7 @@ struct WalkStep {
     int32_t root = -1;
     float numeric[4] = {0, 0, 0, 0}, offsets[2] = {0, 0};
     int64_t hx = 0, hy = 0, width = 0, height = 0;
+    int64_t level = 0;  // a coordinate's: the level of the moving hero, whose cells the head scores
     bool has_indices = false;
     std::vector<int64_t> indices;
     int selected = -1;
@@ -5302,14 +5303,15 @@ struct Walk {
                 WalkStep step;
                 step.name = "coordinate"; step.kind = 2; step.width = width; step.height = height;
                 step.root = features(semantics[(size_t)index]);
-                if (guard != nullptr) {
+                {
                     bool found = false;
                     for (int32_t hero : items_of(field(observation, T.o_heroes)))
                         if (field(hero, T.h_handle) == subject) {
                             const auto &position = items_of(field(hero, G.hero_position));
-                            step.hx = num(position[0]); step.hy = num(position[1]); found = true; break;
+                            if (guard != nullptr) { step.hx = num(position[0]); step.hy = num(position[1]); }
+                            step.level = num(position[2]); found = true; break;
                         }
-                    if (!found) { PyErr_SetString(PyExc_StopIteration, "the moving hero"); throw Fail(); }
+                    if (!found && guard != nullptr) { PyErr_SetString(PyExc_StopIteration, "the moving hero"); throw Fail(); }
                 }
                 const int64_t wanted = given >= 0 ? num(field(given, G.action_y)) * width + num(field(given, G.action_x)) : -1;
                 int64_t cell;
@@ -5795,7 +5797,7 @@ typedef void (*QueryFn)(void *, const float *, float *);
 typedef int (*LogitsFn)(void *, const float *, const int *, long, float *);
 typedef void (*QuantityFn)(void *, const float *, long, const float *, float *);
 typedef int (*CoordinateFn)(void *, const float *, long, const float *, const float *, long, float *);
-typedef long (*MapFn)(void *, const int *, const int *, const float *, const float *, const int *, long, long, long, float *);
+typedef long (*MapFn)(void *, const int *, const int *, const float *, const float *, const int *, long, long, long, long, float *);
 typedef void (*MapUseFn)(void *, int);
 typedef int (*CoordinateChosenFn)(void *, const float *, long, const float *, const float *, long, const unsigned char *, float *);
 
@@ -5814,20 +5816,27 @@ struct Ground {  // policy.ground of one tile tuple: terrain and road raised by 
     std::string content;
 };
 
-const Ground &ground_of(int32_t tiles, int64_t width, int64_t height) {
+// A map's cells list a level after the other and each level row by row (policy.cell_index).
+inline int64_t cell_of(const std::vector<int32_t> &position, int64_t width, int64_t height) {
+    return (num(position[2]) * height + num(position[1])) * width + num(position[0]);
+}
+
+const Ground &ground_of(int32_t tiles, int64_t width, int64_t height, int64_t levels = 1) {
     static std::unordered_map<int32_t, Ground> known;
-    static int64_t known_width = -1, known_height = -1;
+    static int64_t known_width = -1, known_height = -1, known_levels = -1;
     FRESH(known);
-    if (width != known_width || height != known_height) { known.clear(); known_width = width; known_height = height; }
+    if (width != known_width || height != known_height || levels != known_levels) {
+        known.clear(); known_width = width; known_height = height; known_levels = levels;
+    }
     auto found = known.find(tiles);
     if (found != known.end()) return found->second;
     if (known.size() >= 4096) known.clear();
     Ground made;
-    const int64_t count = width * height;
+    const int64_t count = width * height * levels;
     made.terrain.assign((size_t)count, 0); made.road.assign((size_t)count, 0); made.rows.assign((size_t)count * 5, 0.f);
     for (int32_t tile : items_of(tiles)) {
         const auto &position = items_of(field(tile, T.tile_position));
-        const int64_t index = num(position[1]) * width + num(position[0]);
+        const int64_t index = cell_of(position, width, height);
         if (index < 0 || index >= count) { PyErr_SetString(PyExc_IndexError, "tile outside the map"); throw Fail(); }
         made.terrain[(size_t)index] = (int)num(F(tile, "terrain")) + 1;
         made.road[(size_t)index] = (int)num(F(tile, "road")) + 1;
@@ -5886,10 +5895,10 @@ int64_t object_threat(int32_t item) {  // policy.object_entries: ObjectView.thre
 }
 
 // The objects a map shows, sorted by position, kind, subtype, owner, band and threat, as fn_map reads them (FastPolicy._encode_map)
-const Things &things_of(int32_t objects, int64_t width) {
-    static std::map<std::pair<int32_t, int64_t>, Things> known;
+const Things &things_of(int32_t objects, int64_t width, int64_t height) {
+    static std::map<std::tuple<int32_t, int64_t, int64_t>, Things> known;
     FRESH(known);
-    auto key = std::make_pair(objects, width);
+    auto key = std::make_tuple(objects, width, height);
     auto found = known.find(key);
     if (found != known.end()) return found->second;
     if (known.size() >= 4096) known.clear();
@@ -5907,7 +5916,8 @@ const Things &things_of(int32_t objects, int64_t width) {
     for (const Entry &entry : entries) {
         const auto &row = object_row(entry.kind, entry.subtype, entry.owner_value, entry.band, entry.threat);
         made.attributes.insert(made.attributes.end(), row.begin(), row.end());
-        made.indices.push_back((int)(std::get<1>(entry.position) * width + std::get<0>(entry.position)));
+        made.indices.push_back((int)((std::get<2>(entry.position) * height + std::get<1>(entry.position)) * width
+                                     + std::get<0>(entry.position)));
     }
     return known.emplace(key, std::move(made)).first->second;
 }
@@ -6057,6 +6067,7 @@ struct Recorder {
     int32_t map_index_of(int32_t observation) {
         const auto &size = items_of(field(observation, T.o_size));
         const int64_t w = num(size[0]), h = num(size[1]);
+        if (num(size[2]) != 1) { PyErr_SetString(PyExc_ValueError, "The recorder's maps read one map level"); throw Fail(); }
         const int32_t tiles = field(observation, T.o_tiles);
         const uint64_t ground_key = ((uint64_t)(uint32_t)field(observation, T.o_size) << 32) | (uint64_t)(uint32_t)tiles;
         int32_t token_number;
@@ -6092,7 +6103,7 @@ struct Recorder {
             const auto &position = items_of(F(town, "position"));
             part.flags[(size_t)(num(position[1]) * w + num(position[0])) * 5 + 4] += 1.f;
         }
-        const Things &things = things_of(field(observation, T.o_objects), w);
+        const Things &things = things_of(field(observation, T.o_objects), w, h);
         part.attributes = things.attributes;
         part.cells.assign(things.indices.begin(), things.indices.end());
         maps.push_back(std::move(part));
@@ -6619,13 +6630,17 @@ struct Scorer : Chooser {  // scores each step with fastnet and samples it as Co
                 }
             }
             const long root = slot(step.root);
-            if (marked ? fast.coordinate_chosen(fast.net, state, root, cells->data(), positions.data(), (long)count, mask.data(), all.data())
-                       : fast.coordinate(fast.net, state, root, cells->data(), positions.data(), (long)count, all.data())) {
+            if ((size_t)((step.level + 1) * count * 16) > cells->size() || step.level < 0) {
+                PyErr_SetString(PyExc_IndexError, "The moving hero's level is outside the map"); throw Fail();
+            }
+            const float *level_cells = cells->data() + (size_t)(step.level * count * 16);
+            if (marked ? fast.coordinate_chosen(fast.net, state, root, level_cells, positions.data(), (long)count, mask.data(), all.data())
+                       : fast.coordinate(fast.net, state, root, level_cells, positions.data(), (long)count, all.data())) {
                 PyErr_SetString(PyExc_MemoryError, "No memory for the coordinate head"); throw Fail();
             }
             if (marked && coordinate_check()) {
                 whole.resize((size_t)count);
-                if (fast.coordinate(fast.net, state, root, cells->data(), positions.data(), (long)count, whole.data())) {
+                if (fast.coordinate(fast.net, state, root, level_cells, positions.data(), (long)count, whole.data())) {
                     PyErr_SetString(PyExc_MemoryError, "No memory for the coordinate head"); throw Fail();
                 }
                 for (int64_t index : step.indices)
@@ -6714,7 +6729,7 @@ std::tuple<long, long, const std::vector<float> *> observation_features(SeatObje
     auto found = self->features->find(observation);
     if (found != self->features->end()) return found->second;
     const auto &size = items_of(field(observation, T.o_size));
-    const int64_t width = num(size[0]), height = num(size[1]);
+    const int64_t width = num(size[0]), height = num(size[1]), levels = num(size[2]);
     if (width > self->max_side || height > self->max_side) { PyErr_SetString(PyExc_ValueError, "Map exceeds declared model configuration"); throw Fail(); }
     std::vector<int32_t> key = {field(observation, T.o_size), field(observation, T.o_tiles), field(observation, T.o_objects), -1};
     for (int32_t hero : items_of(field(observation, T.o_heroes))) key.push_back(field(hero, G.hero_position));
@@ -6724,22 +6739,19 @@ std::tuple<long, long, const std::vector<float> *> observation_features(SeatObje
     if (map == self->maps->end()) {
         // The features memo holds pointers to these maps' cells: both are emptied together.
         if (self->maps->size() >= 64) { self->maps->clear(); self->features->clear(); }
-        const Ground &seen = ground_of(field(observation, T.o_tiles), width, height);
+        const Ground &seen = ground_of(field(observation, T.o_tiles), width, height, levels);
         std::vector<float> flags = seen.rows;
-        for (int32_t hero : items_of(field(observation, T.o_heroes))) {
-            const auto &position = items_of(field(hero, G.hero_position));
-            flags[(size_t)(num(position[1]) * width + num(position[0])) * 5 + 3] += 1.f;
-        }
-        for (int32_t town : items_of(field(observation, T.o_towns))) {
-            const auto &position = items_of(F(town, "position"));
-            flags[(size_t)(num(position[1]) * width + num(position[0])) * 5 + 4] += 1.f;
-        }
-        const Things &things = things_of(field(observation, T.o_objects), width);
+        for (int32_t hero : items_of(field(observation, T.o_heroes)))
+            flags[(size_t)cell_of(items_of(field(hero, G.hero_position)), width, height) * 5 + 3] += 1.f;
+        for (int32_t town : items_of(field(observation, T.o_towns)))
+            flags[(size_t)cell_of(items_of(F(town, "position")), width, height) * 5 + 4] += 1.f;
+        const Things &things = things_of(field(observation, T.o_objects), width, height);
         MapFeatures made;
-        made.cells.assign((size_t)(width * height * 16), 0.f);
+        made.cells.assign((size_t)(width * height * levels * 16), 0.f);
         self->fast->map_use(self->fast->net, (int)((Producer *)self->producer)->player);
         made.summary = self->fast->map(self->fast->net, seen.terrain.data(), seen.road.data(), flags.data(), things.attributes.data(),
-                                       things.indices.data(), (long)things.indices.size(), (long)width, (long)height, made.cells.data());
+                                       things.indices.data(), (long)things.indices.size(), (long)width, (long)height,
+                                       (long)levels, made.cells.data());
         if (made.summary < 0) { PyErr_SetString(PyExc_MemoryError, "The arena of tree encodings is full"); throw Fail(); }
         map = self->maps->emplace(key, std::move(made)).first;
     }

@@ -68,14 +68,15 @@ JsonNode ExplorerRL::tavernPanel(const CGTownInstance & town)
 	result["selected_detail"] = JsonNode();
 	result["gold_cost"].Integer() = GameConstants::HERO_GOLD_COST;
 	result["recruit_status"].String() = hireStatus(*callback, town, !offers.empty());
-	static const std::regex name("hero\\.core\\.[A-Za-z][A-Za-z0-9_]{0,63}\\.name");
+	static const std::regex name("hero\\.[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){0,3}\\.[A-Za-z0-9][A-Za-z0-9_]{0,63}\\.name");
 	for(const auto * hero : offers)
 	{
 		const auto nameID = hero->getNameTextID();
 		thread_local std::unordered_set<std::string> validNames;  // whether a name matches is a function of the name
 		const bool valid = validNames.count(nameID) || (std::regex_match(nameID, name) && validNames.insert(nameID).second);
-		if(!valid || hero->getIconIndex() < 0)
-			throw std::runtime_error("Unsupported scenario interaction: unsupported_interaction: tavern hero identity");
+		if(!valid || hero->getIconIndex() < 0)  // a static type's name and portrait index, for the diagnosis only
+			throw std::runtime_error("Unsupported scenario interaction: unsupported_interaction: tavern hero identity ("
+				+ nameID + ", portrait " + std::to_string(hero->getIconIndex()) + ")");
 		auto [handle, inserted] = contextState.tavernHandles.try_emplace(hero->getHeroTypeID().getNum());
 		if(inserted) handle->second = "hero-offer-" + std::to_string(contextState.tavernHandles.size() - 1);
 		JsonNode card;

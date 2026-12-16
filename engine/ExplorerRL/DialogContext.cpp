@@ -13,11 +13,25 @@ void ExplorerRL::showStructuredBlockingDialog(const MetaString & text, const std
 		CAdventureAI::showStructuredBlockingDialog(text, components, query, sound, selection, cancel, safeToAutoaccept);
 		return;
 	}
+	std::optional<explorer_rl::NormalizedDialog> read;
+	try
+	{
+		read = explorer_rl::normalizeDialog(text, components, selection, cancel);
+	}
+	catch(const std::exception &)
+	{
+		// With delegation, a dialog the interface cannot show is declined where it can be (VCMI's 0: "no", or
+		// "cancel" beside a selection) and otherwise answered with its first choice (a selection without cancel).
+		if(delegate(query, selection && !cancel ? 1 : 0, selection && !cancel ? "dialog-first-choice" : "dialog-declined"))
+			return;
+	}
 	try
 	{
 		// Normalize the delivered window, never the object's hidden reward or
 		// disposition. safeToAutoaccept never supplies a strategic answer.
-		auto normalized = explorer_rl::normalizeDialog(text, components, selection, cancel);
+		if(!read)
+			throw std::runtime_error("unsupported_interaction: adventure dialog text");
+		auto normalized = std::move(*read);
 		std::lock_guard lock(stateMutex);
 		if(query == QueryID(-1) || contextState.adventureDialog || contextState.ownHeroExchange
 			|| contextState.context != "map" || !contextState.executing

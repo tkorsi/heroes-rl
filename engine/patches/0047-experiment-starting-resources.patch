@@ -1,0 +1,24 @@
+diff --git a/client/CServerHandler.cpp b/client/CServerHandler.cpp
+--- a/client/CServerHandler.cpp
++++ b/client/CServerHandler.cpp
+@@ -168,6 +168,20 @@
+ 		state["total_tiles"].Integer() = std::distance(fog.begin(), fog.end());
+ 		logGlobal->info("Experiment initial visibility: player=%d team=%d visible_tiles=%d total_tiles=%d",
+ 			color.getNum(), player.team.getNum(), state["visible_tiles"].Integer(), state["total_tiles"].Integer());
++		// What the player starts with after the difficulty's resources and its starting bonus, as the game state
++		// has them before the first turn: the bonuses an experiment claims are read here, not from configuration.
++		std::string resources;
++		for(int index = 0; index < GameConstants::RESOURCE_QUANTITY; ++index)
++		{
++			const auto amount = player.resources[GameResID(index)];
++			state["resources"].Vector().emplace_back(static_cast<si64>(amount));
++			resources += (index ? "," : "") + std::to_string(amount);
++		}
++		const auto setting = options->playerInfos.find(color);
++		const int bonus = setting == options->playerInfos.end() ? -2 : static_cast<int>(setting->second.bonus);
++		state["starting_bonus"].Integer() = bonus;
++		logGlobal->info("Experiment starting resources: player=%d resources=%s starting_bonus=%d", color.getNum(),
++			resources, bonus);
+ 		metadata["players"].Vector().push_back(std::move(state));
+ 	}
+ 	const auto path = boost::filesystem::path(recordingDirectory) / "experiment-metadata.json";

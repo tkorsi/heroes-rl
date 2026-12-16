@@ -29185,3 +29185,239 @@ git-excluded), binaries from `vcmi/build/bin`, port at `~/Projects/Heroes-artifa
   level (two places), the guard keeps to the hero's level, and the policy's map encoder, coordinate head, `fast.py`
   and the native seat index tiles as y*width+x. A two-level game needs a level in the action, the contract's bounds,
   the engine's action reading and every index; this is the next change on the network side.
+
+**First complete L game, result** (seed 1002; read at 15:57). The client exited with status 0 at 15:54:02 after
+729.7 s of play (generation 2.0 s): "Red player won. Ending game." The last request was Red's battle action, and
+the recorder marked that application as the "game_end" boundary, so the game ended by its own rules in a battle on
+day 320 (319 end-turn requests per color). Template `vcmi:Golems Aplenty` (attempt 1 drew a template of the
+port); Red Necropolis underground, Blue Castle on the surface; five towns on the map, none of the port's three new
+factions in this one. Both decision streams: Red 47,505 requests, Blue 31,808, neutral 2,141 (battle actions of
+neutral stacks and queries). As JSON the trace is 38.4 MB; the same requests as raw bytes are 1.73 MB, 0.50 MB
+after zlib. The registered criteria all hold for this game. It is one game: no rate follows from it.
+
+*Where the time went* (Nullkiller2's own "PERFORMANCE" lines): Red's turns took 524 s (median 1.5 s, slowest
+7.9 s), Blue's 201 s (median 0.6 s), together 725 of the 730 s. Of that, Nullkiller2's state update (its
+pathfinding, danger and object analysis, 4,370 calls) took 571 s, 78 percent of the game. 687 battle AI
+openings. 1,017 error lines are Nullkiller2's own plan failures ("Unable to complete chain", 522), not engine
+errors. The machine: M4 Max, 12 performance and 4 efficiency cores, 128 GB; the game averaged 2.2 cores.
+Arithmetic, not a measurement: 1,000 games an hour on 16 cores allows 58 core-seconds per game; this one used
+about 1,600.
+
+## 2026-12-16 — Target A baseline: parallel short run, registered (before the run)
+
+*Question.* How many verified natural Nullkiller2-against-Nullkiller2 King games an hour does the unchanged path
+complete on this machine with several games at once, end to end (fresh map, play, trace), and where does the
+time go inside a game?
+
+*Run.* `tools/perf/hota_game_local.py` (local) with 6 workers and a 2,400 s window, seeds from 2001, each game on
+its own fresh map; the binaries and port as for the first game; the replay recorder on. A game still running at
+the window's end is stopped and reported as a cutoff. Once, about ten minutes in, macOS `sample` records one
+game's client for 15 s. Other load on the machine (the user's applications) is noted, not controlled.
+
+*Counting.* A game counts when it ended naturally (exit 0, the outcome line) and the worker's lines show the
+port with 12 factions, difficulty 4 with cheats off, and for both colors Nullkiller2 with open map 0 and
+BattleAI; the map has two levels. Reported separately: counted games in the window per hour; a steady-state
+estimate (workers times 3,600 over the mean game time); cutoffs; failures; generation time; templates. This is a
+short-run estimate, not an hour-long measurement.
+
+**Correction** (written at 16:14). My first checkpoint message to the user said "15:45"; it was sent at about 15:37
+by the clock. The time was not read from the clock; all later times are.
+
+## 2026-12-16 — Baseline under way; profile of one game; two levels on the network path; the plugin's gaps
+
+*Profile* (macOS `sample`, 15 s of baseline game seed 2007 at 16:07:56, about day 100). The client process had
+16 task-arena workers besides its own threads and was busy for about 1.3 cores on average. Busy samples by the
+innermost known caller: VCMI's pathfinder as Nullkiller2 runs it (`CPathfinder::calculatePaths`) 37 percent,
+BattleAI's `BattleEvaluator` 18, Nullkiller2's `PriorityEvaluator` 14, its hero chain calculation 8, object
+clustering 4, army manager 3, the game server (`CGameHandler`) 3, the replay recorder 0.3. By library: VCMI's
+core 52 percent, Nullkiller2 24, memory allocation 10, C++ type checks (`dynamic_cast`) 6, BattleAI 2. The
+recorder is not where the time goes; the AI's search is, and with 16 workers per game many games at once
+contend for the same cores.
+
+*A failure in stock Nullkiller2.* Baseline game seed 2008 ended with SIGSEGV on day 117 after 63 s (exit -11).
+The crash report: `HeroPtr::operator<` in `HeroManager::getHeroRoleOrDefault`, called from
+`CaptureObjectsBehavior::getVisitGoals` inside a TBB `parallel_for`. `AIGateway::heroGotLevel` answers a
+level-up asynchronously and calls `HeroManager::update()`, which clears and refills the role map while the
+turn's parallel decomposition reads it. A race in the stock AI, counted as a failure, not as a game.
+
+*Runner check corrected.* The runner cut every log line to its last 400 characters, which removed the port's own
+entry from the active-mods line, so its first records say port=False. The worker logs of those games show 62
+mods with `hota@1.8.5` and 12 factions. The runner now keeps that line whole and re-checks each game from
+its whole log when it summarizes.
+
+*Prepared, not yet built or measured* (no build while the baseline runs, which would rewrite libraries the
+running games have loaded):
+- Patch 0045 (`lib/AsyncRunner.h`): `VCMI_EXPERIMENT_THREADS` caps a game's task arena, never below the
+  four workers VCMI requires. Without the variable nothing changes.
+- Patch 0046 (Nullkiller2 `HeroManager`): `update()` builds the role map aside and swaps it in under an
+  exclusive lock; readers take a shared lock. Without the race the roles read are the same.
+
+*Two levels on the network path* (implemented; unit-tested locally; no game yet). The contract accepts one or
+two levels (`MAX_LEVELS`); arrival is checked against the hero's own level. A destination keeps x and y on
+the level the moving hero stands on, as the guard already assumed; another level is reached through gates,
+so the action form and every one-level record stay as they were. Each map encoder (torch, `fastnet.c`, the
+native seat) runs both levels through the same layers, lists cells level after level (`cell_index`:
+(z * height + y) * width + x, which is y * width + x on one level), averages the levels' summaries and scores
+a destination on the moving hero's level's cells. The training recorder and the learner refuse two levels
+explicitly (their map plans convolve one level). The plugin captures both levels, writes z for tiles and
+objects, accepts one or two levels and resolves a destination on the hero's level. Local tests
+(`tests/test_levels_local.py`, git-excluded): surface and underground tiles, objects and heroes at the
+same x and y stay in their own cells in every encoder; each level's cells equal those of a one-level map of
+it; fastnet equals torch on one and two levels. The native seat compiles; it is not yet tested on two
+levels.
+
+*The plugin's gaps for full mechanics.* The player plugin (ExplorerRL) reports a game as failed on adventure
+interactions it has no interface for. The legacy small map avoided them by its design. A full random L map has
+them: a monolith's exit choice ("teleport"), external dwellings ("dwelling recruitment"), map markets,
+universities and taverns, hill forts, shipyards, the thieves guild, artifact assembly, spell targets,
+commander level-ups, and informational notices whose text it does not know (new HotA objects). Target B
+needs either these interactions in the policy's interface or a stated delegate per kind. Battles are played
+by BattleAI for the policy's seats, which is delegated control; it is never learned tactics.
+
+*Weights for B.* The newest checkpoints are curriculum stage stand2-6, update 2240, arms SGa
+(`65d8fabad709fae1...`) and SGb (`80e0fa4c422a95db...`). They were trained on the one-level small map against
+the built-in opponent and in self-play, with stack sizes, seat-relative mirroring and the guard's reorders-2
+and useful-windows rules. A local runner (`tools/perf/hota_neural_local.py`, git-excluded) plays them
+against each other on fresh L maps through the pipeline's match path, with the port in the engine's profile.
+
+## 2026-12-16 — Target B: delegated answers and a first probe game, registered (written at 16:25, before any run)
+
+*What a full L map asks of the policy's seats that their interface has no action for.* With the expanded interface
+(`adventure-capabilities-v1`, which the stand2-6 checkpoints use) the plugin fails the game on: a teleporter's
+exit (every subterranean gate and monolith asks one), external dwellings, map markets, universities and taverns, a
+commander's level-up, shipyards, hill forts, the thieves guild, the puzzle map, adventure dialogs whose text it
+cannot normalize and informational notices it cannot read. The legacy small map had none of them.
+
+*Implemented (not yet built or run):* `EXPLORER_RL_DELEGATION=native-rules-v1` (`Engine.delegation`, off by
+default; training and the existing evaluations keep failing on these as before). With it, the plugin answers:
+- a teleporter: -1, the engine's own random exit, as VCMI's own client answers when the hero's path does not
+  continue through the teleporter (`HeroMovementController::showTeleportDialog`). A policy's route never does:
+  it is adjacent steps on one level. In the original game a monolith's exit is not chosen either.
+- dwelling, market, university, tavern: closed without recruiting, trading or buying (reply 0);
+- commander level-up: the first offered skill (commanders are off in the standard rules);
+- shipyard, hill fort, thieves guild, puzzle map, world map, quest log: left unanswered (they have no query);
+- an adventure dialog it cannot normalize: declined (VCMI's 0, "no", or "cancel" beside a selection), or its
+  first choice when the selection has no cancel;
+- an informational notice it cannot read: not shown to the policy (an observation gap, no control).
+Each delegated answer is one engine log line, "Experiment delegated: player=P day=D rule=R", with no native
+text or object in it; the runner counts them by seat and rule. They are delegated control, reported as such,
+never the policy's play. Battles of both seats are BattleAI's (delegated tactics, never learned).
+
+*Probe (local, offline; within the user's authorization for target B checks).* One game, seed 5001, fresh
+108x108 map with two levels from `vcmimapgen` with the port loaded, random template and factions. Red plays
+stand2-6/SGa update 2240 (weights SHA-256 `65d8fabad709fae1...`), Blue SGb update 2240 (`80e0fa4c422a95db...`),
+both frozen, native seats, guard reorders-2 + useful-windows, stack sizes and seat-relative views as trained,
+difficulty 4 for the record (it gives neither seat bonuses: both are the policy's), equipment the game's own,
+day limit off, a wall limit of 1,800 s of play. Nothing is trained or kept for training.
+
+*Question and criteria.* Does a neural against neural game run on a full L map with the port, and what stops it?
+Reported: status and reason as the environment gives them, the first failure if any, game days, decisions per
+seat, wall seconds, processor seconds of the seats (with inference) and of the engine, delegated answers per seat
+and rule, the effective difficulty, active mods and factions from the engine's own lines. A game counts for
+target B only with a natural end verified like target A's; a wall cutoff or a failure counts for nothing.
+
+## 2026-12-16 — Target A baseline, result (written at 16:38)
+
+*What ran.* `tools/perf/hota_game_local.py` (local), 6 workers, a 2,400 s window from 15:57:51 to 16:37:51,
+seeds 2001-2018, one fresh map per game, replay recorder on, 16 task-arena workers per game (VCMI's default
+here), the user's own applications running beside it (load average 21-30, 19 percent system time while sampled
+at 16:18). Its own summary first said that no game passed the checks: the port check read a log line it had cut
+to its last 400 characters. Re-checked from each game's whole log (`--summary`, same window):
+
+| measure | value |
+|---|---|
+| games started in the window | 18 |
+| verified natural outcomes completed in the window | 10 (Red won 7, Red lost 3) |
+| cut off at the window's end | 6 (after 408, 726, 729, 820, 1,249 and 1,280 s of play) |
+| failed | 2, both SIGSEGV in stock Nullkiller2 (seeds 2008 on day 117, 2002 on day 699) |
+| verified natural games per hour in the window | 15.0 |
+| mean wall time of the counted games | 712 s (185 to 1,116 s; days 152 to 651) |
+| upper bound from that mean, 6 workers | 30.3 per hour |
+| map generation, mean of 18 | 1.95 s |
+
+Every counted game passed every registered check: the port with its 12 factions active, difficulty 4 with cheats
+off, both colors led by Nullkiller2 with BattleAI and open map 0, two levels. Starting resources were not yet read
+from the game state (patch 0047 is not built); they are checked from the next run on. Templates: 15 different ones,
+2 of them HotA's own. The port's new towns were in play: Bulwark, Cove and Factory owned a town at the start in 6
+of the 18 games.
+
+*What it supports.* This is a short-run estimate, not an hour-long measurement: 15 verified games per hour counted
+in the window (a lower bound: six games were running at its end) and at most about 30 from the counted games' mean
+wall time (an upper bound: the long games are the ones the window cut off). Target A asks for 1,000.
+
+*The two crashes* are the same data race in stock Nullkiller2 (`HeroManager` role map; the crash report of seed
+2002 matches seed 2008's frame for frame). Patch 0046 removes it without changing what the AI reads.
+
+## 2026-12-16 — Target A: thread cap with more games at once, registered (written at 16:39, before the run)
+
+*Question.* Each game starts 16 task-arena workers; six games at once kept the load average near 29 with 19
+percent system time. With each game's arena capped at 4 workers (patch 0045, `VCMI_EXPERIMENT_THREADS=4`, the
+minimum VCMI's blocking waits need) and 10 games at once, are more verified natural games completed per hour?
+
+*Run.* The same runner and counting rules as the baseline, a 2,400 s window, seeds from 3001, `--threads 4
+--workers 10 --compress` (each finished game's replay log is compressed with zstd after the game, exactly, and
+its time recorded). Engine changes since the baseline, all in this build: patch 0045 (the cap, only with the
+variable set), 0046 (Nullkiller2's role map under a lock; the same roles are read, the race is gone), 0047 (each
+player's starting resources and bonus as the game state has them, now checked against the King table).
+
+*Reported:* verified natural games per hour in the window (lower bound), the upper bound from the counted games'
+mean wall time, cutoffs, failures and crashes, generation time, compression time and sizes, templates, and the load
+average and processor use at one sample during the window. Compared with the baseline's 15.0 (lower) and 30.3
+(upper) per hour. Confounded on purpose: thread count and games at once change together; the build also removes
+the crash. The machine is shared with the user's own applications, as in the baseline.
+
+## 2026-12-16 — Target B: first probe games, results (written at 16:47)
+
+The build of 16:39 (patches 0045-0047, the two-level plugin with delegation) passed `prepare_vcmi.py --check`.
+Each attempt is seed 5001 (the same map: template `vcmi:2SM4d(2)`, Red Necropolis, Blue Dungeon, 4,320
+objects), SGa against SGb update 2240, delegation `native-rules-v1`, wall limit 1,800 s (600 s for the third).
+
+| attempt (runner start, clock) | play | how it ended |
+|---|---|---|
+| 1 (16:39:51) | 1.6 s, day 8 | failed: "tavern hero identity" in Red's town tavern |
+| 2 (16:41:08) | 1.2 s, day 8 | the same failure after widening the scope of hero names |
+| 3 (map at 16:41:44) | 1.3 s, day 8 | the same, now naming it: `hero.hota.cove.03illor.name` (portrait 167) |
+| 4 (16:42:15) | 124.6 s, day 1,693 | truncated: Blue reached the limit of 327,680 decisions; no natural end |
+
+*Cause of attempts 1-3.* The plugin's tavern and its hero-experience notice, and the contract's
+`HeroRecruitChoice`, accepted only the base game's hero names (`hero.core.<name>.name`). The port's heroes have
+their mod's scope and identifiers that may begin with digits. All three now accept
+`hero.<scope>.<identifier>.name` with up to four scope parts and an identifier of letters, digits and underscores:
+still a hero type's static name, never its army, skills or history. Nothing else in the network reads it.
+
+*Attempt 4, from the engine's own log.* Both colors "will be lead by ExplorerRL"; effective difficulty 4, cheats
+off; 62 mods with `hota@1.8.5` and 12 factions; each player started with 15 wood, 7 mercury, 15 ore, 7 sulfur,
+7 crystal, 7 gems and 10,000 gold (the King table for computer players) and starting bonus 0 (artifact). Decisions:
+Red 279,209, Blue 327,680. BattleAI was opened 66 times for the seats' battles: all battles were BattleAI's.
+Delegated answers: Red 20 notices not shown and 1 tavern closed, Blue 55 notices not shown; no teleporter,
+dwelling or market was asked. (The runner first counted 152: it read each line twice, from the log and from the
+copy in the standard output. Corrected to count the log file alone.) Processor time: the seats with inference
+65.5 s, the engine 62.3 s, for 124.6 s of play.
+
+*What it supports.* The whole path runs on a full L map with the port and both levels: 1,693 game days in
+124.6 s of play, about 13.6 days and 4,870 decisions per second for one game on about one core. These are
+adventure-only preliminary rates, not completed games. No game ended naturally: weights trained only on the
+36x36 one-level map did not defeat each other in 1,693 days. Completed neural games per hour: none measured.
+
+*A regression found and fixed before commit.* The full test suite failed one local test: Python and native
+seats under the guard's tour rule differed in one value by one unit in the last place (0.12227763981 against
+0.12227764726, decision 3). At commit 71bb4e0 (a detached scratch worktree, removed afterwards) both seats gave
+0.12227764726. The Python seat had changed: the one-level map went through the map network as a batch of
+levels, a different memory layout of the same numbers, which rounded differently. One level now takes exactly
+the earlier expression; the parity test and the two-level tests pass.
+
+## 2026-12-16 — Target B: do any games end naturally? Registered (written at 16:47, before the run)
+
+*Question.* With the same weights, do neural games on fresh full L maps end naturally when the decision limit no
+longer cuts them off, and after how many days? Three games, seeds 5002-5004 (fresh maps, random templates and
+factions), one at a time, each with a wall limit of 900 s of play and a decision limit of 10,000,000 per seat (the
+day limit stays off). Everything else as attempt 4. It runs beside the target A comparison, as one more process
+(about one core) on the shared machine; that comparison's entry says so.
+
+*Reported:* per game the status and reason, day reached, decisions per seat, wall and processor seconds, delegated
+answers per seat and rule, BattleAI openings, the template and factions; a natural end is verified as for target
+A (outcome line, port and factions, difficulty, both seats ExplorerRL with BattleAI, two levels). Cut-off games
+count for nothing toward B; their days per hour are reported as adventure-only rates.
+
+*Addendum to the target A thread-cap registration (same time, before either run):* the three neural games above
+run beside it, one at a time; its measured rate therefore has one more busy process than the baseline had.

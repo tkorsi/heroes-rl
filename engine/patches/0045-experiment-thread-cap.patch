@@ -1,0 +1,14 @@
+diff --git a/lib/AsyncRunner.h b/lib/AsyncRunner.h
+--- a/lib/AsyncRunner.h
++++ b/lib/AsyncRunner.h
+@@ -31,6 +31,10 @@
+ 		// To work around this problem, request TBB to create few extra threads when running on CPU with low max concurrency
+ 		// Issue confirmed to happen (but likely not limited to) on iPhone 12 Pro (2+4 cores) and on virtual systems with 2 cores
+ 		int cores = tbb::this_task_arena::max_concurrency();
++		// Experiments that run many games side by side (VCMI_EXPERIMENT_THREADS) cap each game's workers there,
++		// never below the minimum the blocking waits above need.
++		if(const char * cap = std::getenv("VCMI_EXPERIMENT_THREADS"); cap && *cap)
++			cores = std::min(cores, std::max(1, std::atoi(cap)));
+ 		int requiredWorkersCount = 4;
+ 		return std::max(cores, requiredWorkersCount);
+ 	}

@@ -122,6 +122,11 @@ def _tuple(value, member_type, name):
         raise ValueError(f"{name} must be an immutable tuple of {member_type.__name__}")
 
 
+# A map has a surface and at most one underground level (the original game's format). Positions are (x, y, z)
+# everywhere; a movement destination names x and y on the level its hero stands on (``Action``).
+MAX_LEVELS = 2
+
+
 def _position(value):
     if type(value) is not tuple or len(value) != 3:
         raise ValueError("Position must be an immutable (x, y, z)")
@@ -184,7 +189,7 @@ class Context:
 class Action:
     kind: str
     subject: str | None = None
-    x: int | None = None
+    x: int | None = None  # move_to: a tile of the level its hero stands on (the map's only level, or one of two)
     y: int | None = None
     schema: str = ACTION_SCHEMA
     panel: str | None = None
@@ -392,7 +397,9 @@ class RecruitmentPanel:
             raise ValueError("Recruitment requires the typed upper-army destination")
 
 
-_HERO_NAME_TEXT_ID = re.compile(r"hero\.core\.[A-Za-z][A-Za-z0-9_]{0,63}\.name")
+# A hero type's static name, "hero.<mod scope>.<identifier>.name": the base game's scope is "core", a mod's is its
+# own (the HotA port's are like "hero.hota.cove.03illor.name"). It names a type, never a hero's army or history.
+_HERO_NAME_TEXT_ID = re.compile(r"hero\.[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){0,3}\.[A-Za-z0-9][A-Za-z0-9_]{0,63}\.name")
 HERO_RECRUIT_STATUSES = ("allowed", "no_gold", "total_limit", "map_limit", "visitor_present", "no_offer")
 
 
@@ -407,7 +414,7 @@ class HeroRecruitChoice:
         _text(self.ref)
         _integer(self.portrait, high=2**31 - 1)
         if type(self.name_text_id) is not str or _HERO_NAME_TEXT_ID.fullmatch(self.name_text_id) is None:
-            raise ValueError("Expected a static core hero name text ID")
+            raise ValueError("Expected a static hero name text ID")
 
 
 @dataclass(frozen=True)
@@ -1295,8 +1302,8 @@ class Observation:
 
     def __post_init__(self):
         _position(self.size)
-        if any(n <= 0 for n in self.size) or self.size[2] != 1:
-            raise ValueError("First contextual interface requires one map level")
+        if any(n <= 0 for n in self.size) or self.size[2] > MAX_LEVELS:
+            raise ValueError("The contextual interface reads one or two map levels")
         # Most observations carry the very tile tuple of the one before. Its
         # checks passed then and depend on nothing but the tuple and the size.
         checked = self.tiles is _CHECKED_TILES[0] and self.size == _CHECKED_TILES[1]
@@ -1467,7 +1474,7 @@ class Offers:
         if type(self.context) is not Context:
             raise ValueError("Offers require a typed context")
         _position(self.size)
-        if any(n <= 0 for n in self.size) or self.size[2] != 1:
+        if any(n <= 0 for n in self.size) or self.size[2] > MAX_LEVELS:
             raise ValueError("Invalid offer map bounds")
         for refs in (self.hero_refs, self.town_refs):
             _tuple(refs, str, "subject references")
@@ -2844,7 +2851,7 @@ class PlayerHistory:
             if result.position is not None:
                 if any(p >= n for p, n in zip(result.position, self.decision.observation.size)):
                     raise ValueError("Movement result outside public map bounds")
-                actual = result.position[:2] == (action.x, action.y)
+                actual = result.position == (action.x, action.y, before.position[2])
                 if result.destination_reached is not actual:
                     raise ValueError("Destination flag must reflect actual position")
             elif result.destination_reached is not None:

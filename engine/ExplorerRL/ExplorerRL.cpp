@@ -226,6 +226,12 @@ void ExplorerRL::readInterfaceProfile()
 		townEconomy = heroRecruitment || armyTransfer || name == "adventure-town-v1";
 		contextual = townEconomy || name == "adventure-windows-v1";
 	}
+	if(const char * rules = std::getenv("EXPLORER_RL_DELEGATION"); rules && *rules)
+	{
+		if(std::string(rules) != "native-rules-v1" || !contextual)
+			throw std::runtime_error("Unsupported ExplorerRL delegation");
+		delegation = true;
+	}
 	if(const char * information = std::getenv("EXPLORER_RL_ARMY_INFORMATION"); information && *information)
 	{
 		if(!expandedInterface || std::string(information) != explorer_rl::ContextualEvidence::OWN_ARMY_INFORMATION)
@@ -1585,8 +1591,32 @@ void ExplorerRL::enqueueDecision(QueryID query, JsonNode payload)
 	changed.notify_all();
 }
 
+bool ExplorerRL::delegate(QueryID query, int reply, const char * rule)
+{
+	if(!delegation)
+		return false;
+	// The rule is the answer, so the line names it; no native text, object or hidden payload goes into it.
+	logGlobal->info("Experiment delegated: player=%d day=%d rule=%s", playerID.getNum(), callback->getDate(Date::DAY), rule);
+	if(query != QueryID(-1))
+	{
+		std::lock_guard lock(stateMutex);
+		decisions.push_back(Decision{query, JsonNode(), reply});
+	}
+	changed.notify_all();
+	return true;
+}
+
 void ExplorerRL::handleDecision(Decision decision)
 {
+	if(decision.automatic)
+	{
+		const bool accepted = executeRequest([this, reply = *decision.automatic, query = decision.query] {
+			callback->selectionMade(reply, query);
+		}, false);
+		if(!accepted && !ended())
+			throw std::runtime_error("Engine rejected a delegated answer");
+		return;
+	}
 	auto request = message("decision");
 	for(const auto & [key, value] : decision.payload.Struct())
 		request[key] = value;
@@ -1729,12 +1759,34 @@ void ExplorerRL::showGarrisonDialog(const CArmedInstance * army, const CGHeroIns
 	enqueueDecision(query, std::move(payload));
 }
 
-void ExplorerRL::commanderGotLevel(const CCommanderInstance *, std::vector<ui32>, QueryID) { unsupported("commander level-up"); }
-void ExplorerRL::showTeleportDialog(const CGHeroInstance *, TeleportChannelID, TTeleportExitsList, bool, QueryID) { unsupported("teleport"); }
-void ExplorerRL::showRecruitmentDialog(const CGDwelling *, const CArmedInstance *, int, QueryID) { unsupported("dwelling recruitment"); }
-void ExplorerRL::showMarketWindow(const IMarket *, const CGHeroInstance *, QueryID) { unsupported("market"); }
-void ExplorerRL::showUniversityWindow(const IMarket *, const CGHeroInstance *, QueryID) { unsupported("university"); }
-void ExplorerRL::showTavernWindow(const CGObjectInstance *, const CGHeroInstance *, QueryID) { unsupported("tavern"); }
+// With delegation (native-rules-v1) these windows get the fixed answers below. A teleporter's exit is the engine's
+// choice (-1), as VCMI's own client answers for a hero whose path does not continue through it
+// (HeroMovementController::showTeleportDialog): a policy's route never does, being adjacent steps on one level.
+// The other windows close without a purchase, trade or recruitment; a commander takes its first offered skill.
+void ExplorerRL::commanderGotLevel(const CCommanderInstance *, std::vector<ui32>, QueryID query)
+{
+	if(!delegate(query, 0, "commander-first-skill")) unsupported("commander level-up");
+}
+void ExplorerRL::showTeleportDialog(const CGHeroInstance *, TeleportChannelID, TTeleportExitsList, bool, QueryID query)
+{
+	if(!delegate(query, -1, "teleport-engine-exit")) unsupported("teleport");
+}
+void ExplorerRL::showRecruitmentDialog(const CGDwelling *, const CArmedInstance *, int, QueryID query)
+{
+	if(!delegate(query, 0, "dwelling-closed")) unsupported("dwelling recruitment");
+}
+void ExplorerRL::showMarketWindow(const IMarket *, const CGHeroInstance *, QueryID query)
+{
+	if(!delegate(query, 0, "market-closed")) unsupported("market");
+}
+void ExplorerRL::showUniversityWindow(const IMarket *, const CGHeroInstance *, QueryID query)
+{
+	if(!delegate(query, 0, "university-closed")) unsupported("university");
+}
+void ExplorerRL::showTavernWindow(const CGObjectInstance *, const CGHeroInstance *, QueryID query)
+{
+	if(!delegate(query, 0, "tavern-closed")) unsupported("tavern");
+}
 
 void ExplorerRL::packApplied()
 {

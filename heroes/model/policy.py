@@ -607,6 +607,12 @@ def object_entries(objects):
     return tuple((obj.position, obj.kind, obj.subtype, obj.owner, obj.quantity or 0, obj.threat or 0) for obj in objects)
 
 
+def cell_index(position, width, height):
+    """The cell of ``position`` (x, y, z) in a map's cells, which list a level after the other and each level row by
+    row: on a map of one level, ``y * width + x``."""
+    return (position[2] * height + position[1]) * width + position[0]
+
+
 _GROUNDS = {}  # id of a tile tuple -> (the tuple, the map's size, terrain, road, rows, their bytes), the latest few
 _OBJECT_ROWS = {}  # (kind, subtype, owner, band, threat) -> the 67 attributes of such an object
 # A neutral stack's size band is written into the subtype's bits 16 to 24, which no object's subtype reaches
@@ -641,8 +647,8 @@ def ground(tiles, size):
     known = _GROUNDS.get(id(tiles))
     if known is not None and known[0] is tiles and known[1] == size:
         return known
-    width, height, _ = size
-    count = width * height
+    width, height, levels = size
+    count = width * height * levels
     before = None
     made = c.tiles_made_from(tiles)
     if made is not None:
@@ -653,13 +659,13 @@ def ground(tiles, size):
         terrain, road, rows = before[2].copy(), before[3].copy(), before[4].copy()
         for place in made[1]:
             tile = tiles[place]  # at the position of the tile it replaced
-            index = tile.position[1] * width + tile.position[0]
+            index = cell_index(tile.position, width, height)
             terrain[index], road[index] = tile.terrain + 1, tile.road + 1
             rows[index, 0], rows[index, 1], rows[index, 2] = 1.0, float(tile.blocked), float(tile.visitable)
     else:
         numbers, flags = [0] * (2 * count), [0.0] * (5 * count)
         for tile in tiles:
-            index = tile.position[1] * width + tile.position[0]
+            index = cell_index(tile.position, width, height)
             numbers[index], numbers[count + index] = tile.terrain + 1, tile.road + 1
             flags[5 * index:5 * index + 3] = (1.0, float(tile.blocked), float(tile.visitable))
         both = np.array(numbers, dtype=np.int32)
@@ -1073,16 +1079,16 @@ class ContextualActorCritic(nn.Module):
         is the very same, the objects' grid while the objects are the same.
         They are the tensors a recomputation would give.
         """
-        width, height, _ = observation.size
+        width, height, levels = observation.size
         if width > self.config.max_map_side or height > self.config.max_map_side:
             raise ValueError("Map exceeds declared model configuration")
         tiles = observation.tiles
         ground = None if memo is None else memo.get("ground")
         if ground is None or ground[0] is not tiles or ground[1] != observation.size:
-            terrain, road = [0] * (width * height), [0] * (width * height)
+            terrain, road = [0] * (width * height * levels), [0] * (width * height * levels)
             base = [[0.] * 5 for _ in terrain]
             for tile in tiles:
-                index = tile.position[1] * width + tile.position[0]
+                index = cell_index(tile.position, width, height)
                 terrain[index], road[index] = tile.terrain + 1, tile.road + 1
                 base[index][:3] = (1., float(tile.blocked), float(tile.visitable))
             ground = (tiles, observation.size, self.terrain(self._long(terrain)), self.road(self._long(road)), base)
@@ -1090,25 +1096,29 @@ class ContextualActorCritic(nn.Module):
                 memo["ground"] = ground  # holds the tuple, so "the very same" means what it says
         flags = [row[:] for row in ground[4]]
         for hero in observation.heroes:
-            flags[hero.position[1] * width + hero.position[0]][3] += 1.
+            flags[cell_index(hero.position, width, height)][3] += 1.
         for town in observation.towns:
-            flags[town.position[1] * width + town.position[0]][4] += 1.
+            flags[cell_index(town.position, width, height)][4] += 1.
         described = (observation.size, object_entries(observation.objects))
         things = None if memo is None else memo.get("things")
         if things is None or things[0] != described:
             objects = sorted(described[1])  # by position, kind, subtype, owner, band, threat
-            object_grid = self.byte.weight.new_zeros(width * height, 16)
+            object_grid = self.byte.weight.new_zeros(width * height * levels, 16)
             if objects:
                 # Static content IDs are categorical bit patterns, not scalar ranks.
                 attributes = [object_row(*entry[1:]) for entry in objects]
-                indices = self._long([entry[0][1] * width + entry[0][0] for entry in objects])
+                indices = self._long([cell_index(entry[0], width, height) for entry in objects])
                 object_grid = object_grid.index_add(0, indices, self.object_encoder(self._float(attributes)))
             things = (described, object_grid)
             if memo is not None:
                 memo["things"] = things
         grid = torch.cat((ground[2], ground[3], things[1], self._float(flags)), -1)
-        cells = self.map_cnn(grid.reshape(height, width, 33).permute(2, 0, 1).unsqueeze(0))
-        return self.map_global(cells)[0], cells[0].permute(1, 2, 0).reshape(-1, 16)
+        if levels == 1:  # exactly as before levels: another layout of the same numbers can round differently
+            cells = self.map_cnn(grid.reshape(height, width, 33).permute(2, 0, 1).unsqueeze(0))
+            return self.map_global(cells)[0], cells[0].permute(1, 2, 0).reshape(-1, 16)
+        # Each level is one item of a batch through the same layers; the summary is the mean of the levels' own.
+        cells = self.map_cnn(grid.reshape(levels, height, width, 33).permute(0, 3, 1, 2))
+        return self.map_global(cells).mean(0), cells.permute(0, 2, 3, 1).reshape(-1, 16)
 
     def _encode_observation(self, observation, cache):
         memo = cache.get(_LEAF_MEMO)
@@ -1313,6 +1323,13 @@ class ContextualDistribution:
                                       "numeric": numeric, "offsets": offsets}
         return logits + offsets
 
+    def _level_cells(self, subject, width, height):
+        """The cells a destination of ``subject`` is chosen among: those of the level the hero stands on."""
+        if len(self.cells) == width * height:
+            return self.cells
+        level = next(hero.position for hero in self.observation.heroes if hero.handle == subject)[2]
+        return self.cells[level * width * height:(level + 1) * width * height]
+
     def _coordinate_positions(self, subject, width, height):
         hx = hy = 0
         if self.guard is not None:  # guarded policies see coordinates relative to the moving hero
@@ -1327,7 +1344,8 @@ class ContextualDistribution:
         if self.recording is not None:
             self.recording.pending = {"kind": "coordinate", "root": len(self.recording.trees) - 1,
                                       "positions": positions, "indices": None}
-        return self.model.coordinate(torch.cat((state, target, self.cells, positions), -1)).squeeze(-1)
+        return self.model.coordinate(torch.cat((state, target, self._level_cells(subject, width, height), positions),
+                                               -1)).squeeze(-1)
 
     def _coordinate_subset(self, logits, coordinates):
         indices = torch.tensor(coordinates, dtype=torch.long, device=logits.device)
