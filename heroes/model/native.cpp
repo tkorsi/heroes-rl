@@ -96,6 +96,7 @@ struct Plan {
 // Elements never move as the stores grow (a deque): code may hold a node or a value, or iterate its items, while
 // new nodes and values are made.
 std::deque<Node> nodes;
+uint64_t node_generation = 0;  // advanced whenever the nodes are emptied (clear_nodes): memos naming nodes check it
 std::unordered_map<std::string, int32_t> texts;
 std::unordered_map<uint64_t, int32_t> numbers;
 // Ids by the hash of their content, open addressing; the content itself is compared by the caller's test.
@@ -193,7 +194,17 @@ int32_t text_node(const char *bytes, Py_ssize_t size) {
     return index;
 }
 
-int32_t text_node(const char *ascii) { return text_node(ascii, (Py_ssize_t)strlen(ascii)); }
+int32_t text_node(const char *ascii) {  // the node of a C string: cached by its address, the hit checked by its text
+    struct Entry { const char *address; int32_t node; uint64_t generation; };
+    static Entry cache[512];
+    Entry &entry = cache[((uintptr_t)ascii >> 3) & 511];
+    if (entry.address == ascii && entry.generation == node_generation && entry.node >= 0
+        && std::strcmp(nodes[(size_t)entry.node].text.c_str(), ascii) == 0)
+        return entry.node;
+    const int32_t made = text_node(ascii, (Py_ssize_t)strlen(ascii));
+    entry = Entry{ascii, made, node_generation};
+    return made;
+}
 
 int32_t text_node(PyObject *unicode) {
     Py_ssize_t size;
@@ -221,28 +232,37 @@ uint64_t interior_hash(Kind kind, int32_t tag, const int32_t *children, size_t c
     return hash_ints(((uint64_t)kind * 0x9E3779B97F4A7C15ULL) ^ (uint32_t)tag ^ ((uint64_t)count << 40), children, count);
 }
 
-int32_t interior_node(Kind kind, int32_t tag, const std::vector<int32_t> &children) {
-    const uint64_t hash = interior_hash(kind, tag, children.data(), children.size());
+int32_t interior_node(Kind kind, int32_t tag, const int32_t *children, size_t count) {
+    const uint64_t hash = interior_hash(kind, tag, children, count);
     const int32_t known = interior.find(hash, [&](int32_t id) {
         const Node &item = nodes[(size_t)id];
-        return item.kind == kind && item.tag == tag && item.children == children;
+        return item.kind == kind && item.tag == tag && item.children.size() == count
+               && std::equal(children, children + count, item.children.begin());
     });
     if (known >= 0) return known;
     if (!interior.rehash) interior.rehash = [](int32_t id) { const Node &item = nodes[(size_t)id]; return interior_hash(item.kind, item.tag, item.children.data(), item.children.size()); };
     Node node;
     node.kind = kind;
     node.tag = tag;
-    node.children = children;
+    node.children.assign(children, children + count);
     node.exact = true;
-    for (int32_t child : children) node.exact = node.exact && nodes[(size_t)child].exact;
+    for (size_t i = 0; i < count; i++) node.exact = node.exact && nodes[(size_t)children[i]].exact;
     const int32_t index = (int32_t)nodes.size();
     nodes.push_back(std::move(node));
     interior.insert(hash, index);
     return index;
 }
 
-int32_t node(const char *tag, std::vector<int32_t> children = {}) { return interior_node(NODE, text_node(tag), children); }
-int32_t node(int32_t tag, std::vector<int32_t> children = {}) { return interior_node(NODE, tag, children); }
+int32_t interior_node(Kind kind, int32_t tag, const std::vector<int32_t> &children) {
+    return interior_node(kind, tag, children.data(), children.size());
+}
+// A node's children as a braced list need no vector (std::initializer_list is preferred for them); a vector is read.
+int32_t node(const char *tag, std::initializer_list<int32_t> children = {}) {
+    return interior_node(NODE, text_node(tag), children.begin(), children.size());
+}
+int32_t node(const char *tag, const std::vector<int32_t> &children) { return interior_node(NODE, text_node(tag), children.data(), children.size()); }
+int32_t node(int32_t tag, std::initializer_list<int32_t> children = {}) { return interior_node(NODE, tag, children.begin(), children.size()); }
+int32_t node(int32_t tag, const std::vector<int32_t> &children) { return interior_node(NODE, tag, children.data(), children.size()); }
 
 
 void float_repr(double value, std::string &out) {
@@ -768,6 +788,7 @@ void clear_nodes() {  // every node, and every memo that names nodes (plans hold
     plans.clear();
     for (Node &item : nodes) Py_XDECREF(item.python);
     nodes.clear();
+    node_generation++;
     texts.clear();
     numbers.clear();
     interior.clear();
@@ -917,6 +938,9 @@ struct VType {
     PyObject *python = nullptr;   // the dataclass
     std::vector<VField> fields;
     std::unordered_map<std::string, int32_t> by_name;
+    // The fields in the byte order of their names: the first, and the one after each (fields.size() after the last).
+    size_t sorted_first = 0;
+    std::vector<size_t> sorted_next;
 };
 
 std::deque<Val> vals;
@@ -958,10 +982,14 @@ int32_t string_id(const char *bytes, size_t size) {  // no allocation for a stri
     return index;
 }
 
+uint64_t val_hash_parts(VKind kind, int32_t type, int64_t number, int32_t string, const int32_t *items, size_t count) {
+    uint64_t h = ((uint64_t)kind * 0x9E3779B97F4A7C15ULL) ^ ((uint64_t)(uint32_t)type << 8) ^ ((uint64_t)(uint32_t)string << 24);
+    h = (h ^ (uint64_t)number) * 0x100000001b3ULL;
+    return hash_ints(h ^ ((uint64_t)count << 48), items, count);
+}
+
 uint64_t val_hash(const Val &value) {
-    uint64_t h = ((uint64_t)value.kind * 0x9E3779B97F4A7C15ULL) ^ ((uint64_t)(uint32_t)value.type << 8) ^ ((uint64_t)(uint32_t)value.string << 24);
-    h = (h ^ (uint64_t)value.number) * 0x100000001b3ULL;
-    return hash_ints(h ^ ((uint64_t)value.items.size() << 48), value.items.data(), value.items.size());
+    return val_hash_parts(value.kind, value.type, value.number, value.string, value.items.data(), value.items.size());
 }
 
 int32_t intern_val(Val &&value) {
@@ -985,6 +1013,27 @@ int32_t v_scalar(VKind kind, int64_t number, int32_t string = -1) {
     value.number = number;
     value.string = string;
     return intern_val(std::move(value));
+}
+
+// The value of a record or tuple given by a span of its items (no number, no string): found without a vector, made
+// with one when new, as intern_val makes it.
+int32_t v_items_span(VKind kind, int32_t type, const int32_t *items, size_t count) {
+    const uint64_t hash = val_hash_parts(kind, type, 0, -1, items, count);
+    const int32_t known = val_index.find(hash, [&](int32_t id) {
+        const Val &item = vals[(size_t)id];
+        return item.kind == kind && item.type == type && item.number == 0 && item.string == -1 && item.items.size() == count
+               && std::equal(items, items + count, item.items.begin());
+    });
+    if (known >= 0) return known;
+    if (!val_index.rehash) val_index.rehash = [](int32_t id) { return val_hash(vals[(size_t)id]); };
+    const int32_t index = (int32_t)vals.size();
+    Val value;
+    value.kind = kind;
+    value.type = type;
+    value.items.assign(items, items + count);
+    vals.push_back(std::move(value));
+    val_index.insert(hash, index);
+    return index;
 }
 
 int32_t v_items(VKind kind, int32_t type, std::vector<int32_t> items) {
@@ -1289,21 +1338,28 @@ struct Json {  // a strict JSON reader over one message, decoding by the contrac
         int32_t checked = -1;  // the typed rows the check mode names beside their JSON
         expect('{');
         if (!take('}')) {
-            size_t guess = 0;  // fields usually come in the schema's order
+            // Fields come in the byte order of their names (the engine's sorted objects) or in the schema's (Python):
+            // the next one in each order is tried before a search.
+            size_t sorted_guess = type.sorted_first, guess = 0;
+            const size_t count = type.fields.size();
             do {
                 const std::string &key = string();
                 if (typed_window && (key == "armies" || key == "armies_number")) {
-                    guess = typed_window_member(*this, key, items, checked);
+                    const size_t read = typed_window_member(*this, key, items, checked);
+                    guess = read + 1;
+                    sorted_guess = type.sorted_next[read];
                     continue;
                 }
-                size_t index = type.fields.size();
-                if (guess < type.fields.size() && type.fields[guess].name == key) index = guess;
-                else for (size_t i = 0; i < type.fields.size(); i++) if (type.fields[i].name == key) { index = i; break; }
-                if (index == type.fields.size()) {
+                size_t index = count;
+                if (sorted_guess < count && type.fields[sorted_guess].name == key) index = sorted_guess;
+                else if (guess < count && type.fields[guess].name == key) index = guess;
+                else for (size_t i = 0; i < count; i++) if (type.fields[i].name == key) { index = i; break; }
+                if (index == count) {
                     PyErr_Format(PyExc_ValueError, "Unknown fields in %s", type.name.c_str());
                     fail("unknown field");
                 }
                 guess = index + 1;
+                sorted_guess = type.sorted_next[index];
                 expect(':');
                 items[index] = value(type.fields[index].spec);
             } while (take(','));
@@ -1449,6 +1505,12 @@ PyObject *py_configure_values(PyObject *, PyObject *args) {
                 type.by_name[field.name] = (int32_t)type.fields.size();
                 type.fields.push_back(field);
             }
+            std::vector<size_t> order(type.fields.size());
+            for (size_t k = 0; k < order.size(); k++) order[k] = k;
+            std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return type.fields[a].name < type.fields[b].name; });
+            type.sorted_first = order.empty() ? 0 : order[0];
+            type.sorted_next.assign(type.fields.size(), type.fields.size());
+            for (size_t k = 0; k + 1 < order.size(); k++) type.sorted_next[order[k]] = order[k + 1];
         }
         for (Py_ssize_t i = 0; i < PyList_GET_SIZE(type_list); i++) {
             PyObject *fields = PyTuple_GET_ITEM(PyList_GET_ITEM(type_list, i), 2);
@@ -1911,7 +1973,7 @@ int32_t typed_window_rows(int64_t number) {
 }
 
 // A window's "armies" or "armies_number" while a typed source is given (Json::record): the member read after its
-// key, and the guess for the next key's field. "armies" names a list or holds the rows' JSON; "armies_number" names
+// key; answers the field it read (armies). "armies" names a list or holds the rows' JSON; "armies_number" names
 // the list the check mode compares with that JSON (typed_window_check).
 size_t typed_window_member(Json &reader, const std::string &key, std::vector<int32_t> &items, int32_t &checked) {
     const bool number_key = key == "armies_number";
@@ -1921,7 +1983,7 @@ size_t typed_window_member(Json &reader, const std::string &key, std::vector<int
     if (number_key) checked = typed_window_rows(reader.integer());
     else if (named) items[(size_t)T.w_armies] = typed_window_rows(reader.integer());
     else items[(size_t)T.w_armies] = reader.value(vtypes[(size_t)T.window].fields[(size_t)T.w_armies].spec);
-    return (size_t)T.w_armies + 1;
+    return (size_t)T.w_armies;
 }
 
 void typed_window_check(const std::vector<int32_t> &items, int32_t checked) {
@@ -1945,6 +2007,8 @@ int32_t parse_observation(Json &reader, int32_t previous) {
         own_index = own->second;
     }
     int32_t checked = -1;  // the typed own armies the check mode names beside their JSON
+    size_t sorted_guess = type.sorted_first;  // the engine writes the fields in the byte order of their names
+    const size_t count = type.fields.size();
     reader.expect('{');
     if (!reader.take('}')) {
         do {
@@ -1955,6 +2019,7 @@ int32_t parse_observation(Json &reader, int32_t previous) {
                 if (key == "own_armies_number" || (reader.p < reader.end && *reader.p >= '0' && *reader.p <= '9')) {
                     const int32_t typed = typed_own_armies(reader.integer());
                     if (key == "own_armies") items[(size_t)own_index] = typed; else checked = typed;
+                    sorted_guess = type.sorted_next[(size_t)own_index];
                     continue;
                 }
             }
@@ -1964,9 +2029,12 @@ int32_t parse_observation(Json &reader, int32_t previous) {
                 if (!reader.take(']')) { do changes.push_back(reader.record(T.tile)); while (reader.take(',')); reader.expect(']'); }
                 continue;
             }
-            auto found = type.by_name.find(key);
-            if (found == type.by_name.end()) { PyErr_SetString(PyExc_ValueError, "Unknown fields in Observation"); reader.fail("unknown field"); }
-            items[(size_t)found->second] = reader.value(type.fields[(size_t)found->second].spec);
+            size_t index = count;
+            if (sorted_guess < count && type.fields[sorted_guess].name == key) index = sorted_guess;
+            else if (auto found = type.by_name.find(key); found != type.by_name.end()) index = (size_t)found->second;
+            if (index == count) { PyErr_SetString(PyExc_ValueError, "Unknown fields in Observation"); reader.fail("unknown field"); }
+            items[index] = reader.value(type.fields[index].spec);
+            sorted_guess = type.sorted_next[index];
         } while (reader.take(','));
         reader.expect('}');
     }
@@ -2704,7 +2772,23 @@ int32_t first_slot(int32_t armies, int32_t ref, int32_t *army_out) {  // contrac
     return -1;
 }
 
-int32_t varmy_slot(int32_t observation, int32_t ref, bool receiving) {  // policy._describe_army_slot
+int32_t varmy_slot_made(int32_t observation, int32_t ref, bool receiving);
+int32_t varmy_slot(int32_t observation, int32_t ref, bool receiving) {  // policy._describe_army_slot, remembered
+    // Its answer depends on the values alone, which never change, and names nodes: emptied with either store.
+    static std::unordered_map<uint64_t, int32_t> known;
+    static uint64_t nodes_seen = ~0ULL;
+    FRESH(known);
+    if (nodes_seen != node_generation) { known.clear(); nodes_seen = node_generation; }
+    const uint64_t key = ((uint64_t)(uint32_t)observation << 32) | ((uint64_t)(uint32_t)ref << 1) | (receiving ? 1u : 0u);
+    auto found = known.find(key);
+    if (found != known.end()) return found->second;
+    const int32_t made = varmy_slot_made(observation, ref, receiving);
+    if (known.size() > 65536) known.clear();
+    known.emplace(key, made);
+    return made;
+}
+
+int32_t varmy_slot_made(int32_t observation, int32_t ref, bool receiving) {
     const int32_t window = observation >= 0 ? field(observation, T.o_window) : v_none;
     int32_t army = -1, slot = -1;
     if (V(window).kind == V_RECORD && V(field(window, T.w_armies)).kind != V_NONE) {
@@ -3254,7 +3338,23 @@ struct LayoutHash { size_t operator()(const std::vector<int64_t> &v) const {
     for (int64_t x : v) h = (h ^ (uint64_t)x) * 0x100000001b3ULL;
     return (size_t)mix64(h);
 } };
-typedef std::unordered_set<std::vector<int64_t>, LayoutHash> Layouts;
+// A layout's hash as a sum of a term for each position and its value: swapping two positions' values changes it by
+// their four terms. Only a filter: a hash met is followed by the set's own lookup of the layout.
+inline uint64_t layout_term(size_t position, int64_t value) {
+    return mix64((uint64_t)value * 0x9E3779B97F4A7C15ULL + (uint64_t)position * 0xC2B2AE3D27D4EB4FULL + 0x165667B19E3779F9ULL);
+}
+inline uint64_t layout_sum(const std::vector<int64_t> &flat) {
+    uint64_t sum = 0;
+    for (size_t i = 0; i < flat.size(); i++) sum += layout_term(i, flat[i]);
+    return sum;
+}
+struct Layouts {  // the layouts seen, and the sums of their terms
+    std::unordered_set<std::vector<int64_t>, LayoutHash> all;
+    std::unordered_set<uint64_t> sums;
+    void insert(const std::vector<int64_t> &flat) { if (all.insert(flat).second) sums.insert(layout_sum(flat)); }
+    void clear() { all.clear(); sums.clear(); }
+    size_t count(const std::vector<int64_t> &flat) const { return all.count(flat); }
+};
 
 struct LayoutRows {  // a layout and where each row's slots start in it
     std::vector<int64_t> flat;
@@ -3313,9 +3413,17 @@ void blocked_swaps(int32_t offers, const LayoutRows &layout, const Layouts &seen
             }
         PyErr_SetString(PyExc_KeyError, "layout subject"); throw Fail();
     };
+    const std::vector<int64_t> &flat = layout.flat;
+    const uint64_t sum = layout_sum(flat);
     for (const SwapKey &key : swap_keys(armies)) {
         const size_t x = place(key.left, key.a), y = place(key.right, key.b);
-        swapped = layout.flat;
+        if (x != y) {  // the sum of the swapped layout's terms, from the four that change
+            const uint64_t moved = sum - layout_term(x, flat[x]) - layout_term(y, flat[y]) - layout_term(x + 1, flat[x + 1])
+                                   - layout_term(y + 1, flat[y + 1]) + layout_term(x, flat[y]) + layout_term(y, flat[x])
+                                   + layout_term(x + 1, flat[y + 1]) + layout_term(y + 1, flat[x + 1]);
+            if (!seen.sums.count(moved)) continue;  // no seen layout has this sum: not one of them
+        }
+        swapped = flat;
         std::swap(swapped[x], swapped[y]);
         std::swap(swapped[x + 1], swapped[y + 1]);
         if (seen.count(swapped)) out.push_back(key);
@@ -4211,11 +4319,11 @@ void prepare_actions() {
 
 int32_t make_action(const ActionSpec &spec, int32_t schema) {
     prepare_actions();
-    std::vector<int32_t> items(AFI.size);
+    int32_t items[9];  // AFI.size, checked to be 9
     items[(size_t)AFI.kind] = spec.kind; items[(size_t)AFI.subject] = spec.subject; items[(size_t)AFI.x] = spec.x; items[(size_t)AFI.y] = spec.y;
     items[(size_t)AFI.schema] = schema; items[(size_t)AFI.panel] = spec.panel; items[(size_t)AFI.selection] = spec.selection;
     items[(size_t)AFI.count] = spec.count; items[(size_t)AFI.destination] = spec.destination;
-    return v_items(V_RECORD, T.action, std::move(items));
+    return v_items_span(V_RECORD, T.action, items, 9);
 }
 
 int32_t step_action(const TourKey &step, int32_t schema) {  // guard._tour_action
@@ -4253,6 +4361,37 @@ int64_t operation_maximum(Arrangement kind, const SlotPlace &origin, const SlotP
 
 struct Pair { int32_t source, destination; int64_t maximum; };
 
+// What operation_maximum and swap_maximum read of an army and of a slot, read once for a list of armies.
+struct ArmyFacts { int32_t army, subject; bool joining, allied, locked, nonempty_required; int nonempty; };
+struct SlotFacts { int32_t ref; size_t army; int64_t count; int32_t creature; bool no_creature; };
+
+int64_t swap_maximum_of(const ArmyFacts &from, const SlotFacts &source, const ArmyFacts &to, const SlotFacts &destination) {
+    const bool crossing = from.subject != to.subject;  // swap_maximum, on the facts
+    const int64_t source_count = source.count, destination_count = destination.count;
+    if (source_count && (from.allied || (crossing && from.locked))) return 0;
+    if (destination_count && (to.allied || (crossing && to.locked))) return 0;
+    if (!source_count && !destination_count) return 0;
+    if (crossing && from.nonempty_required && source_count && !destination_count && from.nonempty == 1) return 0;
+    if (crossing && to.nonempty_required && destination_count && !source_count && to.nonempty == 1) return 0;
+    return 1;
+}
+
+int64_t operation_maximum_of(Arrangement kind, const ArmyFacts &from, const SlotFacts &source, const ArmyFacts &to,
+                             const SlotFacts &destination) {  // operation_maximum, on the facts
+    if (kind == A_SWAP) return swap_maximum_of(from, source, to, destination);
+    if (kind == A_SPLIT && from.joining) return 0;
+    const bool crossing = from.subject != to.subject;
+    if (from.allied || (crossing && from.locked)) return 0;
+    const int64_t source_count = source.count, destination_count = destination.count;
+    if (kind == A_NONE || !source_count) return 0;
+    if (!destination.no_creature && destination.creature != source.creature) return 0;
+    if (source_count + destination_count > 2147483647LL) return 0;
+    const int64_t reserve = crossing && from.nonempty_required && from.nonempty == 1;
+    const int64_t maximum = source_count - reserve;
+    if (kind == A_MERGE) return destination_count != 0 && maximum == source_count;
+    return maximum;
+}
+
 // contract.army_operation_choices. The list lives until the table is emptied, which only a later question about
 // other armies can do: a caller that asks nothing of other armies meanwhile may read it in place.
 const std::vector<Pair> &operation_choices(int32_t armies, const std::string &kind_text) {
@@ -4268,10 +4407,26 @@ const std::vector<Pair> &operation_choices(int32_t armies, const std::string &ki
     std::vector<Pair> out;
     static std::vector<ListedSlot> slots;  // reused
     listed_slots(armies, slots);
-    for (const ListedSlot &source : slots)
-        for (const ListedSlot &destination : slots) {
+    // Each listed slot's first place and its army read once; every pair is rated on them (operation_maximum_of).
+    static std::vector<ArmyFacts> army_facts;
+    static std::vector<SlotFacts> facts;
+    army_facts.clear();
+    facts.clear();
+    for (const ListedSlot &listed : slots) {
+        const int32_t army = listed.first.army, slot = listed.first.slot;
+        size_t index = 0;
+        while (index < army_facts.size() && army_facts[index].army != army) index++;
+        if (index == army_facts.size())
+            army_facts.push_back(ArmyFacts{army, field(army, G.army_subject), str_is(field(army, G.army_role), "joining_neutral"),
+                                           allied_role(army), locked_role(army),
+                                           V(field(army, G.army_requires_nonempty)).number != 0, nonempty_slots(army)});
+        const int32_t creature = field(slot, G.slot_creature);
+        facts.push_back(SlotFacts{listed.ref, index, num(field(slot, G.slot_count)), creature, none(creature)});
+    }
+    for (const SlotFacts &source : facts)
+        for (const SlotFacts &destination : facts) {
             if (source.ref == destination.ref) continue;
-            const int64_t maximum = operation_maximum(kind, source.first, destination.first);
+            const int64_t maximum = operation_maximum_of(kind, army_facts[source.army], source, army_facts[destination.army], destination);
             if (maximum > 0) out.push_back(Pair{source.ref, destination.ref, maximum});
         }
     return known.emplace(key, std::move(out)).first->second;
@@ -5757,6 +5912,9 @@ struct Recorder {
     // maps
     int64_t width = 0, height = 0;
     std::unordered_map<std::string, int32_t> tokens;  // ground content -> its number
+    // The token of the ground of a size and tiles value (values never change in a game, and decide the ground): the
+    // content of that ground is hashed and looked up in tokens only the first time.
+    std::unordered_map<uint64_t, int32_t> token_of_tiles;
     std::map<std::vector<int64_t>, int32_t> map_index;
     std::unordered_map<int32_t, int32_t> map_of_observation;  // map_of by observation value: values never change in a game
     std::vector<MapPart> maps;
@@ -5857,10 +6015,18 @@ struct Recorder {
     int32_t map_index_of(int32_t observation) {
         const auto &size = items_of(field(observation, T.o_size));
         const int64_t w = num(size[0]), h = num(size[1]);
-        const Ground &seen = ground_of(field(observation, T.o_tiles), w, h);
-        auto token = tokens.find(seen.content);
-        if (token == tokens.end()) token = tokens.emplace(seen.content, (int32_t)tokens.size()).first;
-        std::vector<int64_t> key = {field(observation, T.o_size), token->second, -1};
+        const int32_t tiles = field(observation, T.o_tiles);
+        const uint64_t ground_key = ((uint64_t)(uint32_t)field(observation, T.o_size) << 32) | (uint64_t)(uint32_t)tiles;
+        int32_t token_number;
+        if (auto known = token_of_tiles.find(ground_key); known != token_of_tiles.end()) token_number = known->second;
+        else {
+            const Ground &ground = ground_of(tiles, w, h);
+            auto token = tokens.find(ground.content);
+            if (token == tokens.end()) token = tokens.emplace(ground.content, (int32_t)tokens.size()).first;
+            token_number = token->second;
+            token_of_tiles.emplace(ground_key, token_number);
+        }
+        std::vector<int64_t> key = {field(observation, T.o_size), token_number, -1};
         for (int32_t hero : items_of(field(observation, T.o_heroes))) key.push_back(field(hero, G.hero_position));
         key.push_back(-2);
         for (int32_t town : items_of(field(observation, T.o_towns))) key.push_back(F(town, "position"));
@@ -5871,6 +6037,7 @@ struct Recorder {
         if (found != map_index.end()) return found->second;
         if (maps.empty()) { width = w; height = h; }
         else if (w != width || h != height) { PyErr_SetString(PyExc_ValueError, "The maps of one game must have one size"); throw Fail(); }
+        const Ground &seen = ground_of(tiles, w, h);
         MapPart part;
         part.terrain.assign(seen.terrain.begin(), seen.terrain.end());
         part.road.assign(seen.road.begin(), seen.road.end());

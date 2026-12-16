@@ -27956,3 +27956,19 @@ ninth comparison, as the eighth with new labels (`s300h-*`, `w300h-*`): base, `t
 of 300 games each per line, 24 slots. Expected: 2 to 5% fewer processor seconds a game than `t18` on the standing
 line and 1 to 3% on the walk line. *Anything else* (a different digest, a failed test) stops the step until
 explained.
+
+*Gates of `t19` (04:14:20 to 04:18:33 EET, alone, runtime `v16`, TBB's allocator loaded in each of the 22 games, as
+the single-game tool now reports):* 22 of 22 known digests: the ten reference games typed, the same ten in the
+check mode (no check failed) and 53283 and 56943 with `HEROES_TYPED_ROWS=0`.
+
+*Alone A/B of `t17b`, `t18` and `t19` (04:18:40 to 04:22:38 EET, four alternating rounds, TBB's allocator loaded in
+all 24 games, load average 2.4 at the start and 2.7 at the end from the user's own processes):* 53313 took 8.75 to
+8.81 s with `t17b` (mean 8.780), 8.34 to 8.35 s with `t18` (8.342) and 7.97 to 8.02 s with `t19` (7.997); 56880
+took 9.98 to 10.00 s (9.985), 9.74 to 9.82 s (9.787) and 9.51 to 9.65 s (9.570). `t19` against `t18`: 0.959 and
+0.978, every run of `t19` below every run of `t18`. Both registered bars (2% and 1%) are met, so the comparison
+follows. All 24 games gave their known digests. *The check of the alone measure:* `t18` against `t17b` is 0.950 and
+0.980 alone with TBB, 0.939 and 0.972 alone with the system's allocator, and 0.966 and 0.988 in the eighth
+comparison. The allocator explains about two fifths of the gap on the standing line and half on the walk line; the
+rest belongs to the load of 24 slots, not measured apart. Scaled by the same ratios (0.68 and 0.60), `t19`'s alone
+savings predict about 2.8% and 1.3% in the comparison, inside the registered 2 to 5% and 1 to 3%. With TBB loaded,
+53313 takes 22% less processor time alone than with the system's allocator (8.34 s against 10.73 s with `t18`).
