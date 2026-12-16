@@ -30035,3 +30035,52 @@ apart. It runs on one verified game (serial run P, seed 4007: 89 days, 20,567 in
 Criteria: the replay still verifies with the check on; the report gives per seat the checked commands, the
 commands whose exact arguments the interface offers ("validated executable labels"), each other verdict, and the
 unchecked types, apart from type coverage.
+
+## 2026-12-16 — Saved-map P/Q comparison: all starts resolved; P stays by the registered rule (written at 20:48)
+
+*What ran.* 20:05:07-20:45:11, arms P (parallel AI loops) and Q (`--serial-ai`, patch 0047) at once on copies of
+the twelve saved maps (seeds 4101-4112, `vcmi-hota/maps/saved-4101`), same seeds in the same order, 5 games at a
+time per arm, 4 threads per game, window 2,400 s, recording on (`--compress`); build of 19:22 (0047, 0048).
+
+*Starts (copy-only check, 20:45-20:47, after both arms ended).* `hota_start_pairs_local.py` replayed only the
+first two records of each game, from copies: every map pair byte-identical; each arm's own records reproduce its
+own recorded init and start states (24 of 24); B's unchanged StartInfo against A's recorded states fails at init in
+the `game_state` part for 11 pairs and passes for 4106 (same start second); with only the start-time field
+replaced by A's value, none of B's recorded start inputs differs from A's, and the replay reproduces A's complete
+recorded init state, start packets (count and chain) and start state (12 of 12). So the two arms' complete start
+states differ only through `StartInfo::startTime`; all twelve pairs are resolved (one raw, eleven by the
+normalized timestamp). Reports: `vcmi-hota/runs/saved-cmp-start-pairs-20261216-b` (a first pass without the
+arms' self-controls is kept beside it).
+
+*Per arm.* No failures, crashes or "failed to lock actors" warnings in any of the 24 games.
+
+| arm | started | verified natural | cut off | proc. s per verified game | mean days per verified game | RSS max |
+|---|---|---|---|---|---|---|
+| P | 12 | 9 | 3 | 886 | 390 | 4,363 MB |
+| Q | 12 | 8 | 4 | 897 | 482 | 2,437 MB |
+
+*Per map (registered metric: processor seconds at red's turn start on the largest tenth day both games reached).*
+Q/P: 4101 0.911, 4102 0.813, 4103 0.844, 4104 0.878, 4105 0.706, 4106 0.631, 4107 1.034, 4108 1.012,
+4109 0.718, 4110 0.796, 4111 1.322, 4112 0.890; median 0.861, Q cheaper on 9 of 12 maps; summed over the same
+days 0.874. Games on one map diverge after the identical start (Nullkiller2 is not deterministic), so game
+lengths differ widely (4106: P ended on day 211, Q was cut off on day 953; 4104: P cut off on day 1,612).
+
+*Decision by the rule registered at 20:05.* Adopt Q only if the median ratio is at most 0.95, Q has no failures,
+and Q's verified share is no lower. The first two hold; the third does not (8 of 12 against 9 of 12, one game,
+with cut-offs from long games in both arms). P stays the configuration. The processor-time result is recorded as
+evidence for a later, separately registered decision on the hourly metric itself; it is not adopted here.
+
+## 2026-12-16 — Build with 0049-0051 and the label check; shortcut checks started (written at 20:49)
+
+*Built* 20:47:55-20:48:25 (`ninja`, 195 steps, no errors; only warnings that predate these changes), after
+`prepare_vcmi.py --check` and with no game or replay running. New: patches 0049 and 0050 (exact shortcuts, off
+unless `VCMI_EXPERIMENT_FAST_PATHS` is set), 0051 (fixed start time, off unless set) and `vcmireplay --labels`.
+
+*Started at 20:50 (all on this build).* (1) The label check registered at 20:37, on serial run P seed 4007.
+(2) Check (c) of the 19:47 registration: plain replays of three games recorded on the 19:22 build (saved-map
+P 4102 and Q 4101, serial run Q 4005); the label check is a fourth such replay. (3) Check (a): verify-mode games
+(`--fast-paths verify`) on the saved maps, a parallel arm and a serial arm at once, 4 games each, seeds 4101-4108,
+4 threads per game, window 1,800 s, recording on, and `--start-time 1797400000` in both arms, so the two arms'
+raw starts must also be equal per map (the first check of 0051). Criteria as registered at 19:47: zero mismatches
+over at least four natural ends and 1,000 game days, every game verified as before plus the shortcuts active.
+Check (b), the speed comparison, follows on its own after (a).
