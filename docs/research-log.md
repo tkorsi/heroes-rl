@@ -29929,3 +29929,21 @@ same computation. (b) Speed: the same build with the switch on against off, same
 measure and threshold as in the serial comparison (median ratio at most 0.95). (c) With the switch off the build runs
 the stock code; replays of games recorded before the build must still verify. Order: the replays and the deciding
 serial comparison first, on the current build, then the build, then (a) and (b).
+
+## 2026-12-16 — Serial loops on fresh maps: exploratory result (written at 19:54)
+
+*What ran.* 19:24:08-19:54:10, arms P (stock parallel loops) and Q (`--serial-ai`, patch 0047) at once, five games
+each, four threads per game, system allocator, King, both arms seeds from 4001 in order, water requested, replay
+recorder on (patch 0048 in both), window 1,800 s. Two clients per arm sampled twice (entry above).
+
+| arm | started | verified natural | cut off | failures, crashes | processor s per game day (all games) | per verified game | days per verified game |
+|---|---|---|---|---|---|---|---|
+| P | 11 | 6 | 5 | 0, 0 | 3.387 | 1,170 s | 333.2 |
+| Q | 10 | 5 | 5 | 0, 0 | 3.058 | 998 s | 276.2 |
+
+Exploratory only, as the user noted: of the ten seeds both arms played, three had the same map content (4002, 4008,
+4010); the others were different maps, so the arms did not play the same games. Q's figure is 9.7% lower, a hint
+and no decision. Other observations: Nullkiller2 logged "failed to lock actors" in none of the 21 games (with four
+threads the parallel arm did not hit that contention either); Q's wall time per game equals its processor time (one
+core per game); the largest resident set was 2,696 MB (Q) and 1,920 MB (P). Every counted game had water on one
+level; no dry map. The repeated replays of these eleven games and the deciding comparison on saved maps follow.
