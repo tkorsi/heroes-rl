@@ -1,0 +1,115 @@
+--- a/clientapp/EntryPoint.cpp
++++ b/clientapp/EntryPoint.cpp
+@@ -68,6 +68,9 @@
+ static std::condition_variable headlessShutdownSignal;
+ static std::optional<int> headlessExitCode;
+ static std::optional<std::string> criticalInitializationError;
++// Set by heroesPrepareLibrary: the start-up up to the end of the library's loading ran in this process, or in the
++// process it was copied from, before this game's main.
++static bool libraryPrepared = false;
+ 
+ static void init()
+ {
+@@ -86,6 +89,49 @@
+ 	// Debug code to load all maps on start
+ 	//ClientCommandManager commandController;
+ 	//commandController.processCommand("translate maps", false);
++}
++
++/// The start-up main runs up to the end of the library's loading, run once in a process whose copies then play one
++/// game each (heroes_vcmi_prepare in engine/NativeSession/HostEntry.cpp). It is given the arguments main is given
++/// for a game and reads only the program's path and --logLocation; the filesystem, the settings and the library
++/// are started as main starts them, the library on a thread of its own. A main called later in this process or in
++/// a copy of it skips these steps. Returns 0 once the library is loaded.
++int heroesPrepareLibrary(int argc, char * argv[])
++{
++	if(LIBRARY)
++		return libraryPrepared ? 0 : 1;
++	boost::filesystem::current_path(boost::filesystem::system_complete(argv[0]).parent_path());
++	boost::filesystem::path logPath = VCMIDirs::get().userLogsPath() / "VCMI_Client_log.txt";
++	for(int i = 1; i + 1 < argc; ++i)
++		if(std::string(argv[i]) == "--logLocation")
++			logPath = std::string(argv[i + 1]) + "/VCMI_Client_log.txt";
++	setThreadNameLoggingOnly("MainGUI");
++	CBasicLogConfigurator logConfigurator(logPath, nullptr);
++	logConfigurator.configureDefault();
++	logGlobal->info("Preparing the library of '%s' for the games of this process", GameConstants::VCMI_VERSION);
++	try
++	{
++		LIBRARY = new GameLibrary;
++		LIBRARY->initializeFilesystem(false);
++	}
++	catch (const DataLoadingException & e)
++	{
++		logGlobal->error("The library's preparation failed: %s", e.what());
++		logConfigurator.deconfigure();
++		return 1;
++	}
++	logConfigurator.configure();
++	std::thread loading([]()
++	{
++		setThreadName("initialize");
++		init();
++	});
++	loading.join();
++	if(criticalInitializationError.has_value())
++		logGlobal->error("The library's preparation failed: %s", criticalInitializationError.value());
++	logConfigurator.deconfigure();
++	libraryPrepared = !criticalInitializationError.has_value();
++	return libraryPrepared ? 0 : 1;
+ }
+ 
+ static void checkForModLoadingFailure()
+@@ -234,14 +280,29 @@
+ 	logGlobal->info("The log file will be saved to %s", logPath);
+ 
+ 	// Init filesystem and settings
+-	try
++	if(libraryPrepared)
+ 	{
+-		LIBRARY = new GameLibrary;
+-		LIBRARY->initializeFilesystem(false);
+-	}
+-	catch (const DataLoadingException & e)
++		// Started before this game (heroesPrepareLibrary), which then wrote its map and settings: the maps' folders
++		// are listed again and the game's settings read again. The session values the library's loading wrote are
++		// kept (it writes no others, and the session is never saved to the file).
++		CResourceHandler::get()->updateFilteredFiles([](const std::string & mountPoint) { return mountPoint == "MAPS/"; });
++		const JsonNode session = settings["session"];
++		settings.init("config/settings.json", "vcmi:settings");
++		Settings restored = settings.write["session"];
++		for(const auto & [key, value] : session.Struct())
++			restored[key] = value;
++	}
++	else
+ 	{
+-		handleFatalError(e.what(), true);
++		try
++		{
++			LIBRARY = new GameLibrary;
++			LIBRARY->initializeFilesystem(false);
++		}
++		catch (const DataLoadingException & e)
++		{
++			handleFatalError(e.what(), true);
++		}
+ 	}
+ 
+ 	Settings session = settings.write["session"];
+@@ -313,6 +374,8 @@
+ 		if (ENGINE)
+ 			ENGINE->setEngineUser(GAME.get());
+ 	
++		if(!libraryPrepared) // else loaded before this game (heroesPrepareLibrary)
++		{
+ #ifndef VCMI_NO_THREADED_LOAD
+ 		//we can properly play intro only in the main thread, so we have to move loading to the separate thread
+ 		std::thread loading([]()
+@@ -336,6 +399,7 @@
+ 		}
+ 	#endif // ANDROID
+ #endif // THREADED
++		}
+ 
+ 		if (criticalInitializationError.has_value())
+ 		{
