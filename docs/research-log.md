@@ -29850,3 +29850,48 @@ they matter.
 *Serial comparison, amended before it ran.* To save half an hour the profile is taken inside the comparison run:
 two clients of each arm sampled for 10 s twice, the same in both arms. Both arms run with patch 0048. Smoke test
 of `--serial-ai` (19:22, seed 4901, 60 s): day 60, no failure, 61.9 processor seconds, about one core.
+
+## 2026-12-16 — The user's notes of about 19:26; the serial run is exploratory; a comparison on saved maps registered (written at 19:32)
+
+*The user's notes, in summary.* Keep the P/Q run and its profiling going. In the first five P/Q map pairs the
+terrain and objects differ on four (seeds 4001, 4003, 4004, 4005) despite identical seeds, so the run is
+exploratory. Before picking a winner, compare on copies of the exact same saved maps and initial states, verify
+the content and start hashes and keep King strength; fresh generation with all its costs is for the hourly target.
+Keep every replay report across attempts. Check repeated plain and demonstration replays of fresh games after the
+determinism fix, including each seat's views and actions. Keep action-type coverage distinct from validated
+executable labels. A only; no training.
+
+*Checked.* Content hashes (every member of the map archive, the header's creation time left out) per seed across
+the four runs since 18:46: seed 4002 identical in all four; 4001 identical in three; 4003, 4004 and 4005 have
+three, three and three variants. The generator's parallel zone filling makes a seed's map depend on timing. A
+second difference, found while adding start hashes: even with identical map content the recorded starts differ.
+For seed 4001 (same content in arms S and T) the serialized StartInfo differs in one field, the map header's
+creation time (1,797,439,553 against ...555), and so does the state digest's `game_state` part; nothing else.
+Copies of one saved file carry one creation time, so their starts should be identical; that is now checked.
+
+*Correction of the 19:24 entry.* Its "mapped to the interface" column is action-type coverage only: a command's
+type has a corresponding interface action type. Whether that exact action (that destination, that purchase) was
+executable in the interface at that moment was not checked; validated executable labels need the interface's own
+offers at each decision and are not available yet. The analysis now reports `type_coverage` and
+`validated_executable_labels: null` apart.
+
+*Tools changed (local).* Replay checks keep each attempt in `replay-check/attempts/NNN-DATE-TIME-MODE` (report,
+result line, replay log, demonstrations); `--attempts` compares a game's attempts and the per-seat digests of
+ordered views and ordered commands. The earlier attempts of 3017, 4007 and 4001 were filed there from the session's
+result lines; four reports of 3017 had been overwritten and are lost (noted in place). The game runner can generate
+and save maps (`--generate-only`), play saved copies (`--maps`, `--seeds`), and records per game the content
+hash, the StartInfo hash, the start digest and the processor seconds at every tenth game day (the client's own
+time sampled every 5 s, interpolated at red's turn start in its log).
+
+*Registered: repeated replays after patch 0048.* Every game of the P/Q run that ends naturally (all recorded with
+0048): two plain and two demonstration replays. Criterion: all four verify to the recorded final digest, and the two
+demonstration attempts give identical per-seat digests of views and of commands. Reported per game, failures kept.
+
+*Registered: the deciding P/Q comparison.* Twelve maps with water on L 108x108x2 generated once from seed 4101 on
+(`--generate-only`, `--require-water`), the same copies played in both arms: P as before, Q with `--serial-ai`,
+five games each at once, four threads, system allocator, King, each arm the same seeds in the same order once,
+window 2,400 s. Checked per seed across arms: content hash, StartInfo hash and start digest equal; difficulty 4, both
+seats Nullkiller2 with BattleAI (the runner's own lines) in both; Nullkiller2's "failed to lock actors" warnings
+counted (the parallel run skips that exchange). Measure: processor seconds at the largest tenth day both arms'
+games of a map reached, Q/P per map. Criterion: Q adopted if the median ratio is at most 0.95, Q has no failure or
+crash and no lower share of verified games; otherwise P stays. Generation is not timed here.
