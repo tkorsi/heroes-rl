@@ -28151,3 +28151,51 @@ had been timed.
   images a game) and merged with `xcrun llvm-profdata merge`.
 
 The tenth registered comparison started at 06:25 EET with `t21` in place of `t20` (list `batch-reg10.list`).
+
+### 2026-12-16 — The registered comparison of `t21`: every game `t19`'s; 2.9% and 3.2% fewer processor seconds a game; 2.27 and 4.58 times the base
+
+**What ran** (06:25:05 to 07:39:47 EET, list `batch-reg10.list`, private). Version `t21`: the seat of `t20` (the
+`heroes/model/native.cpp` of commit `28ee4e8`, source snapshot `src-t20a`) on runtime `claude-games10x-v18`
+(VCMI with the patches through 0040, built with the profile `engine-v1.profdata`), with
+`HEROES_HOSTED_ENGINE=1 HEROES_ALLOCATOR=tbb`; `t19` as in the ninth comparison; the base, commit `37a529f` on
+runtime `claude-nk-econ-v1`. Twelve runs of 300 recorded games, 24 slots, in the registered order, with the jobs,
+checkpoints, settings and 365-day limit of every registered comparison. The load average was 3.0 when it started
+(the user's applications) and rose to 56 during the walk runs. Usable games an hour (processor seconds a game,
+system share, processors in use):
+
+| Run | Standing line | Walk line |
+|---|---|---|
+| base 1 | 1,644.1 (31.42, 10.0%, 14.35) | 1,782.6 (28.87, 5.5%, 14.29) |
+| `t19` 1 | 3,659.4 (14.22, 7.3%, 14.46) | 7,925.1 (6.55, 10.9%, 14.42) |
+| `t21` 1 | 3,744.0 (13.84, 8.1%, 14.40) | 8,244.3 (6.30, 11.2%, 14.42) |
+| base 2 | 1,645.0 (31.43, 10.1%, 14.36) | 1,788.8 (28.85, 5.4%, 14.33) |
+| `t21` 2 | 3,726.5 (13.78, 7.9%, 14.27) | 8,096.9 (6.39, 12.6%, 14.38) |
+| `t19` 2 | 3,655.7 (14.24, 7.6%, 14.46) | 7,913.3 (6.57, 11.1%, 14.43) |
+| mean base | 1,644.54 (31.422) | 1,785.68 (28.858) |
+| mean `t19` | 3,657.53 (14.229): **2.224** | 7,919.19 (6.557): **4.435** |
+| mean `t21` | 3,735.26 (13.811): **2.271** | 8,170.64 (6.346): **4.576** |
+
+- *Games.* 3,600 of 3,600 usable, none failed; in each standing run 22 games ended naturally and 278 at the day
+  limit, in each walk run 161 and 139. Each version's two runs give one digest a game. `t21`'s 1,200 games are
+  `t19`'s, and `t19`'s are the ninth comparison's (all 600 of each line in the class "game"). Against every base
+  run recorded so far (ten labels of the standing line, eleven of the walk line): standing 600 the same game; walk
+  584 the same game and 16 "seats", in each run the eight games of the ninth comparison (56870, 56936, 56978,
+  57090, 57094, 57098, 57137 and 57144). Against this batch's base only: standing 596 the same game, 2 "seats"
+  (53550) and 2 "end" (53269); walk 576 the same game, 6 "seats" (56936, 57046 and 57108) and 18 "end". Nothing
+  in the class that disqualifies. The base's two runs disagree on 3 standing and 21 walk games.
+- *Against `t19`* (the registered measure): processor seconds a game 0.971 on the standing line (13.811 against
+  14.229, 2.9% fewer) and 0.968 on the walk line (6.346 against 6.557, 3.2% fewer); microseconds a decision 210.0
+  and 209.1 against 215.8 and 216.0 standing, 373.8 and 379.6 against 388.7 and 389.7 walking. Every `t21` run is
+  below every `t19` run on both lines (on the walk line the closest pair is 6.39 against 6.55). The registered
+  expectation (3 to 8% fewer on each line) is met on the walk line and narrowly missed on the standing line
+  (2.94%). The alone measures with TBB (`t20` against `t19`, then `t21` against `t20`) multiply to 3.8% and 5.0%;
+  the comparison gave about three quarters and two thirds of that. Usable games an hour are 1.021 and 1.032 times
+  `t19`'s.
+- *Against the base:* 2.271 and 4.576 times its usable games an hour; `t19` gave 2.224 and 4.435 in this batch
+  and 2.200 and 4.426 in the ninth. Every run had 14.3 to 14.5 processors in use. The trainer's receiving time was
+  35 to 38 s a standing run and 18 to 21 s a walk run for the hosted versions (87 and 90 s, 167 and 152 s for the
+  base).
+
+**Assessment.** Slices 5 and 6 together are exact and save 2.9% and 3.2% of a game's processor time against
+`t19`: just below the registered range on the standing line, inside it on the walk line. Both stay in the
+product. The goal of 10 is not met: 2.27 and 4.58 times the base.
