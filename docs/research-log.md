@@ -28437,3 +28437,77 @@ processor seconds a game than `t23` on game 56880 and at least 0.5% on 53313. *T
 comparison (base, `t23`, `t24`, base, `t24`, `t23`; labels `s300l-*` and `w300l-*`): every game usable and `t24`'s
 games `t23`'s; expected 2 to 6% fewer processor seconds a game than `t23` on the walk line and 0.5 to 2% on the
 standing line. *Anything else* stops the step until explained.
+
+### 2026-12-16 — Slice 10: the coordinate head computes only the cells the walk may choose (registered before its checks and timing)
+
+*Why.* In the walk line's `t22` profile (game 56880 alone) the coordinate head took 387 of 4,686 samples (8.3%),
+300 of them in torch's tanh. With the guard, the seat's walk chooses a move among the cells the guard permits (on
+the walk line, `--targets`: the tiles of visible objects and the frontier of the hero's terrain), and the logits of
+every other cell are computed and then dropped. Each cell's logit is a function of that cell's row alone (its
+features, its position, the state and the chosen hero's features) if Accelerate's `sgemm` gives a row the same bits
+whatever the other rows of the call; the tanh between the two layers works on each value alone.
+
+*Hypothesis.* Computing the head on the permitted cells only gives each of them the bits the whole map's head gives
+it, so every game is the same; the walk line saves most of the head's time; the standing line, whose guard permits
+the revealed cells, saves less.
+
+*Implementation (in the seat's `Scorer::choose`).* A coordinate step with the guard's cells gathers their 16
+features and their two position values and calls the head on those rows only. `HEROES_COORDINATE_SUBSET=0` computes
+the whole map as before. With `HEROES_CAPTURE_CHECK=1` (the gates' check mode) the seat also computes the whole map
+at every such step and stops the game if any permitted cell's logit differs in a single bit. Version `t25` = `t24`
+plus this change (runtime `claude-games10x-v20`).
+
+*Acceptance.* (a) A private check of the two layers as `fastnet.c` calls Accelerate: sixteen numbers of rows from 1
+to 20,736, three inputs each, 40 subsets of each (a fifth or most of the rows, a run, one row); every row of a
+subset equal bit for bit to its row in the whole call. (b) The scripted tests pass. (c) The 22 gate games give
+their known digests, plainly and in the check mode. (d) Alone, four rounds in the copy path: `t25` at least 3%
+fewer processor seconds a game than `t24` on game 56880 and no more than 0.5% more on 53313. *Then* the fourteenth
+registered comparison (base, `t24`, `t25`, base, `t25`, `t24`; labels `s300m-*` and `w300m-*`): every game usable
+and `t25`'s games `t24`'s; expected 3 to 7% fewer processor seconds a game than `t24` on the walk line and less than
+1% on the standing line. *Anything else* stops the step until explained.
+
+### 2026-12-16 — The registered comparison of `t23`: every game `t22`'s; 1.5% and 5.3% fewer processor seconds a game; 2.39 and 4.84 times the base
+
+**What ran** (09:51:50 to 11:05:52 EET, list `batch-reg12.list`, private). Version `t23`: slice 8 (source snapshot
+`src-t23`; runtime `claude-games10x-v20`, the ThinLTO engine of `t22` with patch 0041) with
+`HEROES_HOSTED_ENGINE=1 HEROES_HOSTED_PREPARE=1 HEROES_ALLOCATOR=tbb` and the seat built with `seat-v1.profdata`;
+`t22` as in the eleventh comparison; the base, commit `37a529f` on runtime `claude-nk-econ-v1`. Twelve runs of 300
+recorded games, 24 slots, in the registered order, with the jobs, checkpoints, settings and 365-day limit of every
+registered comparison. The load average was 2.6 when it started and rose to 52 during the walk runs. Usable games
+an hour (processor seconds a game, system share, processors in use):
+
+| Run | Standing line | Walk line |
+|---|---|---|
+| base 1 | 1,621.1 (31.354, 10.1%, 14.12) | 1,784.8 (28.955, 5.6%, 14.35) |
+| `t22` 1 | 3,808.7 (13.413, 8.1%, 14.19) | 8,256.3 (6.254, 12.7%, 14.34) |
+| `t23` 1 | 3,834.3 (13.190, 7.5%, 14.05) | 8,635.6 (5.940, 10.2%, 14.25) |
+| base 2 | 1,613.4 (31.259, 10.2%, 14.01) | 1,790.6 (28.859, 5.4%, 14.35) |
+| `t23` 2 | 3,879.9 (13.223, 7.6%, 14.25) | 8,664.9 (5.923, 10.0%, 14.26) |
+| `t22` 2 | 3,764.8 (13.411, 8.3%, 14.02) | 8,236.2 (6.268, 12.9%, 14.34) |
+| mean base | 1,617.25 (31.306) | 1,787.70 (28.907) |
+| mean `t22` | 3,786.75 (13.412): **2.342** | 8,246.25 (6.261): **4.613** |
+| mean `t23` | 3,857.10 (13.207): **2.385** | 8,650.25 (5.931): **4.839** |
+
+- *Games.* 3,600 of 3,600 usable, none failed; in each standing run 22 games ended naturally and 278 at the day
+  limit, in each walk run 161 and 139. Each version's two runs give one digest a game. `t23`'s 1,200 games are
+  `t22`'s, and the eleventh comparison's (all 600 of each line in the class "game"). Against every base run
+  recorded so far (twelve labels of the standing line, thirteen of the walk line): standing 600 the same game;
+  walk 584 the same game and 16 "seats", in each run the eight games of the ninth to eleventh comparisons. Against
+  this batch's base only: standing 600 the same game; walk 570 the same game, 8 "seats" (56870, 56936, 56978 and
+  57094) and 22 "end" (eleven games). Nothing in the class that disqualifies. The base's two runs disagree on 3
+  standing and 17 walk games.
+- *Against `t22`* (the registered measure): processor seconds a game 0.985 on the standing line (13.207 against
+  13.412, 1.5% fewer) and 0.947 on the walk line (5.931 against 6.261, 5.3% fewer); microseconds a decision 200.1
+  and 200.6 against 203.5 and 203.5 standing, 352.6 and 351.6 against 371.2 and 372.1 walking. Every `t23` run is
+  below every `t22` run on both lines. The registered expectation (1 to 3% fewer standing, 2 to 6% walking) is met
+  on both. Alone, a game's copy took 0.31 s and 0.23 s fewer and the actor's start 0.19 s more; here an actor starts
+  once for many games, and a game took 0.21 s fewer standing and 0.33 s fewer walking, about 0.10 s and 0.20 s of
+  it system time. Usable games an hour are 1.019 and 1.049 times `t22`'s.
+- *Against the base:* 2.385 and 4.839 times its usable games an hour; `t22` gave 2.342 and 4.613 in this batch and
+  2.365 and 4.598 in the eleventh. Every run had 14.0 to 14.4 processors in use. The trainer's receiving time was
+  32 to 40 s a standing run and 18 to 22 s a walk run for the hosted versions (96 and 103 s, 163 and 154 s for the
+  base).
+
+**Assessment.** Slice 8 is exact and saves 1.5% and 5.3% of a game's processor time against `t22`, inside the
+registered range on both lines. It stays in the product: `t23` is the fastest confirmed version, 2.39 and 4.84
+times the base. The goal of 10 is not met. Slice 9's checks started when the batch ended.
