@@ -28125,3 +28125,29 @@ profile-guided build of the native actor gave at most 1.5% (journal, the build v
 Steps 1 and 2 and the build of step 3 ran from 06:14 to 06:18 EET, before this entry was written: the six training
 games gave their known digests under instrumentation (profile file sha256 `6125270a...de09`, 38.7 MB). Nothing
 had been timed.
+
+### 2026-12-16 — Slice 6's gates and alone timing: exact; 3.2% and 4.4% fewer processor seconds than `t20`
+
+- *Gates* (06:18:22 to 06:22:26 EET): `t21` gave the known digest in 22 of 22 games with TBB loaded, without a
+  check failure.
+- *Alone* (06:22:26 to 06:24:57, four rounds with TBB; load average 3.8 at the start; private log `ab-t21.log`):
+  processor seconds a game, mean (range).
+
+  | Game | `t20` | `t21` |
+  |---|---|---|
+  | standing 53313 | 7.975 (7.94 to 8.03) | 7.720 (7.69 to 7.79) |
+  | walk 56880 | 9.550 (9.54 to 9.56) | 9.130 (9.11 to 9.15) |
+
+  `t21` against `t20`: 0.968 on the standing game (3.2% fewer) and 0.956 on the walk game (4.4% fewer); every
+  `t21` run is below every `t20` run on both. The registered bars (2% each) are met; all 16 digests are the known
+  ones and all 16 games ran with TBB.
+- *The builds* (each a full build of `vcmi` in its own folder with `ninja`, about a minute with 14 jobs): the
+  options of `vcmi/build` (its `ENABLE_*`, `COPY_CONFIG_ON_BUILD`, `FORCE_BUNDLED_FL` and `VCMI_PORTMASTER`
+  values, `CMAKE_BUILD_TYPE=Release`, `CMAKE_PREFIX_PATH=/opt/homebrew`), plus for the instrumented build
+  `-fprofile-instr-generate` in the C, C++ and linker flags, and for the final build
+  `-fprofile-instr-use=<profile> -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin`
+  in the C and C++ flags. The source is the checkout `tools/prepare_vcmi.py --check` verifies (patches through
+  0040). The profiles were written in LLVM's continuous mode (`LLVM_PROFILE_FILE=<folder>/%c%p-%m.profraw`, four
+  images a game) and merged with `xcrun llvm-profdata merge`.
+
+The tenth registered comparison started at 06:25 EET with `t21` in place of `t20` (list `batch-reg10.list`).
