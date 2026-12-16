@@ -28810,3 +28810,92 @@ stops the game. Built with an engine profile recorded again on the six training 
 `t27` and `t28` in the copy path: `t28` at least 2% fewer processor seconds on the walking game 56880 and no more
 on the standing game 53313. *Then* the fifteenth comparison, registered with its list before it runs. *Anything
 else* (a different digest, a check difference) stops the slice until explained.
+
+### 2026-12-16 — The user stops the VCMI speed campaign; nothing of it runs or resumes (observed)
+
+**The user's message** (about 14:25 EET), in their words: "STOP the entire Heroes VCMI 10x campaign now. I
+intentionally stopped comparison 14 at the user's request. Cancel any remaining Heroes VCMI queues, watchers,
+builds and slices, including 13. Do not resume, investigate or discard the old work. This supersedes all old speed
+tasks."
+
+*State at the stop.* The fourteenth comparison's batch (`batch-reg14.list`, labels `s300m-*` and `w300m-*`) ended
+at 14:21:27 EET during its seventh run (`t26` on the standing line), which left no record; six runs of the standing
+line are complete (the base twice, `t25`, `t26`, `t27` twice) and no run of the walk line started. A list of the
+ten remaining runs (`batch-reg14-rest.list`) was written after the batch ended and was never started. Slice 13 is
+registered and its plugin code committed (`7e12bfe`); nothing of it was built, frozen, profiled or played, and its
+chain (`chain-t28.sh`) never ran. No process of the campaign runs (checked at 14:26). The six complete runs are not
+analyzed: the comparison is incomplete and its registered measure has no value. Everything stays where it is:
+runtimes, sources, results, scripts and the branch, which is unpushed.
+
+### 2026-12-16 — A research engine for installed Heroes III Horn of the Abyss: the commission and a first read-only inspection
+
+**The commission** (the user's message of about 14:25 EET, and a second one beside it; summarized, their words
+quoted). A new research engine for "genuine installed Heroes III Horn of the Abyss (HotA)" on this M4 Max, in this
+project, the old work kept separate and intact:
+
+1. The local installation used in place through a configurable path (default
+   `~/Desktop/HotA.app/Contents/Resources/Game`, run by Wine). To verify: the version, the native AI's actual name
+   and maximum difficulty, both player slots, the legitimate offline interfaces; whether native computer against
+   computer, both sides' decisions and neural control are possible; technical blockers early, with evidence and a
+   viable next step. "Nullkiller belongs to VCMI."
+2. Original offline research software around the installed game through its supported local interfaces: "No
+   VCMI, game recreation, copying proprietary assets, patching the installation, bypassing protections, online
+   access to the game or hidden information for policies." The long-term goal is fair play against consenting
+   humans. Games: a full random L map (108 by 108 with underground), one against one, full rules, all options,
+   factions, water and magic, real battles, to a natural result. Recorded: the configuration, the map's identity,
+   both player-visible decision streams including battles where accessible, results and failures, for imitation
+   learning and later reinforcement learning.
+3. Target A: 1,000 complete games an hour of the strongest native AI against itself. Target B: 5,000 complete
+   games an hour of a neural policy against itself, with real network inference on both sides. Separate targets on
+   this machine; generation, start-up, inference and recording count in the wall time; full-hour evidence and
+   repeated checks; no synthetic games, replays, cut-off or failed games, or projections. Ceilings reported
+   honestly; "No weaker substitute."
+4. Authority. The first message allowed engineering, read-only inspection and local tests without a real game.
+   The second: "The user has now explicitly authorized YOU (Claude Code) to run local offline HotA test games,
+   profiling and both throughput benchmarks on this Mac as part of this task. This replaces the HotA launch hold
+   only. No training, online games, paid services, publication or resuming VCMI. A separate HotA instance was
+   visible at 14:24 Kyiv. Treat it as the user's. Never interfere with it or the user's input, saves, settings,
+   accounts or existing Wine prefix. Check first, isolate research state and do not start a second instance in a
+   busy prefix. Keep building while any safe launch is blocked." Also: the official documentation names King, or
+   Impossible (200%), as the highest difficulty, to be checked against the actual bonuses of the player slots and
+   the AI's behavior; `gosolo`, which the official 1.8.1 change log calls a cheat disabled online, only as an
+   isolated offline feasibility check; "Do not count a human slot handed over to AI as equivalent without
+   evidence." Tests and validation tooling stay local and out of commits; no pushes, pull requests or merges.
+
+**What ran** (14:26 to 14:31 EET): read-only inspection only (`ps`, `ls`, `find` for modification times, `strings`
+on the binaries, `wine64 --version`). No game, Wine prefix or Wine server was started or touched.
+
+**Observed.**
+
+- *The installation.* `~/Desktop/HotA.app` is a launcher script (`Contents/MacOS/HotA`), the game folder
+  (`Contents/Resources/Game`) and a Wine build (`Contents/Resources/Wine Crossover.app`, `wine-8.0.1
+  (CrossOverFOSS 23.7.1)`). The script uses the prefix `~/Library/Application Support/Heroes III HotA/wine-prefix`,
+  links the game folder into it as `C:\Games\HotA`, and starts `C:\Games\HotA\h3hota HD.exe` (the HD mod's
+  executable); started again while the game runs, it only brings the game forward.
+- *The version.* The bundle says 1.8.1; `HotA.dll` names its build tree `...\repo\1.8.1\HotA.dll_1.8.1\...`; the HD
+  mod library `_HD3_.dll` asks for HotA 1.8.0 or later. Other executables: `h3hota.exe`, `HD_Launcher.exe`,
+  `HotA_launcher.exe`, and the map, campaign and template editors. `h3hota HD.exe` contains the string `gosolo`.
+- *The user's game is running* in that prefix (from about 14:20): `h3hota HD.exe`, the prefix's Wine server and
+  its virtual desktop. The prefix is busy; nothing of this work may use it.
+- *The game writes into the installation folder.* At the user's start, 14:24, the game wrote `HotA_Settings.ini`
+  and `_HD3_Data/Settings/hota.ini` there; saved games go to `Games/` beside them. A research instance run in place
+  would share the user's settings and saves.
+- *Display.* This Wine build has only the macOS display driver (`winemac.so`; no X11 driver, so no virtual
+  display), and the driver brings its windows forward itself (it calls `activateIgnoringOtherApps:`). Every
+  instance shows real windows on the user's desktop and may take the keyboard focus.
+
+**Blockers found so far, and next steps.**
+
+- *Safe launch.* An instance must run in its own prefix, from a research folder whose read-only entries are links
+  into the installation and whose settings and saves are its own (no copy of a game file, no write into the
+  installation). Next: a builder for such instances, its launch commands printed and not run. Even isolated, a
+  launch shows a window that may take the user's input: until a way is found that cannot interfere, a launch
+  needs a time the user names as free. A display the user does not see (a Wine build with an X11 driver and a
+  virtual X server) would need software downloaded, which needs the user's permission.
+- *Both sides played by the native AI.* Unknown. The original game wants at least one human player; `gosolo`
+  hands a human slot to the computer, which the user does not accept as equivalent without evidence. Next: what
+  the game's own options, the HD mod's and HotA's settings and documentation offer, read before any launch.
+- *Decisions.* The game exposes no stream of decisions. Candidates to examine: what the HD mod and HotA write
+  (logs, the battle log, saved games), and the screen. Hidden information must not reach a policy.
+- *Throughput.* Targets A and B are measured only from complete games under the rules above. Nothing is known yet
+  about the time of one game; no estimate is made before one is measured.
