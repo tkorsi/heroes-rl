@@ -30234,3 +30234,52 @@ windows run alone after the label check, the same as A1 and A2 except `--serial-
 serial loops are adopted for the hourly configuration if S1 and S2 together have at least 65 verified natural games
 (at least 5% more than A1 and A2's 61) and neither has a failure or crash; otherwise parallel loops stay. Reported
 as for A1 and A2. Limitations: two windows per arm, run about two hours apart.
+
+## 2026-12-17 — Label sample of the hourly games: 78.9% exact labels; one game does not replay (written at 00:35)
+
+*What ran* (registered at 00:06). 00:06:52-00:27:13, the build of 20:48: for A1 6002-6005 and A2 6501-6504, a
+plain replay, then two label replays (`--demonstrations --labels`), four games at a time. A first launch at 00:06:37
+ran nothing (the macOS `xargs -I` command-length limit); the steps moved into a small per-game script.
+
+*Replays.* 7 of the 8 games verified in all three attempts. Game 6504 (A2, verified natural by the runner, 100,845
+inputs) diverged in all three attempts at the same place: after input 94,009, a battle-end boundary, the state
+digest's `randomizer` part differs (recorded b89ab5eed005633b, replayed 5eb14d3f69ed279d) while every pack the
+server sent up to and including that input matched, and the `game_state`, `queries` and `ui_ready_for_dialogs`
+parts matched (later parts were not compared: the check stops at the first). The previous boundary (end of turn,
+input 93,919) matched entirely. Between them red recruits, moves and attacks blue's hero; blue casts Lightning Bolt
+and retreats (action type RETREAT), which ends the battle. So in one of eight games the record does not reproduce
+the last 7% of the game from its inputs alone. Cause not found yet. Read so far (code only): the retreat path
+(hero pool slot choice, Eagle Eye roll, morale, luck and ability rolls) is deterministic given the same state and
+inputs; the replay itself is deterministic (three identical attempts). Seen in passing, a separate risk: the
+battlefield of a fight on an object with its own battlefields is chosen with a thread-local generator
+(`CGObjectInstance::getBattlefield`), which a replay cannot reproduce; it would show as a pack mismatch.
+
+*Labels, the 7 verified games* (both label attempts gave identical per-seat view and command digests and identical
+verdict counts in every game, 6504 included):
+
+| | red | blue | both |
+|---|---|---|---|
+| adventure commands | 286,660 | 330,385 | 617,045 |
+| type coverage | 99.0% | 98.9% | 98.9% |
+| checked | 89.4% | 87.2% | 88.2% |
+| exact labels | 232,929 (81.3%) | 254,083 (76.9%) | 487,012 (78.9%) |
+
+Per game and seat the exact share ranged from 69.5% to 90.1%. Every input had the acting seat's pre-action view;
+no command named an object or tile outside the acting seat's view. Exact by kind: move_to 437,391 (90.1% of moves),
+recruit 24,000, close 9,858, choose_dialog 5,235, end_turn 4,867, construct 2,105, choose_level_up 1,941,
+recruit_at_dwelling 1,023, hire_hero 592. Checked but not exact: no_known_route 15,636 (mostly boarding a boat),
+different_transit 12,289, stay_or_teleport 11,528, sailing 8,264, query replies without an interface type 5,142
+(teleport choices), dialog_not_supported 3,788, different_route 592, no_movement_points 9. Unchecked command types:
+ArrangeStacks 39,248, ExchangeArtifacts 16,986, TradeOnMarketplace 8,513, CastAdvSpell 5,076, DisbandCreature 1,320,
+UpgradeCreature 870, GarrisonHeroSwap 527, BuildBoat 149, BuyArtifact 94, DismissHero 2. Apart: BattleAI's battle
+actions 65,825, the AIs' own retreats and surrenders 145, the neutral side's battle actions 15,121. Game 4007's
+88.6% was therefore high for this configuration; 78.9% is the better estimate of usable adventure labels so far,
+and it is a lower bound (unchecked types are not counted as exact).
+
+*Registered: replay sweep and a diagnostic replay mode* (after S2, before anything else). (1) One plain replay of
+every verified natural game of A1, A2, S1 and S2 not yet replayed, eight at a time, on the build that recorded
+them; reported: the share that verifies and, for each failure, where and in which part. (2) A diagnostic switch in
+vcmireplay, `--tolerate-state` (written, not yet built): a boundary state mismatch is noted with every differing
+part and the replay continues; every other check still stops it, and such an attempt never counts as verified.
+Run on each failing game, it shows whether the difference ever reaches what the server sends. Strict replays are
+unchanged, except that a state divergence now lists every differing part.
