@@ -28017,3 +28017,47 @@ system share, processors in use):
 
 **Assessment.** Slice 4 is exact and saves 3.5% and 1.4% of a game's processor time, inside its registered range;
 it stays in the product. The goal of 10 is not met: 2.20 and 4.43 times the base.
+
+### 2026-12-16 — Slice 5: observation fields met again, and the morale update's undead check (registered before its gates and timing)
+
+**Profiles of `t19`** (alone, TBB loaded, `sample` at 1 ms; standing game 53313: 5,971 active samples, 8.1
+processor seconds; walk game 56880: 7,052 and 9.7; both digests the known ones). On the standing line the seat takes
+46% (its decisions 38%, its reading of the plugin's messages 8.0%), the plugin's capture 16.4%, the engine's packs on
+the client's thread 6.7% and on the server's 6.1%. `CBonusSystemNode::getAllBonuses` takes 9.0% across its callers,
+and `CArmedInstance::updateMoraleBonusFromArmy` 4.9% (2.0% on the client's thread, 2.9% on the server's): it asks
+every stack whether it is undead, which builds the stack's bonus list, and then marks the army changed, which
+discards those lists before anyone else reads them.
+
+**Probe** (private source `src-probe5`: `t19` with a dump of every message the seats read; the game's digest the
+known one). A standing game sends 130,600 messages, 122 MB, of which the observations of 65,057 views take 82 MB.
+The seat already decodes a list or record of 64 bytes or more only once a text (a memo by content), and the last
+64 whole observations. A simulation of these memos over the dump leaves 3.77 million values decoded a game; of
+them the towns (10.4%), the resources (11.9%), the map size (5.9%) and the army information (1.5%) are fields
+shorter than 64 bytes whose text is the player's previous view's in 98 to 100% of views.
+
+**Hypothesis: two exact changes.**
+
+1. *The seat* (`heroes/model/native.cpp`): `parse_observation` keeps, for each field of the observation, the last
+   two texts it decoded and their values; a field whose text is one of them, followed by a character that ends a
+   value, takes that value and is not decoded again. Values are interned, so a text decodes to the same value until
+   the values are reset, and a reset (`value_generation`) empties the memo. The typed own armies and the tile
+   changes are read before it, as before.
+2. *VCMI* (patch `0040-morale-undead-check-after-change.patch`): `updateMoraleBonusFromArmy` collects the factions
+   as before, sets the morale bonus, marks the army changed, and only then asks the stacks whether they are undead;
+   the stacks' bonus lists built for that question stay valid for the next reader. No undead bonus in the game's
+   data carries a limiter (the 15 undead creatures' abilities), so whether a stack is undead does not depend on the
+   army's morale bonus, and the answer is the same either side of the change; adding or removing the undead
+   penalty after it marks the army changed, as before.
+
+*Version `t20a`* is change 1 alone on runtime `claude-games10x-v16`; *version `t20`* is changes 1 and 2 on runtime
+`claude-games10x-v17` (the build of `vcmi` with patch 0040). Acceptance criteria:
+
+- The gates: the 22 games of the earlier slices (the check lists, typed and in the check mode, and the short games
+  with the typed rows off), for `t20a` and for `t20`, with TBB loaded: every digest the known one, no check failure.
+- Alone, four rounds of `t19`, `t20a` and `t20` with TBB on standing game 53313 and walk game 56880: `t20` at least
+  2% fewer processor seconds than `t19` on the standing game and at least 1% on the walk game; `t20a` is reported.
+- Then the tenth registered comparison (base, `t19`, `t20`, base, `t20`, `t19`; labels `s300i-*` and `w300i-*`), as
+  the ninth: every game usable, `t20`'s games `t19`'s, and expected 2 to 5% and 1 to 3% fewer processor seconds a
+  game than `t19`.
+
+The gates of `t20a` started at 05:52:54 EET, before this entry was written; nothing had been timed.
