@@ -29947,3 +29947,27 @@ and no decision. Other observations: Nullkiller2 logged "failed to lock actors" 
 threads the parallel arm did not hit that contention either); Q's wall time per game equals its processor time (one
 core per game); the largest resident set was 2,696 MB (Q) and 1,920 MB (P). Every counted game had water on one
 level; no dry map. The repeated replays of these eleven games and the deciding comparison on saved maps follow.
+
+## 2026-12-16 — Repeated replays after patch 0048: all verify, demonstrations reproducible (written at 20:05)
+
+*What ran.* 19:54:34-20:04:59, for each of the eleven games of the serial run that ended naturally (P: 4001, 4002,
+4003, 4005, 4006, 4007; Q: 4001, 4002, 4003, 4005, 4007; all recorded with patch 0048), four replays from the
+recorded inputs alone in this order: plain, demonstrations, plain, demonstrations (`hota_replay_local.py`, each
+attempt in its own folder; six games at a time). Same build that recorded the games (built 19:22).
+
+*Result.* 44 of 44 attempts verified: every replay reached the recorded final state digest with all intermediate
+digests equal, no AI in the replay's log. For every game the two demonstration attempts gave identical digests of
+each seat's ordered views and of its ordered commands, for red, blue and the neutral side. Criterion met: on these
+games the replay is reproducible and the demonstrations (each command with its seat's pre-action view) are rebuilt
+deterministically from the saved data. Plain replay took 15.9 s median (25.7 s at most), with demonstrations
+125 s median (194 s at most).
+
+*Demonstrations over the eleven games (both seats).* 921,898 commands, all paired with the acting seat's own view
+before the command; none names an object or tile that view does not contain. 838,691 adventure commands, of which
+826,012 (98.49%) have an action type in the portable interface (type coverage, not validated labels); without an
+interface type: teleport exit choices 10,368, dismissing a stack 2,121, building a boat 182, dismissing a hero 7,
+one generic dialog reply. Delegated and apart: 82,942 BattleAI tactical actions, 243 retreats or surrenders decided
+by Nullkiller2, 22 technical packs, and 17,306 battle actions of the neutral side.
+
+*Limits.* Eleven games of one build; whether each recorded command was executable in the interface at that moment
+(validated executable labels) is still not checked; the earlier games (before 0048) are not covered.
