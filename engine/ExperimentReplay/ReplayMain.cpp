@@ -413,15 +413,15 @@ class Replay
 				const auto plan = explorer_rl::planRoute(*callback, *hero, step);
 				if(!plan.known)
 					return verdict("move_to", "no_known_route");
-				if(plan.steps.empty())
-					return verdict("move_to", "movement_limit");
+				if(plan.steps.empty()) // the route's current-turn prefix does not end on land (or no movement left)
+					return verdict("move_to", "no_landing_this_turn");
 				if(plan.steps.size() != 1 || plan.steps.front().position != step)
 					return verdict("move_to", "different_route");
 				if(plan.steps.front().transit != move->transit)
 					return verdict("move_to", "different_transit");
 				return verdict("move_to", "exact");
 			}
-			catch(const std::logic_error &)
+			catch(const std::exception &)
 			{
 				return verdict("move_to", "planner_refused");
 			}
