@@ -28713,3 +28713,41 @@ fourteenth comparison, extended: base, `t25`, `t26`, `t27`, base, `t27`, `t26`, 
 3% fewer processor seconds a game than `t26` on the standing line and up to 2% on the walk line, and for `t26` what
 slice 11 registered. If slice 12 is not ready or fails (a) to (c), the fourteenth comparison runs as slice 11
 registered it. *Anything else* stops the step until explained.
+
+### 2026-12-16 — Slice 11's checks: no damaged block; every gate game the same; 7.7% and 7.1% fewer processor seconds alone
+
+*Stress (a).* The private harness (`tool/pool/stress.cpp`, second form), with the pool inserted after TBB's proxy
+and, for comparison, with TBB's interposer: 8 and 16 threads for 4 s each, about 37 to 40 million operations of
+which 3.7 to 4.0 million handed a block to another thread, short-lived threads in 20 waves, and two forks: one
+with every thread paused between operations (as the actor forks a game copy, its threads idle), whose child
+allocates anything and frees blocks the parent's threads made; one while the threads allocate (the queue's lock
+held across it), whose child touches only blocks the pool serves. Every pattern intact and both children ended
+normally, with both allocators; no block of 16 bytes or more off a 16-byte boundary. Two earlier attempts tested
+less than they seemed and are not counted: the first form forked while other threads could hold the harness's own
+queue lock, so a TBB child waited for it forever (stopped by hand, and its count of 8-byte boundaries, which TBB
+gives blocks under 16 bytes, was read as damage); and runs started through `perl` or `nice` ran on the system's
+allocator, since macOS drops `DYLD_INSERT_LIBRARIES` for its protected programs. The gates and timings start
+Python from the virtual environment, and each of their games reports the allocator it loaded.
+
+*Tests (b).* 382 scripted tests passed (13:10 to 13:16 EET). The one failure was a new local test of mine
+(`tests/test_allocator_local.py`, not committed) whose expected value summed a float32 tensor of 0 to 99,999,
+which float32 does not hold exactly; with integers the four allocator tests pass, among them a child process with
+numpy and torch, four threads included, running under the pool.
+
+*Gates (c).* The 22 gate games with `t26`, 13:16 to 13:20 EET: every digest the known one, plainly and in the check
+mode, every game reporting the pool loaded.
+
+*Alone (d)*, 13:20 to 13:23 EET, load 4.9: four alternating rounds in the copy path, processor seconds of the
+game's copy (mean, [range]):
+
+| Game | `t25` (TBB) | `t26` (pool) | Change |
+|---|---|---|---|
+| walk 57027 | 0.147 [0.140–0.150] | 0.135 [0.130–0.140] | −8.5% |
+| stand 53313 | 7.918 [7.590–8.230] | 7.308 [7.120–7.550] | −7.7% |
+| walk 56880 | 9.075 [8.750–9.470] | 8.428 [8.220–8.530] | −7.1% |
+
+Every `t26` round is below every `t25` round on 53313 and 56880, each game has one digest, and a standing copy
+takes 88,907 page faults against 91,784.
+
+*Assessment.* (a) to (d) are met, and slice 11 goes to the fourteenth comparison; its code is committed with this
+entry. As registered with slice 12, that comparison includes `t27` if slice 12 passes its own checks first.
