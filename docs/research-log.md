@@ -28628,3 +28628,52 @@ four rounds of `t25` (TBB) and `t26`: `t26` at least 3% fewer processor seconds 
 56880. *Then* the fourteenth registered comparison (base, `t25`, `t26`, base, `t26`, `t25`; labels `s300m-*` and
 `w300m-*`): every game usable and `t26`'s games `t25`'s; expected 3 to 8% fewer processor seconds a game than
 `t25` on both lines. *Anything else* stops the step until explained.
+
+### 2026-12-16 — The registered comparison of `t25`: every game `t23`'s; 0.3% and 3.2% fewer processor seconds a game; 2.39 and 4.97 times the base
+
+**What ran** (11:37:16 to 12:57:19 EET, list `batch-reg13.list`, private). Version `t25`: slice 10 on `t23` (source
+snapshot `src-t25`; runtime `claude-games10x-v20`) with the switches of `t23`; `t23` as in the twelfth comparison;
+the base, commit `37a529f` on runtime `claude-nk-econ-v1`. Twelve runs of 300 recorded games, 24 slots, in the
+registered order (base, `t23`, `t25`, base, `t25`, `t23` on each line), with the jobs, checkpoints, settings and
+365-day limit of every registered comparison. The load average was 4.6 when it started, 16 to 20 during the
+standing runs and 25 to 36 during the walk runs; 11.9 to 14.0 processors were in use, fewer than in the twelfth
+comparison (14.0 to 14.4), so every version's games an hour are lower than there. Usable games an hour (processor
+seconds a game, system share, processors in use):
+
+| Run | Standing line | Walk line |
+|---|---|---|
+| base 1 | 1,527.1 (31.908, 10.6%, 13.54) | 1,606.5 (29.573, 5.8%, 13.20) |
+| `t23` 1 | 3,580.8 (13.387, 7.5%, 13.32) | 7,639.5 (5.917, 9.7%, 12.56) |
+| `t25` 1 | 3,598.2 (13.315, 7.4%, 13.31) | 8,073.2 (5.742, 9.3%, 12.88) |
+| base 2 | 1,519.3 (31.870, 10.6%, 13.45) | 1,537.8 (29.398, 5.8%, 12.56) |
+| `t25` 2 | 3,688.7 (13.386, 7.6%, 13.72) | 7,568.4 (5.668, 10.1%, 11.92) |
+| `t23` 2 | 3,758.2 (13.385, 7.6%, 13.97) | 7,397.8 (5.872, 9.6%, 12.07) |
+| mean base | 1,523.20 (31.889) | 1,572.15 (29.485) |
+| mean `t23` | 3,669.50 (13.386): **2.409** | 7,518.65 (5.894): **4.782** |
+| mean `t25` | 3,643.45 (13.351): **2.392** | 7,820.80 (5.705): **4.975** |
+
+- *Games.* 3,600 of 3,600 usable, none failed; in each standing run 22 games ended naturally and 278 at the day
+  limit, in each walk run 161 and 139. Each version's two runs give one digest a game. `t25`'s 1,200 games are
+  `t23`'s, in this batch and in the twelfth comparison (all 600 of each line in the class "game"). Against every
+  base run recorded so far (thirteen labels of the standing line, fourteen of the walk line): standing 600 the
+  same game; walk 584 the same game and 16 "seats", in each run the eight games of the ninth to twelfth
+  comparisons. Against this batch's base only: standing 598 the same game and 2 "seats" (53550 in each run); walk
+  572 the same game, 4 "seats" (56985 and 57049) and 24 "end" (twelve games). Nothing in the class that
+  disqualifies. The base's two runs disagree on 3 standing and 19 walk games.
+- *Against `t23`* (the registered measure): processor seconds a game 0.997 on the standing line (13.351 against
+  13.386, 0.3% fewer) and 0.968 on the walk line (5.705 against 5.894, 3.2% fewer); microseconds a decision 202.0
+  and 203.1 against 203.1 and 203.1 standing, 340.8 and 336.4 against 351.2 and 348.5 walking. Both `t25` walk
+  runs are below both `t23` walk runs; on the standing line the second `t25` run equals the `t23` runs (13.386
+  against 13.387 and 13.385). The registered expectation (2 to 5% fewer walking, less than 1% standing) is met on
+  both. Alone, game 56880 took 7.6% fewer; over the batch's 300 games, with the actors' starts and the trainer's
+  receiving included, a walking game takes 3.2% fewer. Usable games an hour are 0.993 and 1.040 times `t23`'s; on
+  the standing line that follows the processors in use (13.31 and 13.72 against 13.32 and 13.97), not the
+  processor seconds a game.
+- *Against the base:* 2.392 and 4.975 times its usable games an hour; `t23` gave 2.409 and 4.782 in this batch and
+  2.385 and 4.839 in the twelfth. A base game takes 2.389 and 5.168 times `t25`'s processor seconds. The trainer's
+  receiving time was 16 to 19 s a standing run and 13 to 18 s a walk run for the hosted versions (92 and 86 s, 168
+  and 170 s for the base).
+
+**Assessment.** Slice 10 is exact and saves 3.2% of a walking game's processor time and 0.3% of a standing game's
+against `t23`, inside the registered ranges. It stays in the product: `t25` is the fastest confirmed version, 2.39
+and 4.97 times the base in this batch. The goal of 10 is not met. Slice 11's checks started when the batch ended.
