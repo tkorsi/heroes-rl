@@ -5797,11 +5797,13 @@ typedef void (*QuantityFn)(void *, const float *, long, const float *, float *);
 typedef int (*CoordinateFn)(void *, const float *, long, const float *, const float *, long, float *);
 typedef long (*MapFn)(void *, const int *, const int *, const float *, const float *, const int *, long, long, long, float *);
 typedef void (*MapUseFn)(void *, int);
+typedef int (*CoordinateChosenFn)(void *, const float *, long, const float *, const float *, long, const unsigned char *, float *);
 
 struct FastNet {
     void *net = nullptr;
     UsedFn used; StepFn step; ValueFn value; QueryFn query; LogitsFn logits; QuantityFn quantity; CoordinateFn coordinate; MapFn map;
     MapUseFn map_use;  // the map cache of this seat (fastnet keeps one per seat; it never changes a result)
+    CoordinateChosenFn coordinate_chosen;  // the coordinate head with tanh on the walk's cells only
 };
 
 const long ARENA_SLOTS = 1L << 21;
@@ -6561,7 +6563,18 @@ struct Scorer : Chooser {  // scores each step with fastnet and samples it as Co
     float query[32];
     bool has_query = false;
     std::vector<int> children;
-    std::vector<float> logits, log_probs, probabilities;
+    std::vector<float> logits, log_probs, probabilities, positions, all, whole;
+    std::vector<unsigned char> mask;
+    // HEROES_COORDINATE_SUBSET=0: tanh on every cell's row, as before the walk's cells were marked
+    static bool coordinate_subset() {
+        static const bool on = []() { const char *text = getenv("HEROES_COORDINATE_SUBSET"); return !(text && std::string(text) == "0"); }();
+        return on;
+    }
+    // HEROES_CAPTURE_CHECK=1 (the check mode): the whole head as well, compared at every marked step
+    static bool coordinate_check() {
+        static const bool on = []() { const char *text = getenv("HEROES_CAPTURE_CHECK"); return text && std::string(text) == "1"; }();
+        return on;
+    }
     Scorer(FastNet &fast, const float *state, const std::vector<float> *cells, float window_weight, MT19937 &generator)
         : fast(fast), state(state), cells(cells), window_weight(window_weight), generator(generator) {}
 
@@ -6587,16 +6600,39 @@ struct Scorer : Chooser {  // scores each step with fastnet and samples it as Co
             logits[0] = logits[0] + step.offsets[0]; logits[1] = logits[1] + step.offsets[1];
         } else {
             const int64_t count = step.width * step.height;
-            std::vector<float> positions((size_t)count * 2);
+            positions.resize((size_t)count * 2);
             const double across = (double)std::max<int64_t>(step.width - 1, 1), down = (double)std::max<int64_t>(step.height - 1, 1);
             for (int64_t y = 0, k = 0; y < step.height; y++)
                 for (int64_t x = 0; x < step.width; x++, k++) {
                     positions[(size_t)k * 2] = (float)((double)(x - step.hx) / across);
                     positions[(size_t)k * 2 + 1] = (float)((double)(y - step.hy) / down);
                 }
-            std::vector<float> all((size_t)count);
-            if (fast.coordinate(fast.net, state, slot(step.root), cells->data(), positions.data(), (long)count, all.data())) {
+            all.resize((size_t)count);
+            // With the walk's cells, tanh runs on their rows only: their logits are the whole head's, and the others
+            // are never read. A cell outside the map leaves the whole head to fail as before.
+            bool marked = step.has_indices && coordinate_subset();
+            if (marked) {
+                mask.assign((size_t)count, 0);
+                for (int64_t index : step.indices) {
+                    if (index < 0 || index >= count) { marked = false; break; }
+                    mask[(size_t)index] = 1;
+                }
+            }
+            const long root = slot(step.root);
+            if (marked ? fast.coordinate_chosen(fast.net, state, root, cells->data(), positions.data(), (long)count, mask.data(), all.data())
+                       : fast.coordinate(fast.net, state, root, cells->data(), positions.data(), (long)count, all.data())) {
                 PyErr_SetString(PyExc_MemoryError, "No memory for the coordinate head"); throw Fail();
+            }
+            if (marked && coordinate_check()) {
+                whole.resize((size_t)count);
+                if (fast.coordinate(fast.net, state, root, cells->data(), positions.data(), (long)count, whole.data())) {
+                    PyErr_SetString(PyExc_MemoryError, "No memory for the coordinate head"); throw Fail();
+                }
+                for (int64_t index : step.indices)
+                    if (std::memcmp(&all[(size_t)index], &whole[(size_t)index], sizeof(float))) {
+                        PyErr_SetString(PyExc_RuntimeError, "Coordinate check: a chosen cell's logit differs from the whole head's");
+                        throw Fail();
+                    }
             }
             if (step.has_indices) {
                 logits.resize(step.indices.size());
@@ -6791,8 +6827,8 @@ int Seat_init(SeatObject *self, PyObject *args, PyObject *) {
     if (!PyArg_ParseTuple(args, "OOKOKOdL|p", &producer, &policy, &net, &addresses, &seed, &limits, &weight, &side, &record)) return -1;
     if (record && !self->recorder) self->recorder = new Recorder();
     if (Py_TYPE(producer) != &ProducerType) { PyErr_SetString(PyExc_TypeError, "a Producer"); return -1; }
-    unsigned long long a[9];
-    if (!PyArg_ParseTuple(addresses, "KKKKKKKKK", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5], &a[6], &a[7], &a[8])) return -1;
+    unsigned long long a[10];
+    if (!PyArg_ParseTuple(addresses, "KKKKKKKKKK", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5], &a[6], &a[7], &a[8], &a[9])) return -1;
     Py_INCREF(producer); Py_INCREF(policy);
     self->producer = producer; self->policy = policy;
     self->fast->net = (void *)(uintptr_t)net;
@@ -6800,6 +6836,7 @@ int Seat_init(SeatObject *self, PyObject *args, PyObject *) {
     self->fast->query = (QueryFn)(uintptr_t)a[3]; self->fast->logits = (LogitsFn)(uintptr_t)a[4]; self->fast->quantity = (QuantityFn)(uintptr_t)a[5];
     self->fast->coordinate = (CoordinateFn)(uintptr_t)a[6]; self->fast->map = (MapFn)(uintptr_t)a[7];
     self->fast->map_use = (MapUseFn)(uintptr_t)a[8];
+    self->fast->coordinate_chosen = (CoordinateChosenFn)(uintptr_t)a[9];
     self->generator->seed(seed);
     self->guarded = limits != Py_None;
     if (self->guarded && !tracker_rules(limits, *self->tracker)) return -1;

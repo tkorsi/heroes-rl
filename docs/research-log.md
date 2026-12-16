@@ -28576,3 +28576,24 @@ more than 0.5% more on 53313. *Then* the thirteenth registered comparison (base,
 labels `s300l-*` and `w300l-*`): every game usable and `t25`'s games `t23`'s; expected 2 to 5% fewer processor
 seconds a game than `t23` on the walk line and less than 1% on the standing line. *Anything else* stops the step
 until explained.
+
+### 2026-12-16 — Slice 10's tests, gates and alone timing: exact; 7.6% fewer processor seconds on the walking game
+
+**What ran** (11:21:47 to 11:36:40, private chain `chain-t25.sh`). (b) The scripted tests on the working tree
+(`t25`'s source): 382 passed in 378 s. (c) The 22 gate games in the prepared copy path, plainly and in the check
+mode, where the seat also computes the whole head at every marked coordinate step and compares each chosen cell's
+logit: 22 the same digests, nothing else, and no check stopped a game. (d) Alone, four rounds of `t23`, `t25` with
+`HEROES_COORDINATE_SUBSET=0` (`t23`'s computation) and `t25`, the copy's processor seconds a game (mean, range):
+
+| Game | `t23` | `t25`, switch off | `t25` |
+|---|---|---|---|
+| 57027 (walk, short) | 0.145 (0.14 to 0.16) | 0.140 (0.14 to 0.14) | 0.140 (0.14 to 0.14) |
+| 53313 (standing) | 7.930 (7.84 to 8.02) | 7.543 (7.48 to 7.64), −4.9% | 7.822 (7.60 to 8.07), −1.4% |
+| 56880 (walk) | 9.460 (9.29 to 9.77) | 9.447 (9.35 to 9.61), −0.1% | 8.738 (8.71 to 8.77), −7.6% |
+
+Every game gave its known digest. The load average was 4.9 when the rounds began.
+
+**Assessment.** Slice 10 is exact by (b) and (c), and (d) is met: on the walking game `t25` took 7.6% less than
+`t23`, every round below every round of `t23` and of the switched-off `t25`. On the standing game the ranges of the
+three overlap: the switched-off `t25`, which computes as `t23` does, differs from `t23` by more than `t25` does,
+so these rounds carry several percent of noise there. The thirteenth registered comparison follows.

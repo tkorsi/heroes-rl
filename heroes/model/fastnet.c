@@ -348,6 +348,30 @@ int fn_coordinate(Net *net, const float *state, long target, const float *cells,
     return 0;
 }
 
+/* fn_coordinate with tanh only on the rows of the cells ``chosen`` marks (one byte a cell, not 0 for chosen): their
+ * outputs are fn_coordinate's, bit for bit, and the others are unspecified. Both products still run over every
+ * cell: Accelerate's sgemm gives a row bits that depend on the size of the call, and each output of the second
+ * product reads its own row only (journal, 2026-12-16). */
+int fn_coordinate_chosen(Net *net, const float *state, long target, const float *cells, const float *positions, long count,
+                         const unsigned char *chosen, float *out) {
+    const long inputs = S + F + 18;
+    if (room(net, count * (inputs + F))) return -1;
+    float *rows = net->work, *hidden = net->work + count * inputs;
+    for (long i = 0; i < count; i++) {
+        float *row = rows + i * inputs;
+        memcpy(row, state, S * sizeof(float));
+        memcpy(row + S, slot(net, target), F * sizeof(float));
+        memcpy(row + S + F, cells + i * 16, 16 * sizeof(float));
+        row[S + F + 16] = positions[i * 2];
+        row[S + F + 17] = positions[i * 2 + 1];
+    }
+    affine_rows(net->p[P_COORD0_W], net->p[P_COORD0_B], rows, count, F, inputs, hidden);
+    for (long i = 0; i < count; i++)
+        if (chosen[i]) tanh_all(hidden + i * F, F);
+    affine_rows(net->p[P_COORD2_W], net->p[P_COORD2_B], hidden, count, 1, F, out);
+    return 0;
+}
+
 /* A 3x3 convolution with a border of zeros as torch computes it for one image: the input unfolded into
  * (channel, ky, kx) rows of one value per cell, and one product with the weights onto the bias.
  * ``input`` and ``out`` are channel after channel, each ``height`` rows of ``width``. */
