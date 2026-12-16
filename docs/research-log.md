@@ -29742,3 +29742,111 @@ The B runner's water, terrain and parallel-window changes stay in the local tool
 *Target A now.* The allocator comparison (registered above, with water) started at 18:46: arm S and arm T at once,
 five games each, four threads a game, window 1,800 s. Before it, one smoke game of the changed runner (seed 4001,
 30 s, `--water normal --require-water`): the map read back with 2,074 water tiles on the surface (template 8XM12).
+
+## 2026-12-16 — Registered: the demonstration check, and serial AI loops (written at 19:00, before either ran)
+
+*Demonstration check, question.* Can every decision of both seats in a completed A game be paired with that seat's
+own view just before it, rebuilt from the saved data alone, and is anything a seat's command names missing from its
+own view? Implemented (not yet built or run): `vcmireplay --demonstrations` writes one line per recorded input
+before applying it: the sender, the day, the pack type and the facts it names, and for each of the two recorded
+players the digest of its own visible capture at that moment (the capture the network path uses, from that
+player's fog-limited callback), its explored tiles and visible objects, and the objects and tiles the command
+names that the capture lacks (an object the player owns counts as seen; a move's path is checked tile by tile as
+visitable positions; a hire is checked against the heroes the tavern offers that player; a dialog answer against
+the queries pending for that player). The local replay check (`hota_replay_local.py --demonstrations`) maps each
+command to the portable interface's action (or a missing label) and counts per seat BattleAI's battle actions, the
+AI's own retreats or surrenders, the neutral side's battle actions and technical packs apart.
+*Criteria.* Paired: per seat, a view for every input, and the same replay still verifies every boundary and the
+recorded final digest (so capturing changed nothing). Hidden information: the number of commands naming something
+unseen, with examples; 0 is expected of a teacher that sees only its own fog. Coverage and missing labels are
+reported, not judged. Games: 3017 (completed, without water) and the first completed water game of the allocator
+comparison. Limitation known in advance: the view is the state when the server applied the command; Nullkiller2
+waits for each command's result before its next one, so its own view then should be the same, which the check
+cannot prove from the log.
+
+*Serial AI loops, question.* In the 16:07 profile (16 workers per game, six games at once) about 45% of a client's
+busy samples were the thread pool's waiting workers yielding the processor (`swtch_pri` under TBB's
+`stealing_loop_backoff`), work that plays no part in a decision. Engine patch 0047 (opt-in,
+`VCMI_EXPERIMENT_SERIAL_AI=1`, runner `--serial-ai`) runs the two AIs' nine parallel loops (Nullkiller2's
+pathfinding per hero, hero chains, tile scans, object clustering, goal evaluation; BattleAI's spell evaluation)
+inline on the calling thread. Each loop body takes any part of its range, so the same work is done; the results are
+gathered in serial order, which a parallel run can also produce, and the hero chain's exchanges never fail to get
+their locks (under contention the parallel run skips an exchange after seven tries). Play is therefore not weaker by
+construction; the task arena keeps the four workers VCMI needs for its blocking waits.
+*Design.* First a profile of the current setting (four threads) to measure the waiting share. Then, if it is
+material, two arms at once on the same seeds from 4001, five games each, four threads, water requested, window
+1,800 s, allocator per the allocator comparison: P as before, Q with `--serial-ai`. *Criterion:* Q is adopted
+if its processor seconds per game day are at least 5% lower and it has no failure or crash; natural outcomes,
+game lengths and the share of completed games are reported for both. Games/h of the full setting is measured
+afterwards with the chosen configuration, in fresh one-hour windows.
+
+## 2026-12-16 — Allocator comparison (A): the system allocator stays (written at 19:16)
+
+*What ran.* 18:45:51 to 19:15:53, both arms at once, seeds from 4001 in order, five games each, four threads per
+game (ten games on the machine), `--water normal --require-water`, window 1,800 s; arm S the system allocator,
+arm T TBB's allocator inserted (`--allocator tbb`). Diagnostics; not the final timed measurement.
+
+| arm | started | verified natural in window | window-end cutoffs | failures, crashes | processor s / game day | median per game | peak RSS (MB) |
+|---|---|---|---|---|---|---|---|
+| S system | 13 | 8 (16.0/h) | 5 | 0, 0 | 3.069 (11,058 s over 3,603 days) | 3.15 | 1,662 |
+| T TBB | 12 | 7 (14.0/h) | 5 | 0, 0 | 3.182 (11,018 s over 3,462 days) | 3.09 | 1,414 |
+
+*Result against the registered criterion.* TBB would have been adopted at 5% fewer processor seconds per game day;
+arm T used 3.7% more (the medians per game differ by 2% the other way), so the system allocator stays for the
+timed runs. The proxy was loaded in all 12 arm T clients. Both arms together: 15 verified natural games in the
+half hour with ten games at once, 30 an hour in the window (mean game 789 s and 657 s; 307.6 and 251.6 days).
+Every counted game had water on one level (none on both); no map came out dry, so no retry was needed. Outcomes:
+S red won 2, lost 6; T red won 3, lost 4.
+
+*The pairing did not hold, and why.* The same seed gave different games in the two arms (seed 4004: 290 days
+against 146; seed 4007: blue won against red won). Nullkiller2 is not deterministic across runs: its parallel
+loops gather results in the order threads finish (its own source marks one "potentially non-deterministic"),
+and level-ups are answered on another thread. The maps were mostly not the cause: for seeds 4001 and 4004 only
+the header's creation time differed (so the runner's file hash always differs; content hashes are needed), but
+seed 4007's objects and surface terrain differed too (1,506 against 1,493 water tiles): the generator's parallel
+zone filling is not always deterministic either. A per-game pairing of the arms is therefore not exact; the
+comparison rests on totals over unlike games, and a difference of a few percent is within its noise.
+
+## 2026-12-16 — Demonstration check, first results; a replay that is not reproducible; patch 0048 (written at 19:24)
+
+*What ran* (19:17 to 19:21, the build of 19:17 with `--demonstrations` and patch 0047, no game running).
+`hota_replay_local.py --demonstrations` on three completed games:
+
+| game | days | water | replay | seat | inputs, with own pre-action view | adventure commands, mapped to the interface | missing labels | naming something unseen | BattleAI actions | AI retreat/surrender |
+|---|---|---|---|---|---|---|---|---|---|---|
+| T 4007 | 103 | surface | verified, 25,174 inputs | red | 13,221, 13,221 | 10,734, 10,686 (99.6%) | teleport exit 31, dismiss stack 13, build boat 4 | 0 | 2,483 | 3 |
+| | | | | blue | 10,696, 10,696 | 8,856, 8,817 (99.6%) | teleport exit 28, build boat 7, dismiss 4 | 0 | 1,838 | 1 |
+| S 4001 | 211 | surface | verified, 58,968 inputs | red | 22,606, 22,606 | 21,491, 21,292 (99.1%) | teleport exit 179, dismiss 20 | 0 | 1,097 | 17 |
+| | | | | blue | 35,544, 35,544 | 32,055, 31,209 (97.4%) | teleport exit 687, dismiss 144, build boat 15 | 0 | 3,485 | 3 |
+| 3017 | 257 | none | diverged at input 30,956 | both | 30,957 replayed | (partial) | | 0 so far | | |
+
+The neutral side's battle actions (BattleAI for neutral stacks) were 1,257, 818 and 1,064 (to the divergence).
+Every other command maps to an interface action: moves, end of turn, purchases, construction, hiring, stack
+swaps, merges and splits, garrison swaps, upgrades, artifact moves, resource trades, artifact purchases, adventure
+spells, level-up choices, dialog answers and closing exchange windows. Retreats and surrenders are Nullkiller2's
+own decisions (BattleAI asks the adventure AI, `makeSurrenderRetreatDecision`), counted apart from BattleAI's
+tactical actions. One technical pack per seat (`AdvInterfaceReady`).
+*What this shows.* In the two verified games every command of both seats is paired with its seat's own view just
+before it, rebuilt from the recorded inputs alone, and no command named an object or a tile missing from that
+view. The labels the interface lacks are teleport exit choices, dismissing a stack and buying a boat. Not yet
+shown: that the paired views are what the policy path's observation encodes (the capture is the same code, not
+the same object), and training readiness in general.
+
+*The replay is not reproducible.* 3017's replay with the new option diverged at input 30,956 (a `BattleAttack`
+pack differed), although the same log had verified at 17:49. Three plain replays of it without the option, same
+build, 19:20: verified once; diverged at input 30,956; diverged at input 45,861 (again a `BattleAttack`). So the
+replay itself is not deterministic, independently of the capture; the verification detects it (it stops at the
+first difference) but cannot avoid it. *Cause found in the source:* for an attack that hits more than one stack
+(dragon breath, several heads, all-around attacks) the server takes the other targets from a set ordered by
+memory address (`CBattleInfoCallback::getAttackedCreatures`, `std::set<const CStack*>`) and draws each
+one's damage in that order; addresses differ between the recorded run and a replay. Patch 0024 had already made
+a spell's targets follow unit id; this one was missed. *Engine patch 0048* (server, always on): the extra targets
+of an attack are taken by unit id. Games recorded before it do not replay reliably; a game recorded with it is
+needed to show a reproducible demonstration (registered: three replays of each completed game of the next run,
+all three must verify to its recorded final digest). Other address-ordered containers remain in the rules
+(`CBonusSystemNode`'s node sets, `std::map<const CCreature*, SlotID>`); the repeated replays will show whether
+they matter.
+
+*Serial comparison, amended before it ran.* To save half an hour the profile is taken inside the comparison run:
+two clients of each arm sampled for 10 s twice, the same in both arms. Both arms run with patch 0048. Smoke test
+of `--serial-ai` (19:22, seed 4901, 60 s): day 60, no failure, 61.9 processor seconds, about one core.
