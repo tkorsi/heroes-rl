@@ -400,7 +400,7 @@ class Replay
 			if(!hero || hero->getOwner() != color)
 				return verdict("move_to", "hero_not_own");
 			if(move->path.size() != 1)
-				return verdict("move_to", "several_steps_in_one_command");
+				return verdict("move_to", "not_one_step");
 			const int3 step = hero->convertToVisitablePos(move->path.front());
 			if(step == hero->visitablePos())
 				return verdict("move_to", "stay_or_teleport"); // move_to reports its hero's own tile as reached
@@ -460,7 +460,8 @@ class Replay
 			const auto * creature = recruit->crid.toCreature();
 			if(creature->maxAmount(callback->getResourceAmount()) < static_cast<int>(recruit->amount))
 				return verdict(kind, "not_affordable");
-			if(!army->getSlotFor(recruit->crid).validSlot())
+			// War machines go to the hero's equipment, not to an army slot (as CGameHandler::recruitCreatures).
+			if(creature->warMachine == ArtifactID::NONE && !army->getSlotFor(recruit->crid).validSlot())
 				return verdict(kind, "no_slot");
 			return verdict(kind, "exact");
 		}
@@ -485,6 +486,16 @@ class Replay
 			if(town && (callback->getPlayerRelations(town->getOwner(), color) == PlayerRelations::ENEMIES
 				|| !town->hasBuilt(BuildingID::TAVERN) || town->getVisitingHero()))
 				return verdict(kind, "tavern_unavailable");
+			if(!town)
+			{
+				// A map tavern sells only to the player's hero standing on it.
+				bool visited = false;
+				for(const auto * visitor : callback->getVisitableObjs(object->visitablePos(), false))
+					if(const auto * hero = dynamic_cast<const CGHeroInstance *>(visitor))
+						visited = visited || hero->getOwner() == color;
+				if(!visited)
+					return verdict(kind, "tavern_unavailable");
+			}
 			return verdict(kind, "exact");
 		}
 		if(const auto * reply = dynamic_cast<const QueryReply *>(&pack))
