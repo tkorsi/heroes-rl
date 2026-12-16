@@ -30177,3 +30177,60 @@ reported apart and the worker generates another), fog on and no cheats checked p
 verified (no carry-over); generation and dry-map retries are inside the elapsed time; failures, crashes, cut-offs and
 dry maps are reported apart. Two windows back to back, seeds from 6001 and from 6501. Expected from recent
 processor time per game: roughly 35-50 verified games per window, against the target of 1,000 per hour.
+
+## 2026-12-17 — Two fresh one-hour A windows: 32 and 29 verified natural games; serial loops registered (written at 00:06)
+
+*What ran* (registered at 22:01). A1 22:01:36-23:01:41 (seeds from 6001) and A2 23:01:41-00:01:48 (seeds from
+6501), back to back, nothing else running: the 20:48 build with every opt-in switch off, Nullkiller2 against
+Nullkiller2 at difficulty 4 with BattleAI, parallel AI loops, 4 threads per game, 16 games at once, window 3,600 s,
+fresh full random L 108x108x2 maps generated inside the window from all eligible templates with water requested and
+checked, recording on (`--compress`). Run folders `vcmi-hota/runs/hour-A1-20261216` and `hour-A2-20261216`.
+
+| window | started | verified natural | cut off at the end | failures, crashes | dry maps | red won / lost | proc. s per verified game | proc. s per game day |
+|---|---|---|---|---|---|---|---|---|
+| A1 | 48 | 32 | 16 | 0, 0 | 0 | 14 / 18 | 1,147 | 2.893 |
+| A2 | 45 | 29 | 16 | 0, 0 | 0 | 17 / 12 | 1,210 | 2.882 |
+
+*Counted per the registered rule:* 32 and 29 verified natural games in the hour (no game from before a window
+counts; the 16 games running at each window's end are cut-offs). Every counted game passed the runner's checks
+(natural end, both seats Nullkiller2 at difficulty 4 with BattleAI, cheats not allowed, `open_map=0` for both
+seats, the port with its 12 town factions, two map levels, King starting resources). Every counted game had water
+on the surface level and none underground. 36 templates appeared among the 93 started games.
+
+*Where the hour went.* 92.3% and 93.6% of the 16 cores were busy (processor seconds of all games over 16 x 3,600 s);
+31.0% and 34.9% of that went to the games cut off at the window's end. Verified games took a median of 1,380 and
+1,327 s (90th percentile 2,326 and 2,077 s, longest 3,285 s) and a median of 375 and 377 game days (longest 1,213).
+Three cut-offs had run nearly the whole window without ending (1,102 days on Panic, 1,279 on Headquarters, 915 on
+Mini Nostalgia). Map generation took 4.0 and 2.9 s per game on average (321 s in all), compression 88 s in all; the
+compressed record of a verified game had a median of 8.5 MB. Resident memory per game: medians 1,205 and 977 MB,
+largest 6,077 MB.
+
+*Gap.* The target is 1,000 an hour; the measured 32 and 29 are 31 and 34 times short. At about 1,180 processor
+seconds per verified game the machine's 57,600 processor seconds an hour allow about 49 such games even with no
+window losses, so reaching the target at these game lengths needs about 20 times less processor time per game.
+
+*Other observations.* Nullkiller2 logged "failed to lock actors" in 2 of the 93 games (2 and 4 times; seeds 6021
+and 6509, both verified): at 16 games at once the parallel hero-chain search skipped six exchanges after seven
+retries, which no earlier run with 5 or 10 games at once showed. Factions (VCMI's own random choice, 196
+player-owned starting towns): inferno 39, dungeon 29, fortress 19, tower 17, bulwark 16, necropolis 14, rampart 13,
+stronghold 13, cove 12, conflux 10, factory 9, castle 5. The skew follows the start level: 86 starting towns were
+underground, 81 of them inferno, dungeon or necropolis, so the generator's random choice appears to suit the
+faction to the start zone (observed, cause not checked in the generator's code).
+
+*Registered: label check on a sample of these games.* Question: does the share of exact labels found on game 4007
+hold for fresh games of the hourly configuration? Sample, fixed before any label is seen: the four lowest verified
+seeds of each window (A1 6002-6005, A2 6501-6504). For each, three replays in this order on the build that recorded
+them: plain, labels (`--demonstrations --labels`), labels; four games at a time. Criteria: every attempt verifies to
+the recorded final digest; the two label attempts give identical per-seat digests of views and commands and
+identical label verdict counts. Reported per seat as for 4007. Diagnostic, no decision depends on it.
+
+*Registered: serial AI loops in the hourly configuration (S1, S2).* Question: with 16 games at once (the machine
+about 93% busy) does running the AIs' loops serially (patch 0047, `--serial-ai`; play not weaker by construction,
+see the 19:47 entry) give more verified natural games per hour? At saturation a parallel game gets about one core
+anyway, so its wall-time advantage over a serial game largely disappears, while serial play needed less processor
+time for the same progress on the saved maps (median Q/P 0.861) and never skips an exchange. Design: two one-hour
+windows run alone after the label check, the same as A1 and A2 except `--serial-ai`, seeds from 6001 (S1) and 6501
+(S2); the maps are generated fresh in each window and need not equal A1's and A2's for the same seed. Criterion:
+serial loops are adopted for the hourly configuration if S1 and S2 together have at least 65 verified natural games
+(at least 5% more than A1 and A2's 61) and neither has a failure or crash; otherwise parallel loops stay. Reported
+as for A1 and A2. Limitations: two windows per arm, run about two hours apart.
