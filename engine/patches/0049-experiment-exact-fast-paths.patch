@@ -1,0 +1,342 @@
+diff --git a/lib/mapping/CMap.h b/lib/mapping/CMap.h
+--- a/lib/mapping/CMap.h
++++ b/lib/mapping/CMap.h
+@@ -94,6 +94,17 @@
+ 	bool isCoastalTile(const int3 & pos) const;
+ 	inline bool isInTheMap(const int3 & pos) const;
+ 
++	/// Experiment (VCMI_EXPERIMENT_FAST_PATHS): for every tile and both sailing rules, which of its 8 neighbours
++	/// pass CPathfinderHelper::getNeighbours' tests of the map (in the map, passable, and when sailing no diagonal
++	/// step past a coast), in bits 0-7 in that function's order of directions, and which of them are land, in bits
++	/// 8-15. Built once, on first use: the terrain does not change during a game.
++	uint16_t experimentNeighbourMask(const int3 & tile, bool limitCoastSailing) const;
++	static constexpr std::array<int3, 8> experimentNeighbourDirections = {
++		int3(-1, +1, +0),	int3(0, +1, +0),	int3(+1, +1, +0),
++		int3(-1, +0, +0),	/* source pos */	int3(+1, +0, +0),
++		int3(-1, -1, +0),	int3(0, -1, +0),	int3(+1, -1, +0)
++	};
++
+ 	bool canMoveBetween(const int3 &src, const int3 &dst) const;
+ 	bool checkForVisitableDir(const int3 & src, const TerrainTile * pom, const int3 & dst) const;
+ 	int3 guardingCreaturePosition (int3 pos) const;
+@@ -290,6 +301,10 @@
+ 	/// a 3-dimensional array of terrain tiles
+ 	MapTilesStorage<TerrainTile> terrain;
+ 
++	/// See experimentNeighbourMask: two entries per tile, by level, column and row.
++	mutable std::once_flag experimentNeighbourOnce;
++	mutable std::vector<uint16_t> experimentNeighbourTable;
++
+ 	si32 uidCounter; 
+ 
+ public:
+diff --git a/lib/mapping/CMap.cpp b/lib/mapping/CMap.cpp
+--- a/lib/mapping/CMap.cpp
++++ b/lib/mapping/CMap.cpp
+@@ -305,6 +305,58 @@
+ 			return hero.get();
+ 	}
+ 	return nullptr;
++}
++
++uint16_t CMap::experimentNeighbourMask(const int3 & tile, bool limitCoastSailing) const
++{
++	std::call_once(experimentNeighbourOnce, [this]()
++	{
++		// The tests of CPathfinderHelper::getNeighbours, on this map's own tiles (what that function reads through a
++		// game state), for every tile once.
++		const int levelCount = levels();
++		experimentNeighbourTable.assign(static_cast<size_t>(levelCount) * width * height * 2, 0);
++		int3 pos;
++		for(pos.z = 0; pos.z < levelCount; ++pos.z)
++		{
++			for(pos.x = 0; pos.x < width; ++pos.x)
++			{
++				for(pos.y = 0; pos.y < height; ++pos.y)
++				{
++					const TerrainType * sourceTerrain = getTile(pos).getTerrain();
++					for(int sailing = 0; sailing < 2; ++sailing)
++					{
++						uint16_t mask = 0;
++						for(size_t index = 0; index < experimentNeighbourDirections.size(); ++index)
++						{
++							const int3 & dir = experimentNeighbourDirections[index];
++							const int3 destCoord = pos + dir;
++							if(!isInTheMap(destCoord))
++								continue;
++
++							const TerrainType * destTerrain = getTile(destCoord).getTerrain();
++							if(!destTerrain->isPassable())
++								continue;
++
++							if(sourceTerrain->isWater() && sailing && destTerrain->isWater() && dir.x && dir.y)
++							{
++								const int3 horizontalNeighbour = pos + int3{dir.x, 0, 0};
++								const int3 verticalNeighbour = pos + int3{0, dir.y, 0};
++								if(getTile(horizontalNeighbour).isLand() || getTile(verticalNeighbour).isLand())
++									continue;
++							}
++
++							mask |= 1 << index;
++							if(destTerrain->isLand())
++								mask |= 1 << (8 + index);
++						}
++						experimentNeighbourTable[((static_cast<size_t>(pos.z) * width + pos.x) * height + pos.y) * 2 + sailing] = mask;
++					}
++				}
++			}
++		}
++		logGlobal->info("Experiment fast paths: neighbour table built for a %dx%dx%d map", width, height, levelCount);
++	});
++	return experimentNeighbourTable[((static_cast<size_t>(tile.z) * width + tile.x) * height + tile.y) * 2 + (limitCoastSailing ? 1 : 0)];
+ }
+ 
+ bool CMap::isCoastalTile(const int3 & pos) const
+diff --git a/lib/pathfinder/CPathfinder.h b/lib/pathfinder/CPathfinder.h
+--- a/lib/pathfinder/CPathfinder.h
++++ b/lib/pathfinder/CPathfinder.h
+@@ -14,6 +14,7 @@
+ VCMI_LIB_NAMESPACE_BEGIN
+ 
+ class IGameInfoCallback;
++class CMap;
+ class PathfinderConfig;
+ class CGWhirlpool;
+ class TurnInfo;
+@@ -73,6 +74,9 @@
+ 	ui32 getTileMovementCost(const TerrainTile & dest, const TerrainTile & from, const TurnInfo * ti) const;
+ 
+ 	const IGameInfoCallback & gameInfo;
++	/// Experiment (VCMI_EXPERIMENT_FAST_PATHS): the game state's map, whose neighbour table getNeighbours reads;
++	/// null with the stock code or when gameInfo is no game state.
++	const CMap * experimentNeighbourMap = nullptr;
+ public:
+ 	enum EPatrolState
+ 	{
+diff --git a/lib/pathfinder/CPathfinder.cpp b/lib/pathfinder/CPathfinder.cpp
+--- a/lib/pathfinder/CPathfinder.cpp
++++ b/lib/pathfinder/CPathfinder.cpp
+@@ -15,11 +15,13 @@
+ #include "PathfindingRules.h"
+ #include "TurnInfo.h"
+ 
++#include "../ExperimentSwitches.h"
+ #include "../IGameSettings.h"
+ #include "../CPlayerState.h"
+ #include "../TerrainHandler.h"
+ #include "../RoadHandler.h"
+ #include "../callback/IGameInfoCallback.h"
++#include "../gameState/CGameState.h"
+ #include "../mapObjects/CGHeroInstance.h"
+ #include "../mapObjects/CGTownInstance.h"
+ #include "../mapObjects/MiscObjects.h"
+@@ -508,6 +510,12 @@
+ 	turnsInfo.reserve(16);
+ 	updateTurnInfo();
+ 	initializePatrol();
++
++	if(experimentFastPaths() != ExperimentFastPaths::OFF)
++	{
++		if(const auto * state = dynamic_cast<const CGameState *>(&gameInfo))
++			experimentNeighbourMap = &state->getMap();
++	}
+ 
+ 	whirlpoolProtection = Hero->hasBonusOfType(BonusType::WHIRLPOOL_PROTECTION);
+ 
+@@ -575,12 +583,14 @@
+ 	return turnsInfo[turn]->getMaxMovePoints(layer);
+ }
+ 
+-void CPathfinderHelper::getNeighbours(
++/// The stock body of CPathfinderHelper::getNeighbours, unchanged but for gameInfo coming as a parameter.
++static void stockNeighbours(
++	const IGameInfoCallback & gameInfo,
+ 	const TerrainTile & sourceTile,
+ 	const int3 & srcCoord,
+ 	NeighbourTilesVector & vec,
+ 	const boost::logic::tribool & onLand,
+-	const bool limitCoastSailing) const
++	const bool limitCoastSailing)
+ {
+ 	const TerrainType * sourceTerrain = sourceTile.getTerrain();
+ 
+@@ -617,6 +627,41 @@
+ 	}
+ }
+ 
++void CPathfinderHelper::getNeighbours(
++	const TerrainTile & sourceTile,
++	const int3 & srcCoord,
++	NeighbourTilesVector & vec,
++	const boost::logic::tribool & onLand,
++	const bool limitCoastSailing) const
++{
++	if(!experimentNeighbourMap)
++	{
++		stockNeighbours(gameInfo, sourceTile, srcCoord, vec, onLand, limitCoastSailing);
++		return;
++	}
++
++	// The map's table instead of eight lookups of tiles and terrains: the same tests on the same unchanging terrain
++	// (gameInfo is the game state, which reads that map unfiltered), so the same neighbours in the same order.
++	const size_t first = vec.size();
++	const uint16_t mask = experimentNeighbourMap->experimentNeighbourMask(srcCoord, limitCoastSailing);
++	for(size_t index = 0; index < CMap::experimentNeighbourDirections.size(); ++index)
++	{
++		if(!(mask & (1 << index)))
++			continue;
++
++		if(indeterminate(onLand) || onLand == static_cast<bool>(mask & (1 << (8 + index))))
++			vec.push_back(srcCoord + CMap::experimentNeighbourDirections[index]);
++	}
++
++	if(experimentFastPaths() == ExperimentFastPaths::VERIFY)
++	{
++		NeighbourTilesVector stock;
++		stockNeighbours(gameInfo, sourceTile, srcCoord, stock, onLand, limitCoastSailing);
++		if(!std::equal(vec.begin() + first, vec.end(), stock.begin(), stock.end()))
++			logGlobal->error("Experiment fast paths mismatch: neighbours of %s, sailing rule %d", srcCoord.toString(), limitCoastSailing);
++	}
++}
++
+ int CPathfinderHelper::getMovementCost(
+ 	const PathNodeInfo & src,
+ 	const PathNodeInfo & dst,
+diff --git a/lib/rewardable/Limiter.cpp b/lib/rewardable/Limiter.cpp
+--- a/lib/rewardable/Limiter.cpp
++++ b/lib/rewardable/Limiter.cpp
+@@ -12,6 +12,7 @@
+ #include "Limiter.h"
+ 
+ #include "../CPlayerState.h"
++#include "../ExperimentSwitches.h"
+ #include "../CSkillHandler.h"
+ #include "../callback/IGameInfoCallback.h"
+ #include "../constants/StringConstants.h"
+@@ -129,12 +130,27 @@
+ 	if (canLearnSkills && !hero->canLearnSkill())
+ 		return false;
+ 
+-	if (hero->manaLimit() != 0 && manaPercentage > 100 * hero->mana / hero->manaLimit())
+-		return false;
++	if(experimentFastPaths() != ExperimentFastPaths::OFF)
++	{
++		// Each limit once instead of twice: nothing changes the hero in between, so both calls give one value, and
++		// the movement limit builds a whole TurnInfo each time (a sizeable part of the adventure AI's evaluation).
++		const auto manaLimit = hero->manaLimit();
++		if (manaLimit != 0 && manaPercentage > 100 * hero->mana / manaLimit)
++			return false;
+ 
+-	if (hero->movementPointsLimit() != 0 && movePercentage > 100 * hero->movementPointsRemaining()/ hero->movementPointsLimit())
+-		return false;
++		const auto movementLimit = hero->movementPointsLimit();
++		if (movementLimit != 0 && movePercentage > 100 * hero->movementPointsRemaining()/ movementLimit)
++			return false;
++	}
++	else
++	{
++		if (hero->manaLimit() != 0 && manaPercentage > 100 * hero->mana / hero->manaLimit())
++			return false;
+ 
++		if (hero->movementPointsLimit() != 0 && movePercentage > 100 * hero->movementPointsRemaining()/ hero->movementPointsLimit())
++			return false;
++	}
++
+ 	for(size_t i=0; i<primary.size(); i++)
+ 	{
+ 		if(primary[i] > hero->getPrimSkillLevel(static_cast<PrimarySkill>(i)))
+diff --git a/AI/Nullkiller2/Pathfinding/AIPathfinderConfig.h b/AI/Nullkiller2/Pathfinding/AIPathfinderConfig.h
+--- a/AI/Nullkiller2/Pathfinding/AIPathfinderConfig.h
++++ b/AI/Nullkiller2/Pathfinding/AIPathfinderConfig.h
+@@ -25,6 +25,9 @@
+ 	private:
+ 		std::map<const CGHeroInstance *, std::unique_ptr<CPathfinderHelper>> pathfindingHelpers;
+ 		std::shared_ptr<AINodeStorage> aiNodeStorage;
++		/// Experiment (VCMI_EXPERIMENT_FAST_PATHS): the last helper returned and its hero.
++		const CGHeroInstance * experimentLastHero = nullptr;
++		CPathfinderHelper * experimentLastHelper = nullptr;
+ 
+ 	public:
+ 		AIPathfinderConfig(Nullkiller * aiNk, std::shared_ptr<AINodeStorage> nodeStorage, bool allowBypassObjects);
+diff --git a/AI/Nullkiller2/Pathfinding/AIPathfinderConfig.cpp b/AI/Nullkiller2/Pathfinding/AIPathfinderConfig.cpp
+--- a/AI/Nullkiller2/Pathfinding/AIPathfinderConfig.cpp
++++ b/AI/Nullkiller2/Pathfinding/AIPathfinderConfig.cpp
+@@ -16,6 +16,7 @@
+ #include "Rules/AIPreviousNodeRule.h"
+ 
+ #include "../../../lib/pathfinder/CPathfinder.h"
++#include "../../../lib/ExperimentSwitches.h"
+ 
+ namespace NK2AI
+ {
+@@ -52,6 +53,12 @@
+ 	CPathfinderHelper * AIPathfinderConfig::getOrCreatePathfinderHelper(const PathNodeInfo & source, const IGameInfoCallback & gameInfo)
+ 	{
+ 		auto hero = aiNodeStorage->getHero(source.node);
++		const bool fast = experimentFastPaths() != ExperimentFastPaths::OFF;
++		// The last hero's helper without the map lookup: the map holds one helper per hero and never drops one, so
++		// the lookup would return this same helper.
++		if(fast && experimentLastHelper && hero == experimentLastHero)
++			return experimentLastHelper;
++
+ 		auto & helper = pathfindingHelpers[hero];
+ 
+ 		if(!helper)
+@@ -59,6 +66,12 @@
+ 			helper.reset(new CPathfinderHelper(gameInfo, hero, options));
+ 		}
+ 
++		if(fast)
++		{
++			experimentLastHero = hero;
++			experimentLastHelper = helper.get();
++		}
++
+ 		return helper.get();
+ 	}
+ }
+diff --git a/lib/ExperimentSwitches.h b/lib/ExperimentSwitches.h
+new file mode 100644
+--- /dev/null
++++ b/lib/ExperimentSwitches.h
+@@ -0,0 +1,40 @@
++/*
++ * ExperimentSwitches.h, part of VCMI engine
++ *
++ * Authors: listed in file AUTHORS in main folder
++ *
++ * License: GNU General Public License v2.0 or later
++ * Full text of license available in license.txt file, in main folder
++ *
++ */
++#pragma once
++
++VCMI_LIB_NAMESPACE_BEGIN
++
++/// Experiments: VCMI_EXPERIMENT_FAST_PATHS selects exact shortcuts for work the adventure AI repeats often.
++/// Unset or "0": the stock code. "1": the shortcuts, each giving the value the stock code gives. "verify": the
++/// shortcuts, and each shortcut's result is also computed the stock way and compared; a difference is logged as an
++/// error starting "Experiment fast paths mismatch".
++enum class ExperimentFastPaths : uint8_t
++{
++	OFF,
++	ON,
++	VERIFY
++};
++
++inline ExperimentFastPaths experimentFastPaths()
++{
++	static const ExperimentFastPaths mode = []
++	{
++		const char * value = std::getenv("VCMI_EXPERIMENT_FAST_PATHS");
++		const std::string text = value ? value : "";
++		if(text == "1")
++			return ExperimentFastPaths::ON;
++		if(text == "verify")
++			return ExperimentFastPaths::VERIFY;
++		return ExperimentFastPaths::OFF;
++	}();
++	return mode;
++}
++
++VCMI_LIB_NAMESPACE_END

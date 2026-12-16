@@ -1,0 +1,174 @@
+diff --git a/AI/Nullkiller2/Pathfinding/AINodeStorage.h b/AI/Nullkiller2/Pathfinding/AINodeStorage.h
+--- a/AI/Nullkiller2/Pathfinding/AINodeStorage.h
++++ b/AI/Nullkiller2/Pathfinding/AINodeStorage.h
+@@ -138,12 +138,25 @@
+ 	FINAL // same as SINGLE but for heroes from CHAIN pass
+ };
+ 
++/// Experiment (VCMI_EXPERIMENT_FAST_PATHS): a compact copy of the three fields of a node slot that
++/// AINodeStorage::getOrCreateNode compares, so a tile's slots are scanned in a few cache lines instead of one or two
++/// per slot. Written wherever those fields of a stored node are written (the storage's setup and getOrCreateNode).
++struct AINodeKey
++{
++	const ChainActor * actor = nullptr;
++	uint32_t version = std::numeric_limits<uint32_t>::max();
++	EPathfindingLayer layer = EPathfindingLayer::WRONG;
++};
++
+ class AISharedStorage
+ {
+ 	// 1-3 - position on map[z][x][y]
+ 	// 4 - chain + layer (normal, battle, spellcast and combinations, water, air)
+ 	static std::shared_ptr<boost::multi_array<AIPathNode, 4>> shared;
+ 	std::shared_ptr<boost::multi_array<AIPathNode, 4>> nodes;
++	/// The nodes' keys (see AINodeKey), allocated only with the fast paths on.
++	static std::shared_ptr<boost::multi_array<AINodeKey, 4>> sharedKeys;
++	std::shared_ptr<boost::multi_array<AINodeKey, 4>> keys;
+ public:
+ 	static std::mutex locker;
+ 	static uint32_t version;
+@@ -156,6 +169,18 @@
+ 	{
+ 		return (*nodes)[tile.z][tile.x][tile.y];
+ 	}
++
++	STRONG_INLINE
++	bool hasKeys() const
++	{
++		return keys != nullptr;
++	}
++
++	STRONG_INLINE
++	boost::detail::multi_array::sub_array<AINodeKey, 1> getKeys(int3 tile) const
++	{
++		return (*keys)[tile.z][tile.x][tile.y];
++	}
+ };
+ 
+ class AINodeStorage : public INodeStorage
+diff --git a/AI/Nullkiller2/Pathfinding/AINodeStorage.cpp b/AI/Nullkiller2/Pathfinding/AINodeStorage.cpp
+--- a/AI/Nullkiller2/Pathfinding/AINodeStorage.cpp
++++ b/AI/Nullkiller2/Pathfinding/AINodeStorage.cpp
+@@ -11,6 +11,7 @@
+ #include "AINodeStorage.h"
+ 
+ #include "../../../lib/CPlayerState.h"
++#include "../../../lib/ExperimentSwitches.h"
+ #include "../../../lib/IGameSettings.h"
+ #include "../../../lib/callback/IGameInfoCallback.h"
+ #include "../../../lib/mapping/CMap.h"
+@@ -28,6 +29,7 @@
+ {
+ 
+ std::shared_ptr<boost::multi_array<AIPathNode, 4>> AISharedStorage::shared;
++std::shared_ptr<boost::multi_array<AINodeKey, 4>> AISharedStorage::sharedKeys;
+ uint32_t AISharedStorage::version = 0;
+ std::mutex AISharedStorage::locker;
+ std::set<int3> committedTiles;
+@@ -47,6 +49,10 @@
+ 	{
+ 		shared.reset(new boost::multi_array<AIPathNode, 4>(boost::extents[sizes.z][sizes.x][sizes.y][numChains]));
+ 		nodes = shared;
++		// The keys start as the nodes do: version -1, no actor, layer WRONG (AINodeKey's defaults).
++		if(experimentFastPaths() != ExperimentFastPaths::OFF)
++			sharedKeys.reset(new boost::multi_array<AINodeKey, 4>(boost::extents[sizes.z][sizes.x][sizes.y][numChains]));
++		keys = sharedKeys;
+ 
+ 		foreach_tile_pos(
+ 			cc,
+@@ -62,7 +68,10 @@
+ 		);
+ 	}
+ 	else
++	{
+ 		nodes = shared;
++		keys = sharedKeys;
++	}
+ }
+ 
+ AISharedStorage::~AISharedStorage()
+@@ -72,6 +81,11 @@
+ 	{
+ 		shared.reset();
+ 	}
++	keys.reset();
++	if(sharedKeys && sharedKeys.use_count() == 1)
++	{
++		sharedKeys.reset();
++	}
+ }
+ 
+ void AIPathNode::addSpecialAction(std::shared_ptr<const SpecialAction> action)
+@@ -189,6 +203,72 @@
+ 	if(blocked(pos, layer))
+ 	{
+ 		return std::nullopt;
++	}
++
++	if(nodes.hasKeys())
++	{
++		// The same scan over the compact keys: the first slot not taken in this version, or the slot of this actor
++		// and layer, whichever comes first; the keys hold the nodes' own values, so the same slot.
++		auto keys = nodes.getKeys(pos);
++		int found = -1;
++		bool claim = false;
++		for(auto i = 0; i < total; i++)
++		{
++			const AINodeKey & key = keys[i];
++			if(key.version != AISharedStorage::version)
++			{
++				found = i;
++				claim = true;
++				break;
++			}
++
++			if(key.actor == actor && key.layer == layer)
++			{
++				found = i;
++				break;
++			}
++		}
++
++		if(experimentFastPaths() == ExperimentFastPaths::VERIFY)
++		{
++			int stockFound = -1;
++			bool stockClaim = false;
++			for(auto i = 0; i < total; i++)
++			{
++				const AIPathNode & node = chains[i];
++				if(node.version != AISharedStorage::version)
++				{
++					stockFound = i;
++					stockClaim = true;
++					break;
++				}
++
++				if(node.actor == actor && node.layer == layer)
++				{
++					stockFound = i;
++					break;
++				}
++			}
++			if(stockFound != found || stockClaim != claim)
++				logAi->error("Experiment fast paths mismatch: node slot at %s layer %d, fast %d/%d, stock %d/%d",
++					pos.toString(), static_cast<int>(layer), found, claim, stockFound, stockClaim);
++		}
++
++		if(found < 0)
++		{
++			aiNk->pathfinderTurnStorageMisses.fetch_add(1);
++			return std::nullopt;
++		}
++
++		AIPathNode & node = chains[found];
++		if(claim)
++		{
++			node.reset(layer, getAccessibility(pos, layer));
++			node.version = AISharedStorage::version;
++			node.actor = actor;
++			keys[found] = AINodeKey{actor, AISharedStorage::version, layer};
++		}
++		return &node;
+ 	}
+ 
+ 	for(auto i = 0; i < total; i++)

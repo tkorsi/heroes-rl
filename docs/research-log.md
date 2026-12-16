@@ -29895,3 +29895,37 @@ seats Nullkiller2 with BattleAI (the runner's own lines) in both; Nullkiller2's 
 counted (the parallel run skips that exchange). Measure: processor seconds at the largest tenth day both arms'
 games of a map reached, Q/P per map. Criterion: Q adopted if the median ratio is at most 0.95, Q has no failure or
 crash and no lower share of verified games; otherwise P stays. Generation is not timed here.
+
+## 2026-12-16 — Profiles of the serial run; exact shortcuts written and registered (patches 0049, 0050) (written at 19:47)
+
+*Profiles (exploratory run, two clients per arm sampled for 10 s at about 8 and 20 minutes; 39,054 and 39,109 busy
+samples over both arms).* Nullkiller2's path update (`AIPathfinder::updatePaths`) is 52-53% of all busy samples in
+both rounds. With four threads per game the workers' idle spinning is small: 3.6% and 4.8% of the parallel arm's busy
+samples, 0.5% and 0.2% of the serial arm's (47% in the 16-thread profile of 16:07). Exactly avoidable work found:
+
+| Part (inclusive, both arms) | round 1 | round 2 |
+|---|---|---|
+| `AINodeStorage::getOrCreateNode` (scan of up to 32 node slots, about 112 bytes each) | 9.0% | 7.8% |
+| `CPathfinderHelper::calculateNeighbourTiles` (8 tile and terrain lookups per node) | 10.9% | 10.3% |
+| `Rewardable::Limiter::heroAllowed` (a whole TurnInfo built twice per call for one value) | 3.6% | 2.6% |
+| `AIPathfinderConfig::getOrCreatePathfinderHelper` (a map lookup per node) | 1.6% | 1.9% |
+
+*Written (engine, off by default; `python3 tools/prepare_vcmi.py --check` verified; not built yet).* Patch 0049,
+`VCMI_EXPERIMENT_FAST_PATHS`: (1) the map keeps, built once on first use, which of each tile's 8 neighbours pass
+`getNeighbours`' tests (in the map, passable, no diagonal step past a coast when sailing) and which are land; the
+helper reads it when its game information is the game state (unfiltered, as the stock lookups are), in the stock
+order; (2) the reward limiter computes each limit once instead of twice (nothing changes in between); (3) Nullkiller2
+returns the last hero's helper without the map lookup. Patch 0050: a compact copy of the three fields
+`getOrCreateNode` compares (version, actor, layer), written wherever those fields of a stored node are, scanned in
+place of the nodes. Value `verify`: each table and index result is also computed the stock way and any difference
+logged as "Experiment fast paths mismatch". The runner passes `--fast-paths 1|verify`, counts mismatches and table
+builds, and does not count a game whose table was never built or, in verify mode, that had any mismatch.
+
+*Registered.* Hypothesis: the shortcuts lower the processor time per game day by about 10-15% and change no result.
+(a) Exactness: games in verify mode on saved maps, both parallel and serial settings, played to their natural end;
+criterion zero mismatches over at least four natural ends and 1,000 game days. Limit: in parallel mode Nullkiller2's
+own threads race on the shared node storage in the stock code too; there identical results cannot be shown, only the
+same computation. (b) Speed: the same build with the switch on against off, same saved maps, both arms at once;
+measure and threshold as in the serial comparison (median ratio at most 0.95). (c) With the switch off the build runs
+the stock code; replays of games recorded before the build must still verify. Order: the replays and the deciding
+serial comparison first, on the current build, then the build, then (a) and (b).
