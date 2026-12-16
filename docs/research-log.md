@@ -28751,3 +28751,32 @@ takes 88,907 page faults against 91,784.
 
 *Assessment.* (a) to (d) are met, and slice 11 goes to the fourteenth comparison; its code is committed with this
 entry. As registered with slice 12, that comparison includes `t27` if slice 12 passes its own checks first.
+
+### 2026-12-16 — Slice 12's builds and checks: the training games and every gate game the same; 2.4% and 0.9% fewer processor seconds alone
+
+*What ran* (13:23:56 to 13:32:16 EET, private chain `chain-t27.sh`). The instrumented folder `vcmi/build-pgogen`
+rebuilt the two files of patch 0042 and the two of patch 0041 (built after slice 6) and was frozen as runtime
+`claude-games10x-v21gen`. The six training games of slice 6, played alone at once on it with TBB in LLVM's
+continuous mode, gave their known digests (standing 53285, 53359 and 53470; walk 56911, 56985 and 57096): (a) is
+met. Their 24 raw profiles merged into `games-10x/pgo/engine-v2.profdata` (38,691,248 bytes, sha256
+`f1fa478b...dc8a6`). `vcmi/build-lto` was configured again with that profile, recompiled all 788 sources (ThinLTO
+compiles emit bitcode; the code is generated at the links, 78 s in all) and was frozen as runtime
+`claude-games10x-v21`. Version `t27` is the seat of `t26` (`src-t26`, the pool) on it.
+
+*Gates (b).* The 22 gate games with `t27`, 13:25 to 13:29 EET: every digest the known one, plainly and in the
+check mode, every game reporting the pool loaded.
+
+*Alone (c)*, 13:29 to 13:32 EET, load 5.2: four alternating rounds in the copy path, processor seconds of the
+game's copy (mean, [range]):
+
+| Game | `t26` | `t27` | Change |
+|---|---|---|---|
+| walk 57027 | 0.138 [0.130–0.150] | 0.135 [0.130–0.140] | −1.8% |
+| stand 53313 | 7.170 [7.140–7.220] | 7.000 [6.950–7.030] | −2.4% |
+| walk 56880 | 8.270 [8.200–8.340] | 8.193 [8.110–8.310] | −0.9% |
+
+Every `t27` round is below every `t26` round on 53313; on 56880 the ranges overlap. One digest a game.
+
+*Assessment.* (a) to (c) are met. The fourteenth comparison runs extended, as registered (list `batch-reg14.list`,
+started 13:34 EET). Before it, one game of each line was profiled alone with `t27` (macOS `sample`, private
+reports `one-stand-t27-53313.txt` and `one-walk-t27-56880.txt`) for the choice of the next slice.
