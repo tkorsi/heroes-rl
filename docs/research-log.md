@@ -30084,3 +30084,39 @@ P 4102 and Q 4101, serial run Q 4005); the label check is a fourth such replay. 
 raw starts must also be equal per map (the first check of 0051). Criteria as registered at 19:47: zero mismatches
 over at least four natural ends and 1,000 game days, every game verified as before plus the shortcuts active.
 Check (b), the speed comparison, follows on its own after (a).
+
+## 2026-12-16 — Label check on a verified game; old recordings replay on the new build (written at 20:50)
+
+*Check (c), 20:49:09-20:49:52.* Plain replays on the 20:48 build (switches off) of three games recorded on the
+19:22 build: saved-map P 4102 (21,600 inputs), saved-map Q 4101 (83,575) and serial run Q 4005 (93,859) all
+verify to their recorded final state.
+
+*Label check, 20:49:06-20:49:47.* `vcmireplay --demonstrations --labels` on serial run P seed 4007 (89 days,
+20,567 inputs): verified (41.4 s, 18.3 s of it in the label check). Its per-seat view and command sequences equal
+those of the two earlier demonstration attempts of this game (5 of 5 attempts verified, seats agree).
+
+| | red | blue | both |
+|---|---|---|---|
+| adventure commands (Nullkiller2) | 6,594 | 8,926 | 15,520 |
+| with an interface action type (type coverage) | 6,556 | 8,886 | 15,442 (99.5%) |
+| checked for exact arguments | 6,033 | 8,121 | 14,154 (91.2%) |
+| exact: the interface offers exactly this command (validated executable labels) | 5,891 | 7,863 | 13,754 (88.6%) |
+| checked, not exact | 142 | 258 | 400 (2.6%) |
+| types not checked yet | 561 | 805 | 1,366 (8.8%) |
+
+Exact by kind (both seats): move_to 12,696, close (garrison and window queries) 245, recruit in town 260, at an
+external dwelling 1, end_turn 177, choose_dialog 174, construct 94, choose_level_up 87, hire_hero 20. Not exact:
+sailing steps 140 and boarding a boat (the planner finds no route onto the boat's tile) 25; staying on the own tile
+(revisits and teleport entries) 71, teleport exit replies 58 and steps onto a teleport sent as transit (the
+interface's planner marks transit only in the air or on water) 25; yes/no dialogs of families the interface's
+dialog reader does not support 77; four steps to an adjacent tile for which the planner's cheapest route is not
+the direct step. Not checked: ArrangeStacks 911, TradeOnMarketplace 265, ExchangeArtifacts 123, UpgradeCreature
+27, GarrisonHeroSwap 18, BuildBoat 10, DisbandCreature 8, DismissHero 2, BuyArtifact 1, CastAdvSpell 1. Apart:
+3,948 BattleAI actions, 7 Nullkiller2 retreats or surrenders, 1,090 neutral battle actions.
+
+*Reading.* On this game 88.6% of Nullkiller2's adventure commands are labels the interface can issue exactly, as
+judged from the seat's own view; this is a lower bound for usable labels, because 8.8% are of types the check does
+not cover yet. The missing labels are boats, teleports and revisits (outside the interface's travel modes) and
+unsupported dialog families. Limits: one game of 89 days; the legality rules for recruitment and hiring mirror the
+engine's rules rather than the interface's own offer lists; army and artifact transfers, trades and upgrades are
+not checked.
