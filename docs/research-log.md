@@ -28999,3 +28999,110 @@ checkpoint digest) and observed starting conditions, the map's identity, per-pla
 files with digests, the game's own saves kept, result, failures and processor time. `games_in_window` counts a game
 only if it started and ended inside the measured window, reached a natural end and recorded no failure; everything
 else is reported by reason (local test: a cut-off, a failed and a late game are excluded).
+
+*Correction (15:21 EET, from the clock).* Several times in the entries above were estimates, not clock readings, and
+are 6 to 18 minutes late. Measured from file times and commit times: the F2 starts ran from 14:51:17 to 14:59:21;
+F2i from about 15:02:50 to 15:03:58 (not 15:12); the first commit of the work at 15:04:09 and the package commit at
+15:04:39 (the renaming correction was written just before it, not at 15:16); F2j from about 15:05:30 to 15:05:51
+(not 15:20); the last commit at 15:06:42. The status file, which said 15:18 and then 15:24, was last written at
+15:06:56. From now on every time in this journal and in the status file is read from the clock when written.
+
+## 2026-12-16 — The user closes the screen question: no game client in research, an original in-process core
+
+*Received about 15:12 EET* (the first clock reading after it was 15:12:40). The user chose none of the four ways of
+seeing the game's screen and closed the question. Their decisions, summarized:
+
+- The original HotA executable is no longer required for research games. The Wine controller, a plugin, X11 and
+  blind key sequences are parked. No screens, pixels, rendering, user interface, input emulation or game client in
+  research. The user's installation, archives, saves and running game are left alone. VCMI stays stopped.
+- Wanted: the fastest possible in-process research environment with direct structured access to the game state and
+  functions that change it, with HotA as the behavioral reference. First separate the transition rules from the
+  teacher's decision algorithm, and check for an officially reusable rules or AI library, documented interfaces or
+  permitted structured demonstrations. No copying of proprietary code or assets, no recreation of the commercial
+  game, no bypassing of protections, no silent substitution of another engine. Where the native AI or an exact
+  transition is unavailable, the gap is stated with evidence. Work continues on an original research core from
+  public mechanics and permitted data; any proxy teacher or partial scenario is labeled separately.
+- First checkpoint: a deterministic C or C++ state with typed reset(seed, config), observe(side), legal_actions,
+  apply(action), terminal and result, and state hashing. The simulator owns the full state; each policy sees only
+  its player's knowledge, legal moves included. To be shown: a real transition, an invalid action rejected without
+  any change, and deterministic reconstruction from a versioned initial state, its random numbers and the ordered
+  actions, with verified hashes; compact decision logs for both colors, so that chosen losses can be shown later.
+  No renderer. A client that plays through HotA's interface comes only after a capable network.
+- Targets unchanged: A, 1,000 games an hour of the strongest verified HotA teacher against itself at King; B, 5,000
+  games an hour of a real network against itself; full random L with underground, all options, real decisions and
+  battles, one against one. Fidelity, teacher identity, missing mechanics, usable traces and measured end-to-end
+  rates are reported separately; partial implementations and proxy policies never count toward the targets.
+- The permission for local offline research checks, profiling and throughput runs continues for this task only.
+  No training, paid services, online play, publication, or committed tests and validation tooling.
+
+*Consequences.* `hota_engine/` (instances, sandbox, controller) stays in Git unchanged and is parked; the four
+research instances stay in private storage; nothing of it runs. The only HotA computer player known is code inside
+the game client, which research may no longer run: unless an official reusable form exists, target A has no
+admissible teacher, and that gap is recorded rather than worked around. HotA's exact transitions likewise exist
+only in the client. The research core therefore implements its own rules from public mechanics, with its own
+content (factions, units and numbers), and reports for each mechanic how it relates to HotA.
+
+## 2026-12-16 — Research core checkpoint 1 registered (before any run)
+
+*Intended.* A new folder `simcore/` (C++20, Apple clang 17, no third-party code): an original turn-based strategy
+core in the genre, without rendering. Its state is one plain structure without padding (checked when compiling),
+so its bytes are canonical and are hashed directly. Functions: reset(seed, config) for a random 108 by 108 map with
+two levels from the core's own generator; observe(side); legal_actions(side); apply(side, action), which returns an
+error and leaves the state untouched for any action that is not legal; terminal and result; hash. A decision log
+holds a header (rules version, generator version, configuration, seed, initial hash), every decision with its side,
+state hashes at checkpoints, and the result; replay rebuilds the game from the header and verifies every hash.
+
+*Rules intended for checkpoint 1, a partial scenario:* terrain costs and obstacles, two levels joined by gates, fog
+of war that stays lifted once explored, heroes with movement points and seven army slots, towns (dwellings,
+recruiting, weekly growth, daily income), mines, resource piles, neutral guards that block their neighbors, hex
+battles (move, melee with retaliation, shooting, wait, defend), experience and levels, and defeat by losing every
+town and hero. Known to be missing: magic, artifacts, secondary skills, water travel, morale and luck, retreat and
+surrender, sieges and most kinds of map objects. Whatever is actually implemented is recorded with the result.
+
+*Acceptance criteria.* (1) reset gives the same initial hash in repeated runs and in separate processes; (2) a legal
+action changes the state as its rule says, and the hash; (3) every invalid action of a set (wrong side, malformed
+code, blocked or unexplored tile, unaffordable recruit, a battle action outside a battle) is rejected and the state
+bytes stay identical; (4) a full game between two policies (scripted proxies, labeled as such) is logged, rebuilt
+from its log with every recorded hash and the final hash reproduced, and a log with one changed action is detected;
+(5) for each side, the observation and the legal actions are identical for two states that differ only in what that
+side cannot see. Nothing is claimed about HotA fidelity, teacher strength or targets A and B.
+
+## 2026-12-16 — The standalone core is stopped before any code; VCMI with the community HotA port instead
+
+*Received about 15:25 EET* (the first clock reading after it was 15:25:07). The user stopped the standalone core
+and replaced the plan. Summarized:
+
+- Stop writing the standalone `simcore` engine; cancel outstanding custom-engine tasks and the survey of native
+  HotA interfaces, background agents included; preserve all work and checkpoints. The native HotA client in Wine
+  (`hota_engine/`) and the previous small-map VCMI speed queue stay parked.
+- New: VCMI with the community Horn of the Abyss port (`github.com/vcmi-mods/horn-of-the-abyss`), in this project,
+  reusing the existing VCMI research pipeline; no new game engine. Headless and structured in memory, no screens or
+  input emulation; a portable player observation and action interface without hidden information for the network;
+  compact decision logs for both seats for later replay. Original HotA is a future transfer target only. The
+  user's game, setup, saves and archives are left alone.
+- Two separate sustained targets on this machine, on full random L maps (108 by 108, surface and underground), one
+  against one, full mechanics, all factions, water, artifacts, spells, economy, heroes and battles. A: 1,000
+  completed Nullkiller-against-Nullkiller games an hour, both seats the strongest stock Nullkiller at maximum
+  difficulty, with the actual modules, difficulty, bonuses and tactical controller verified; no native HotA AI and
+  no proxy. B: 5,000 completed neural-against-neural games an hour with real model inference for each side, the
+  weights and any delegated control identified; BattleAI is never counted as learned tactics; adventure-only
+  preliminary rates are reported separately.
+- Order of work: verify and pin a compatible VCMI and port version, the dependencies, the enabled modules and the
+  HotA content actually loaded, from public distribution channels into isolated local project data, committing no
+  game content; check the single-level restriction and the flattened x/y indexing, and remove the legacy S-map and
+  feature restrictions on the full L path; verify a first complete L game and trace per mode; then baseline,
+  profile, optimize and repeat on fresh maps. End-to-end games an hour include generation, inference and recording;
+  failures and cutoffs are reported separately; only full verified natural outcomes count; short-run estimates are
+  shown apart from repeated hour-long measurements; gaps with original HotA are recorded.
+- Permission: local offline profiling and comparative throughput checks for these two targets. No training, online
+  games, paid resources, overages, external contacts, publication, pushes, pull requests or merges; no contacting
+  developers or Russian individuals; tests and diagnostic tooling stay local and out of commits.
+
+*Stopped, as found at 15:25.* No code of the standalone core had been written (`simcore/` does not exist); its
+checkpoint 1 registration above stays as a record and never ran. No process of this work was running. The background
+survey had already finished (about 15:24); its findings are preserved as received and not pursued further: the
+official HotA FAQ asks that HotA resources not be used in other projects and discourages ports to other engines,
+VCMI among them ("We do not condone the use of HotA resources in any other projects"; a request, not a license); no
+official rules or AI library, SDK, API, plugin interface or dataset was found; the official documentation covers the
+editors, the event system, the template format and gameplay notes, not the base formulas; the license of the
+Complete edition was not read.
