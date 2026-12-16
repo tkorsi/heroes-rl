@@ -41,6 +41,28 @@ int environmentInteger(const char * key, int fallback, int minimum, int maximum)
 	return static_cast<int>(result);
 }
 
+/// The table of a hosted seat's functions that EXPLORER_RL_CALLBACKS_<player> names, as connectPolicy reads it; null
+/// without one, and for a value that is no address (connectPolicy then reports it).
+const HeroesPolicyCallbacks * hostedCallbacks(int player)
+{
+	if(!std::getenv("EXPLORER_RL_PLAYERS"))
+		return nullptr;
+	const char * table = std::getenv(("EXPLORER_RL_CALLBACKS_" + std::to_string(player)).c_str());
+	if(!table || !*table)
+		return nullptr;
+	char * end = nullptr;
+	const auto address = std::strtoull(table, &end, 10);
+	if(!address || !end || *end)
+		return nullptr;
+	return reinterpret_cast<const HeroesPolicyCallbacks *>(static_cast<uintptr_t>(address));
+}
+
+bool inProcessTransport() ///< EXPLORER_RL_TRANSPORT=in-process: the policy is a native session's, never a table
+{
+	const char * mode = std::getenv("EXPLORER_RL_TRANSPORT");
+	return mode && std::string(mode) == "in-process";
+}
+
 int64_t microsecondsSince(std::chrono::steady_clock::time_point start)
 {
 	return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
@@ -327,6 +349,22 @@ void ExplorerRL::initGameInterface(std::shared_ptr<Environment> ENV, std::shared
 	dayLines = environmentInteger("EXPLORER_RL_DAY_LINES", 0, 0, 1) == 1;
 	if(battleRecord)
 		openBattleRecord();
+	// The typed parts of a hosted seat whose table reads them are chosen here, before the seat is registered for
+	// captures, as every other switch a view is written with. Chosen when the worker had connected, a view captured
+	// before then was JSON and the next typed: two unequal views of one game state, and a seat was sent its first
+	// view twice (seen once in 600 loaded walk games; a connection 5 ms late repeats it).
+	if(!explorer_rl::ContextualEvidence::replaying() && !inProcessTransport())
+		if(const auto * table = hostedCallbacks(playerID.getNum()); table && callbackTableTyped(table))
+		{
+			const char * typed = std::getenv("HEROES_TYPED_ARMIES");
+			if(!(typed && std::string(typed) == "0"))
+			{
+				typedArmyLists = std::make_unique<explorer_rl::TypedArmyLists>(playerID.getNum());
+				typedArmies = true;
+				const char * rows = std::getenv("HEROES_TYPED_ROWS");
+				typedRows = callbackTableRows(table) && !(rows && std::string(rows) == "0");
+			}
+		}
 	{
 		std::lock_guard registry(registryMutex);
 		seats.push_back(this);
@@ -382,7 +420,8 @@ void ExplorerRL::connectPolicy()
 	if(explorer_rl::ContextualEvidence::replaying())
 		return;
 	auto endpoint = native_session::claimPolicy(playerID.getNum(), episode);
-	bool rowsTyped = false;
+	if(endpoint && typedArmyLists)
+		throw std::runtime_error("A seat given typed parts is bound to an in-process policy");
 	if(!endpoint)
 	{
 		if(const char * mode = std::getenv("EXPLORER_RL_TRANSPORT"); mode && std::string(mode) == "in-process")
@@ -403,16 +442,9 @@ void ExplorerRL::connectPolicy()
 			if(!address || !end || *end)
 				throw std::runtime_error(tableKey + " is not an address");
 			const auto * callbacks = reinterpret_cast<const HeroesPolicyCallbacks *>(static_cast<uintptr_t>(address));
-			const char * typed = std::getenv("HEROES_TYPED_ARMIES");
-			if(callbackTableTyped(callbacks) && !(typed && std::string(typed) == "0"))
-			{
-				typedArmyLists = std::make_unique<explorer_rl::TypedArmyLists>(playerID.getNum());
-				endpoint = makeCallbackPolicyTransport(callbacks, typedArmyLists->source());
-				const char * rows = std::getenv("HEROES_TYPED_ROWS");
-				rowsTyped = callbackTableRows(callbacks) && !(rows && std::string(rows) == "0");
-			}
-			else
-				endpoint = makeCallbackPolicyTransport(callbacks);
+			// With the typed parts initGameInterface chose before the first view.
+			endpoint = typedArmyLists ? makeCallbackPolicyTransport(callbacks, typedArmyLists->source())
+				: makeCallbackPolicyTransport(callbacks);
 		}
 		else if(path && *path)
 			endpoint = makeLocalSocketPolicyTransport(path, timeoutSeconds);
@@ -429,8 +461,6 @@ void ExplorerRL::connectPolicy()
 		endpoint->close();
 		throw std::runtime_error("Stopped while connecting to policy endpoint");
 	}
-	typedArmies = typedArmyLists != nullptr;
-	typedRows = typedArmies && rowsTyped;
 	std::atomic_store(&policyTransport, std::move(endpoint));
 }
 

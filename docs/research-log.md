@@ -27734,3 +27734,66 @@ since; and the check mode also requires the kept list's JSON to equal the rows' 
 
 *The comparison* (list `batch-reg7.list`, as registered: base, `t16` and `t17` alternating, two runs of 300 games
 each per line, 24 slots) started at 00:42:05 EET with a load average of 3.5.
+
+*The comparison's result* (00:42 to 02:00 EET; load averages 3.5 to 20 on the standing line and 18 to 60 on the
+walk line; nothing else of mine ran). 3,600 of 3,600 games usable, none failed; every run of a line played the same
+days and decisions a game (352.5 and 65,906 standing, 216.3 and 16,848 walking). This batch's runs only:
+
+| Line | Version | usable games an hour (two runs) | against base | processor s a game | against `t16` |
+|---|---|---|---|---|---|
+| stand | base | 1,608.0; 1,606.3 | 1 | 31.23 | |
+| stand | `t16` | 3,155.4; 3,190.6 | 1.974 | 16.07 | 1 |
+| stand | `t17` | 3,321.1; 3,342.0 | **2.073** | 15.24 | **0.948** |
+| walk | base | 1,781.4; 1,788.0 | 1 | 28.91 | |
+| walk | `t16` | 7,329.7; 7,465.8 | 4.145 | 6.96 | 1 |
+| walk | `t17` | 7,648.9; 7,574.6 | **4.265** | 6.80 | **0.977** |
+
+- *Against `t16`* (the registered measure): 5.2% fewer processor seconds a game standing and 2.3% fewer walking;
+  every `t17` run is below every `t16` run on both lines. The registered expectation (3 to 6% and 2 to 4%) is met
+  on both lines. Usable games an hour are 1.050 and 1.029 times `t16`'s. Cores used: 14.05 to 14.44 for every
+  hosted run, 13.94 to 14.35 for the base.
+- *Games.* Standing: all 600 games of `t17` are the class "game" against the base and against `t16`, and its two
+  runs agree. Walking, against `t16`'s four runs (which agree on all 300 games): 599 "game" and one "end", game
+  56873 of the first `t17` run (blue's record differs, red's is the same, the same number of answers); the second
+  run's 300 are all "game". Against every base run recorded (seven labels): 290 and 291 "game", 9 "seats" (the nine
+  known games of the fifth comparison) and that one "end". Nothing in the class that disqualifies, but 56873 is a
+  difference that `t16` never showed, so it was investigated before anything else.
+
+*Investigation of 56873* (02:01 to 02:18 EET). Question: is the one walk game that `t17` played differently a
+defect of `t17`, or an outcome the engine can give? What ran: 56873 alone (`run.sh one walk VERSION copy 56873`,
+as an actor plays it) with its arrays kept, and a comparison of the arrays (private scratch tooling).
+
+- Alone, `t17` twice and `t16` once gave `t16`'s digest.
+- The differing blue record equals the normal one except for one frame: the first view (the same map, own armies
+  and root) is recorded twice, so every later frame's index is one more. All 2,979 decisions and their answers,
+  and every later frame, are the same. These arrays are what training reads, and the model is stepped through a
+  seat's every frame (`encode_history`), so the extra frame is not inert for training although no answer changed.
+- Cause, from the source: `typedArmies` and `typedRows` were set in `connectPolicy`, the worker thread's first step,
+  while the network thread may already apply packs and capture. A view captured before the connection was JSON (own
+  armies as text, window rows as JSON); the next capture that compares a whole observation with the latest one
+  (`observation == lastObservation`, or the window comparison of `captureAtSameState`) found the typed form unequal
+  although it holds the same values, and recorded the view again. Before `t16` both captures wrote the same JSON;
+  `t16` (typed own armies) already had this window, and `t17` adds the rows to it.
+- Reproduction, with a diagnostic build only (runtime `claude-games10x-diag1`: `t17` plus a delay before a player's
+  connection, `HEROES_DIAG_CONNECT_DELAY_MS_<player>`; never committed; the build copy was restored afterwards and
+  verified against the canonical source, and the rebuilt plugin has `v15`'s build identity): 56873 with blue's
+  connection 2 or 5 ms late gave the differing run's blue digest (`0e3799ac7a4a8a2b`), and at 5 ms its arrays are
+  byte-identical to the kept ones; 0, 10, 20, 100 and 500 ms gave `t16`'s, and red 5 or 100 ms late changed
+  nothing. The duplicate needs a capture before the connection and a whole comparison after it before the view
+  changes, which a loaded machine gave once in 600 games.
+
+*The fix* (version `t17b`: source `src-t17` unchanged, runtime `claude-games10x-v16`, built 02:12 EET; only the
+plugin differs from `v15`). The typed parts are chosen in `initGameInterface`, before the seat is registered for
+captures, from the same environment and table that `connectPolicy` reads (never for a replay or an in-process
+policy, and `connectPolicy` refuses a seat with typed parts that is bound to an in-process policy), so every view of
+a game is written alike. The same diagnostic delay on this build (`claude-games10x-diag2`) gave `t16`'s digest of
+56873 with blue 0, 2, 5, 10, 20, 100 and 500 ms late and red 5 and 100 ms late.
+
+*Acceptance of `t17b`, registered before its gates:* the ten reference games typed and in the check mode, and 53283
+and 56943 with `HEROES_TYPED_ROWS=0`, give their known digests (22 of 22) on `v16`. The change runs once a game,
+so `t17`'s comparison stands for its speed; later comparisons use `t17b`. The scripted tests do not load the
+plugin and are run with the next seat change.
+
+*Gates of `t17b` (02:14 to 02:20 EET, runtime `v16`, alone, `tbb`):* 22 of 22 known digests: the ten reference
+games typed and in the check mode (no check reported a difference), and 53283 and 56943 with `HEROES_TYPED_ROWS=0`.
+The registered acceptance is met. Product commit: the one that adds this paragraph.
