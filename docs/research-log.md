@@ -30924,3 +30924,17 @@ limit 300 s each, stall stop 60 s. *Reporting.* Per seed: outcome, natural end, 
 both replay results. Totals: games with both replays matching out of five, matching replays out of ten planned;
 missing runs, timeouts and verification errors listed apart; total wall time and concurrency. A mismatch is located
 from the saved attempt (first divergent input) and both attempts compared; nothing further is launched.
+
+## 2026-12-17 — Registered: training-data validation of the five 0052 recordings (written at 14:17)
+
+Instruction relayed by Codex in the user's chat (about 14:00): once all ten replays of 7002-7006 match their originals,
+validate these five recordings as training data without further confirmation; otherwise stop. The ten replays
+14:15:41-14:17:03 all verified to the recorded end (results in the next entry). *Procedure.* One
+`--demonstrations --labels` pass per recording on the 13:16 build, five at once, limit 1,800 s each, stall stop
+60 s: before each recorded input, each seat's pre-action view (digest of its fog-limited capture, explored tiles,
+visible objects) and anything the command names that the sender's view lacks; each adventure command's exact
+arguments checked against the interface's legal choices for its seat; BattleAI, retreats or surrenders, neutral
+and technical inputs counted apart. *Reporting.* Per game and seat: views per input, exact, checked-not-exact and
+unchecked labels, commands naming unseen things with examples, and the pass still verifying to the recorded end.
+Limits known in advance: the view is the state when the server applied the input; legality covers checked types
+only; using hidden or future information is detectable only where a command names something outside the view.
