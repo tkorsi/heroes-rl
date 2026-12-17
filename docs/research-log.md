@@ -30707,9 +30707,9 @@ diverged trace: the first difference names the read path, with no build differen
 
 ## 2026-12-17 — Registered: tracing one binary until S2 6512 shows both outcomes (written at 12:48)
 
-The user approved at 12:48 ("Yes, trace it"). *Question.* Where do a verifying and a diverging replay of S2 6512 on the
-same binary first differ in their random draws, through which code path, and with which arguments? With one binary,
-no build difference can confound the comparison.
+The user approved at 12:48 ("Yes, trace it"). *Question.* Where do a verifying and a diverging replay of S2 6512
+on the same binary first differ in their random draws, through which code path, and with which arguments? With one
+binary, no build difference can confound the comparison.
 
 *Procedure.* The pattern tree's binaries as built at 12:34 (they contain the trace code; this binary verified 6512
 once and diverged three times). The replay wrapper, a local tool, is changed to pass the two trace variables through;
