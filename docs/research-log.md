@@ -30827,3 +30827,22 @@ stackBonuses, or not appending bonuses already present in exportBonuses, would m
 order: a native stack would always get +1, not sometimes +2. Making propagation order independent of addresses
 would also make it deterministic but keep the double bonus in some battles. Either changes game results relative
 to the recorded games, so existing recordings would still diverge where the live run kept two copies.
+
+## 2026-12-17 — Drafted fix: stacking removes a repeated bonus object anywhere in its rank (written at 13:10)
+
+The user chose the dedupe fix ("Draft dedupe fix"). *Change* (engine/patches/0052, on top of 0042): in
+BonusList::stackBonuses, a bonus without a stacking key is removed if the same object is among the kept bonuses of
+its run of equal-ranked bonuses (same stacking key, type, subtype, value type and absolute value), not only if it is
+the last kept bonus. Copies of one object always rank equal, so the sort places them in one run; another bonus of
+that rank between them no longer keeps both. The set of kept bonuses then does not depend on the input order; with
+no ties the loop stops at the first comparison. Bonuses with stacking keys and "ALWAYS" are unchanged.
+
+*Intended effect.* A native stack always gets the terrain bonus once, as when the copies happen to be adjacent
+(the verified runs of 6512). The double append itself (localInit's exportBonuses) is left as it is.
+
+*Status.* Implemented and checked only statically: prepare_vcmi --check passes with 0052 in the series, and the file
+compiles with the main build's command (syntax only). Not built, not replayed, not played. Limitations: the order of
+equal-ranked bonuses that differ in other fields (source, duration) can still vary, which matters only to code that
+takes the first matching bonus; games recorded before the fix can still diverge from a replay with it wherever the
+live run kept both copies. Validation would need a build and replays (6512 repeated, and the earlier sweep), which
+need the user's approval.
