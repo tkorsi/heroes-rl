@@ -30400,7 +30400,63 @@ The wrapper also no longer copies an older replay's log into an attempt that wro
 
 *Run.* One process: a plain replay of S2 6512 (the earliest of the eight divergences, input 35,063 of 284,962 on the
 02:38 build) on the AddressSanitizer build of 02:45, with
-`ASAN_OPTIONS=log_path=...:quarantine_size_mb=2048:detect_leaks=0`, limit 900 s, stack sample at 60 s. *Reading.* A stall before the log: the sample shows where the build hangs, and
+`ASAN_OPTIONS=log_path=...:quarantine_size_mb=2048:detect_leaks=0`, limit 900 s, stack sample at 60 s.
+*Reading.* A stall before the log: the sample shows where the build hangs, and
 the sanitizer route needs a fix to the build first. A sanitizer report of a heap use after free: its read, free and
 allocation stacks locate the defect. No report before the replay ends: no read of quarantined freed memory occurred
 in this game under this layout, which would weaken the freed-memory explanation for it. Diagnostic only.
+
+## 2026-12-17 — Bounded run: the sanitizer build deadlocks in its own start-up; rebuilt with a newer compiler (written at 11:39)
+
+*What ran* (registered above). 11:36:31-11:37:36, one plain replay of S2 6512 on the sanitizer build of 02:45. At 60 s
+its log had not started, so the wrapper took the stack sample and stopped it (65.1 s, killed by the wrapper as
+designed; no sanitizer report). Attempt: `hour-S2-20261217/game-6512/replay-check/attempts/005-...`, with
+`sample.txt`.
+
+*Result.* The program never reached its own code. All 4,286 samples of the main thread sit in macOS's start-up
+(libSystem initializer, `__malloc_init`), where the sanitizer runtime initializes itself: setting up its shadow
+memory it looks for dyld's header through `dyld_shared_cache_iterate_text_swift`, which allocates (`_Block_copy`);
+that allocation re-enters the half-initialized sanitizer, which waits on its own start-up lock and spins forever
+(`StaticSpinMutex::LockSlow`, `sched_yield`). So the 8.7-hour runs were this deadlock, not VCMI. The runtime came
+with Xcode's Apple clang 17.0.0 (clang-1700.3.19.1, runtime dated September 2025); the system is macOS 26.5.2.
+The Command Line Tools here carry Apple clang 21.0.0 (clang-2100.1.1.101) with a runtime of May 2026; the runtimes
+check different version symbols, so the replay program was rebuilt with that compiler: the unusable tree was removed,
+and `vcmi/build-asan-clt21` (same options, that compiler and its macOS 26.5 SDK, ignored by Git) was built at low
+priority on 8 cores.
+
+*Next, both bounded.* (1) Start-up check: the new binary run without arguments under a 20 s limit must print its
+usage. (2) Only then the registered single replay of 6512 (limit 900 s, stack sample and stall stop at 60 s).
+
+## 2026-12-17 — Sanitizer replay of 6512: no memory error; correction: the freed-memory reading is not supported (written at 11:50)
+
+*What ran.* 11:42:09, the clang 21 binary without arguments under a 20 s limit printed its usage in about a second:
+the start-up deadlock is gone. The registered replay of 6512 then needed two set-up fixes, each attempt kept:
+11:42:15 it stopped after 3.6 s with no input applied, because VCMI uses a build folder as its data folder only when
+`vcmiserver` or `vcmiclient` lies beside the program (`vcmiserver` was then built there, 3 s); 11:43:20 it stopped at
+the header, because the recording names the compiler of the live game (Apple clang 17.0.0) and the replay refuses
+another one. That check stays strict; the wrapper gained `--allow-platform-mismatch` (passing vcmireplay's existing
+switch), and an attempt with it is labelled `-otherplatform` and never counts as verified. 11:44:16-11:44:43, the
+replay proper, one process at low priority, `ASAN_OPTIONS=quarantine_size_mb=2048:detect_leaks=0`.
+
+*Result.* No sanitizer report in 35,063 applied inputs (27.1 s). The replay diverged at input 35,063 with exactly the
+02:38 build's replayed BattleAttack (`140:522a59b022a5f2b9`), while the 02:42 build replays this game to its end.
+
+*Correction to the entries of 02:41.* The scribble test does not show that the server reads freed memory. A read of
+freed memory behind this divergence would have stopped the sanitizer first. And the 02:42 rebuild, which changed
+which games replay, cannot have changed the replay's heap before those points: its added code runs only after a
+divergence. It changed code layout and the stack frames of the replay loop and its helpers. All observations so far
+fit reads of uninitialized stack memory in the server's code: such a read sees what earlier calls left at that depth,
+which is the same on repeated runs of one build (as observed, also between plain and label modes), differs between
+builds of the replay program and between the live game (server on its own thread beside the AIs) and its replay, and
+can change under scribbling where the leftovers came from heap memory. The sanitizer cannot see such reads, and
+MemorySanitizer is not available on macOS. Freed or uninitialized heap reads are not excluded for the other games.
+
+*Search so far.* All 81 battle, spell, bonus, pack and game-handler sources compiled with `-Wuninitialized
+-Wsometimes-uninitialized -Wconditional-uninitialized` (no output, 7 s; a probe file confirmed the warnings fire):
+no warning. Struct members without defaults in the battle types are set by their constructors or before use.
+
+*Proposed decisive test (not started; asked).* Two builds of the replay program, differing only in clang's
+`-ftrivial-auto-var-init=zero` and `=pattern` (every uninitialized stack variable set to 0, or to a fixed byte
+pattern), each replaying the eight failures and six controls, bounded, at most two at a time. If outcomes differ
+between the two builds, uninitialized stack reads are confirmed; building the live game the same way would then make
+future recordings replay regardless of layout, and a search by source file could find the variable itself.
