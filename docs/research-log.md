@@ -30855,3 +30855,20 @@ plain replays of 6512 on it, two at a time, limit 300 s each, stall stop 60 s. *
 one copy (the verified replays match it), so the fix should verify every run. Six verified runs are consistent with
 the fix removing this run-dependence for 6512 (they do not prove determinism in general). Any divergence is reported
 with its point; one at 35,063 would mean the fix does not work as intended. No other game is claimed.
+
+## 2026-12-17 — Patch 0052 on S2 6512: every replay diverges early, at input 282 (written at 13:16)
+
+*What ran* (registered 13:14). Main tree built 13:16:17-13:16:19 (six objects: BonusList.cpp with 0052 and the five
+files the diagnostic builds had changed, now canonical; no errors; canonical check passed). Six plain replays of
+6512 13:16:29-13:16:36, two at a time: all six diverged at applied input 282 with the same BattleAttack value
+(140:e569dd03), after 1.7-2.5 s.
+
+*Reading by the registered rule.* The expectation (every run verifies) failed: the registration assumed the live
+run kept one copy in every battle, but it was checked only at 35,063. The six runs agree with each other, so the
+outcome is repeatable on this build. A plausible reading, not checked: in an early battle the live run kept both
+terrain copies, which the fix no longer allows, so the recording cannot be replayed with the fix. This matches the
+limitation noted when drafting it. It is not shown that 0052 alone causes the divergence at 282 (no trace there).
+
+*Consequences.* Recordings made without 0052 cannot be checked with it; validating 0052 needs games recorded with it
+and replayed repeatedly, which is a new game launch and needs approval. The main tree (vcmi/build) now contains 0052
+and so does anything started from it; the patch is committed locally only (e2c14da) and can be removed if not kept.
