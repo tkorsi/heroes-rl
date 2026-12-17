@@ -30370,3 +30370,22 @@ action for it at once (StartAction, EndAction) and activated another.
 it. AddressSanitizer stops at the first read of freed memory and reports where it was read, freed and allocated.
 Criterion for a fix: one specific read site explains the failures; the fix is then registered as an engine patch,
 and its effect is checked on new games (old records keep the live game's behavior and cannot be repaired).
+
+## 2026-12-17 — AddressSanitizer replays hung for 8.7 hours and were stopped from outside; no result (written at 11:30)
+
+*What ran* (registered at 02:44). A separate build tree `vcmi/build-asan` (RelWithDebInfo, `-fsanitize=address`,
+otherwise the main build's options; ignored by Git) built vcmireplay at 02:44:14-02:45:38. At 02:46:14 ten plain
+replays started at once on it: the eight failures and two controls (A1 6006, A2 6505), with
+`ASAN_OPTIONS=log_path=...:quarantine_size_mb=2048:detect_leaks=0`, and no wall-clock limit.
+
+*What happened.* None finished. At 11:29:11 all ten vcmireplay processes ended together by SIGTERM (exit -15),
+sent from outside this session; the wrappers then wrote their results (31,376 s each, no report, no inputs). No
+sanitizer report was written, and none of the processes had opened its own log: each attempt folder holds the
+previous run's log, copied by the wrapper. The load average at 11:29 (11.8, 12.4 and 11.9 over 1, 5 and 15 minutes)
+indicates the processes were busy until they were stopped, so ten processor cores were taken for about 8.7 hours
+while the user's own applications were in use. Why the sanitizer build stalls before its log starts is not known.
+The attempts are kept (`replay-check/attempts/` of each game, and `replay-diagnostics-20261217/*-asan.*`).
+
+*Correction to my procedure.* A diagnostic run must carry a wall-clock limit proportional to its expected time and
+must not start ten untested processes of a new build at once. Before any further sanitizer replay, one process of
+that build has to show progress within a short limit. No sanitizer run is pending; the next step is the user's call.
