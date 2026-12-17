@@ -31023,3 +31023,18 @@ the interface's army rules have no unit tests. Server pre-apply views only, as b
 
 *Correction to the entry above (same session).* The per-seat totals were mistyped: red 178,367 of 202,644 (88.0%),
 blue 159,690 of 172,471 (92.6%); they sum to the stated 338,057. The table and the overall figure are correct.
+
+## 2026-12-17 — Registered: reject-path test of the ArrangeStacks check with altered commands (written at 15:54)
+
+Approved by the user in chat ("Yes, test them"). *Question.* Does the ArrangeStacks check reject commands the
+interface could not issue, or does it accept everything? *Design.* An opt-in diagnostic in `vcmireplay --labels`
+(environment VCMI_EXPERIMENT_LABEL_MUTANTS=1): for each recorded ArrangeStacks, before it is applied, the same check
+also judges altered copies that are never applied, each with the verdict it must get: an unknown operation (what 4:
+unknown_operation); a slot 7 (invalid_slot); swap or merge with value 1 (different_value); a split moving nothing
+or toward the source (value equal to the destination's count: split_toward_source); a split moving one more than the
+source holds (not_accepted); a swap or merge of a slot with itself (not_accepted); a merge into an empty slot or a
+slot of another creature, where the army has one (not_accepted); the second army replaced by an own hero not shown
+with the first (not_shown_together) and by the other player's hero (army_unseen if outside the view, else
+not_shown_together). The original verdict is unchanged. *Run.* One pass per recording 7002-7006, 7003 alone first,
+then four at once, limit 1,800 s. *Criteria.* Every altered copy gets its expected verdict; any other outcome is
+listed with examples. The originals' verdicts and verification must equal the 15:26 passes.
