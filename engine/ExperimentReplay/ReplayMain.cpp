@@ -10,11 +10,13 @@
 #ifdef HEROES_CONTEXTUAL_REPLAY
 #include "ContextualReplay.h"
 #include "../AI/ExplorerRL/Dialog.h"
+#include "../AI/ExplorerRL/GarrisonRules.h"
 #include "../AI/ExplorerRL/KnowledgePlanner.h"
 #include "../lib/callback/ExperimentHooks.h"
 #include "../lib/CCreatureHandler.h"
 #include "../lib/IGameSettings.h"
 #include "../lib/mapObjects/CGTownInstance.h"
+#include "../lib/mapObjects/MiscObjects.h"
 #endif
 
 #include "../AI/ExplorerRL/VisibleWorld.h"
@@ -79,7 +81,9 @@ void unsetEnvironment(const char * key)
 /// exact arguments are among the choices the portable interface offers that player at that moment, judged from the
 /// player's own callback: "exact" when the interface could issue exactly this command (moves: the interface's own
 /// route planner, ExplorerRL/KnowledgePlanner, gives exactly this step and transit flag; dialogs: the interface's
-/// own dialog reader offers this reply); otherwise why not, or "unchecked" for command types this check does not
+/// own dialog reader offers this reply; army arrangements: the two armies are shown together in one of the
+/// interface's army windows and its army rules accept this operation, slots and quantity, see checkLabel);
+/// otherwise why not, or "unchecked" for command types this check does not
 /// cover yet. It reads the state only, before the command is applied, and changes no replay check.
 ///
 /// --tolerate-state is a diagnostic: a boundary whose state digest differs from the record is noted (stage,
@@ -454,6 +458,116 @@ class Replay
 			catch(const std::exception &)
 			{
 				return verdict("move_to", "planner_refused");
+			}
+		}
+		if(const auto * arrange = dynamic_cast<const ArrangeStacks *>(&pack))
+		{
+			// The interface (ExplorerRL ArmyOperations) issues swap, merge and split only between armies it shows
+			// together: one own hero (hero window), an own town's upper army with its visiting hero (town window), or
+			// the two armies of the player's open native exchange query (own heroes, a joining neutral, an object
+			// garrison). It sends swap and merge with value 0 and a split as the destination's final count.
+			const char * kind = arrange->what == 1 ? "swap_stacks" : arrange->what == 2 ? "merge_stacks"
+				: arrange->what == 3 ? "split_stack" : nullptr;
+			if(!kind)
+				return verdict("arrange_stacks", "unknown_operation");
+			const auto armed = [&](ObjectInstanceID id)
+			{
+				return dynamic_cast<const CArmedInstance *>(callback->getObj(id, false));
+			};
+			const auto * first = armed(arrange->id1);
+			const auto * second = armed(arrange->id2);
+			if(!first || !second)
+				return verdict(kind, "army_unseen");
+			const auto ownHero = [&](const CArmedInstance * army)
+			{
+				return army && army->ID == Obj::HERO && army->getOwner() == color;
+			};
+			std::vector<std::vector<ObjectInstanceID>> windows;
+			for(const auto * army : {first, second})
+			{
+				if(ownHero(army))
+					windows.push_back({army->id});
+				const auto * hero = dynamic_cast<const CGHeroInstance *>(army);
+				const auto * town = hero ? hero->getVisitedTown() : dynamic_cast<const CGTownInstance *>(army);
+				if(town && town->getOwner() == color)
+				{
+					std::vector<ObjectInstanceID> rows{town->getUpperArmy()->id};
+					if(const auto * visitor = town->getVisitingHero())
+						rows.push_back(visitor->id);
+					windows.push_back(rows);
+				}
+			}
+			for(const auto & query : gameHandler->queries->allQueries())
+			{
+				const auto * exchange = dynamic_cast<const CGarrisonDialogQuery *>(query.get());
+				if(!exchange || std::find(query->players.begin(), query->players.end(), color) == query->players.end())
+					continue;
+				const auto * up = armed(exchange->exchangingArmies[0]->id);
+				const auto * down = armed(exchange->exchangingArmies[1]->id);
+				const auto partner = [&](const CArmedInstance * army)
+				{
+					return ownHero(army) || (army && army->ID == Obj::MONSTER && !army->getOwner().isValidPlayer())
+						|| (army && army->getOwner() == color
+							&& (army->ID == Obj::MINE || army->ID == Obj::GARRISON || army->ID == Obj::GARRISON2));
+				};
+				if((ownHero(up) && partner(down)) || (ownHero(down) && partner(up)))
+					windows.push_back({up->id, down->id});
+			}
+			bool together = false;
+			for(const auto & rows : windows)
+				together = together || (vstd::contains(rows, arrange->id1) && vstd::contains(rows, arrange->id2));
+			if(!together)
+				return verdict(kind, "not_shown_together");
+			const int from = arrange->p1.getNum();
+			const int to = arrange->p2.getNum();
+			if(from < 0 || from >= 7 || to < 0 || to >= 7)
+				return verdict(kind, "invalid_slot");
+			const auto snapshot = [](const CArmedInstance & army)
+			{
+				explorer_rl::TransferArmy army7{};
+				for(const auto & [slot, stack] : army.Slots())
+				{
+					if(!slot.validSlot() || slot.getNum() >= 7 || !stack || !stack->getCreature())
+						throw std::invalid_argument("Unsupported army slots");
+					army7.at(slot.getNum()) = {stack->getCreatureID().getNum(), stack->getCount()};
+				}
+				return army7;
+			};
+			const auto accessOf = [&](const CArmedInstance * army)
+			{
+				const auto * garrison = dynamic_cast<const CGGarrison *>(army);
+				return explorer_rl::ArmyAccess{army->getOwner() == color, army->getOwner() == PlayerColor::UNFLAGGABLE,
+					!garrison || garrison->removableUnits};
+			};
+			const auto operation = arrange->what == 1 ? explorer_rl::ArmyOperation::SWAP
+				: arrange->what == 2 ? explorer_rl::ArmyOperation::MERGE : explorer_rl::ArmyOperation::SPLIT;
+			try
+			{
+				const bool sameArmy = arrange->id1 == arrange->id2;
+				const auto source = snapshot(*first);
+				const auto destination = snapshot(*second);
+				int64_t moved = 0;
+				if(operation == explorer_rl::ArmyOperation::SPLIT)
+				{
+					moved = static_cast<int64_t>(arrange->val) - destination[to].count;
+					result["moved"].Integer() = moved;
+					if(moved < 1)
+						return verdict(kind, "split_toward_source"); // the interface's split only adds to the destination
+				}
+				else if(arrange->val != 0)
+					return verdict(kind, "different_value");
+				explorer_rl::validateArmyOperationAccess(operation, sameArmy, source[from].count, destination[to].count,
+					accessOf(first), accessOf(second));
+				const auto effect = explorer_rl::armyOperationEffect(operation, source, destination, from, to, moved,
+					sameArmy, first->needsLastStack(), second->needsLastStack());
+				if(operation == explorer_rl::ArmyOperation::SPLIT && effect.destinationTotal != arrange->val)
+					return verdict(kind, "different_value");
+				return verdict(kind, "exact");
+			}
+			catch(const std::exception & error)
+			{
+				result["reason"].String() = error.what();
+				return verdict(kind, "not_accepted");
 			}
 		}
 		if(const auto * build = dynamic_cast<const BuildStructure *>(&pack))
