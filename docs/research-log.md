@@ -30513,3 +30513,18 @@ so they may have a different cause, or the live game read a value none of these 
 demonstrations has to be one that verifies that game. Building the live game and the replay program with
 `-ftrivial-auto-var-init=zero` would give both the same values for this class of reads; locating the variable
 (bisecting the source files between zero and pattern) would allow a precise fix instead. Neither is started.
+
+## 2026-12-17 — Registered: bisecting the source files for the uninitialized stack read (written at 12:12)
+
+The user approved at 12:09. *Question.* In which source file does the uninitialized stack value lie that decides
+A2 6505 and S2 6512 (both verify with every such value zero and diverge with the pattern, at inputs 42,567 and
+35,063)? *Procedure.* In the pattern tree only, a step switches a chosen set of objects to
+`-ftrivial-auto-var-init=zero`; those objects are compiled without the precompiled header (clang refuses a header
+built with the other setting; they read the same header text instead), everything else stays as built. Ninja
+recompiles the switched objects, then both games replay two at a time at low priority, limit 300 s, stall stop 60 s.
+The first step switches the server, the replay program and `vcmiserver` (47 objects) against the library (305); each
+further step halves the side that changed the outcome, by folder and then by file. *Reading.* A game that verifies
+when a set is switched has its deciding value inside that set; one that still diverges as with the pattern has it
+outside; a third outcome (another divergence) means several values matter, and is followed separately. The found file
+is then read for the variable; A2 6504 serves as a check. Driver and results: scratchpad `bisect_step.py`,
+`replay-diagnostics-20261217/bisect/`. Diagnostic only; the original build file is restored afterwards.
