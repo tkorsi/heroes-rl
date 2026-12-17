@@ -30885,3 +30885,18 @@ fog on, no cheats), the launcher's limit of 4 hours. Then six plain replays of t
 at a time, limit 300 s each (raised only if the game is long; reported), stall stop 60 s. *Reading.* The game's
 outcome as reported. Replays: how many verify to the recorded end; for each other, its first divergence. If the
 game does not end naturally and verified, it is reported and nothing else is run.
+
+## 2026-12-17 — Fresh game with patch 0052: natural, verified, and 6 of 6 replays match (written at 13:35)
+
+*What ran* (registered 13:20). Game seed 7001 13:20:29-13:34:32 on the 13:16 main build (0052 in): map generated in
+1.8 s (two levels, 1,547 water tiles on the surface, none underground), play 841 s, exit 0, red won on day 316; the
+launcher's checks all passed (both seats, bonuses, effective settings, levels, natural end, port). Recording 43.0 MB
+(7.4 MB compressed). Six plain replays on the same build 13:34:45-13:35:29, two at a time, none stopped: all six
+verified to the recorded end (14.6-14.8 s each).
+
+*Reading.* One game recorded with 0052 replayed identically on six runs of the same build. This is consistent with
+0052 removing the run-dependence found in 6512 and shows no other run-dependence in this game; it is one game, so
+it does not establish determinism in general (6512 needed several runs to show both outcomes, though five
+consecutive verifications there had a chance of only about 0.1 at its observed rate of 5 in 22). 6505 and 6504's
+causes remain untraced; recordings made before 0052 cannot be replayed with it (6512 diverges at 282). No further
+games, training or publication.
