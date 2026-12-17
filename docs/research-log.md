@@ -30341,3 +30341,32 @@ Each: one plain replay with both settings, on the diagnostic build of 02:38 (str
 divergence now lists every differing part). Reading: a verified game that diverges under scribbling shows the server
 reading such memory, and where; a failure that verifies, or diverges elsewhere, too. Also the registered
 `--tolerate-state` replays of the three randomizer-only failures. Diagnostic only.
+
+## 2026-12-17 — Scribble test: the replay failures come from reads of freed memory in battles (written at 02:44)
+
+*What ran* (registered at 02:35). 02:39:17-02:40:33 on the diagnostic build of 02:38: the eight failures and six
+control games replayed with `MallocPreScribble=1 MallocScribble=1`, then `--tolerate-state` on the three
+randomizer-only failures. 02:41:07-02:41:35, an addition: the two games that changed, each with one setting alone.
+
+*Result.* The six control games verify under scribbling. Two failures now verify to their recorded end: 6035 (with
+either setting alone) and 6524 (with `MallocScribble` alone, which fills freed memory, and not with
+`MallocPreScribble` alone). The other six diverge exactly as before. A deterministic server that never read freed
+or uninitialized memory would replay identically under scribbling; so the server reads such memory, and the
+6524 split points to freed memory. In the live game other threads quickly reuse freed memory, while in the replay it
+keeps its old contents, which explains why the live game and its replay can take different branches.
+`--tolerate-state`: the randomizer difference reaches the packs 15 inputs later in 6014 and 13 in 6504 (a different
+BattleAttack), and in 6001 only after 708 further randomizer-only mismatches and 54,651 inputs (three packs fewer).
+
+*The replay's own outcome depends on the build's memory layout.* After a second small change to the replay program
+(02:42: a divergence now lists the packs both runs sent for that input; strict checks unchanged), plain replays of
+6524, 6034 and 6512 verified, 6514 failed as before, and 6035 diverged much earlier (input 28,859, randomizer at a
+battle end, instead of 70,558). So the 8 of 123 above is a property of that build; with this one it would differ.
+The repeated identical attempts seen so far were all on one build. For 6514 the lists show the extra packs: after
+the recorded WAIT the live server activated the next stack and waited; the replay activated it, made an automatic
+action for it at once (StartAction, EndAction) and activated another.
+
+*Registered: AddressSanitizer replay.* A separate build tree (`vcmi/build-asan`, RelWithDebInfo with
+`-fsanitize=address`, otherwise the same options; ignored by Git) of vcmireplay; replays of the failing games under
+it. AddressSanitizer stops at the first read of freed memory and reports where it was read, freed and allocated.
+Criterion for a fix: one specific read site explains the failures; the fix is then registered as an engine patch,
+and its effect is checked on new games (old records keep the live game's behavior and cannot be repaired).
