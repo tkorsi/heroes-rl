@@ -30642,3 +30642,6 @@ A trace has to be present and switched on in both compared runs, with validity j
 which fills every new heap block with 0xAA: if they then agree, the deciding value is read from fresh heap memory; if
 they still disagree, it is not. (3) Only then a trace, switched on in both compared runs, with the wrapper passing the
 trace variables through.
+
+*Correction (12:39).* The registration written at 12:32 gives the approval time as 12:45, which is impossible: the
+user's approval arrived between the 12:27 commit and 12:32.
