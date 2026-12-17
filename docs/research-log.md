@@ -30994,3 +30994,29 @@ those rules. Exact only if the interface would issue this same pack (operation, 
 quantity). Otherwise the reason is counted. *Reporting.* For the 21,055 ArrangeStacks commands: exact, mismatched
 (by reason) and unchecked, by game and player; any change in other verdicts (regressions); each pass verifying to
 the recorded end; overall exact labels against 317,002 / 375,115. Five passes at once, limit 1,800 s each.
+
+## 2026-12-17 — ArrangeStacks check: 21,055 of 21,055 exact; exact labels 90.1% (written at 15:37)
+
+*What ran* (registered 15:20). The check as registered, in engine/ExperimentReplay/ReplayMain.cpp; only vcmireplay
+rebuilt (15:26:31-34, no error), canonical check passed. One bounded pass on 7003 first (15:26:44-15:28:03), then
+7002, 7004, 7005 and 7006 at once (15:28:12-15:36:42), limit 1,800 s each. Every pass verified to the recorded end
+with the same terminals; per seat, the view and command sequence digests equal the 14:17 pass.
+
+| game | seat | ArrangeStacks | swap | merge | split | exact | mismatched | unchecked | exact labels before -> after |
+|---|---|---|---|---|---|---|---|---|---|
+| 7002 | red | 1,077 | 818 | 229 | 30 | 1,077 | 0 | 0 | 17,738 -> 18,815 of 20,082 |
+| 7002 | blue | 1,068 | 814 | 222 | 32 | 1,068 | 0 | 0 | 19,031 -> 20,099 of 21,370 |
+| 7003 | red | 774 | 450 | 296 | 28 | 774 | 0 | 0 | 17,654 -> 18,428 of 19,972 |
+| 7003 | blue | 799 | 567 | 196 | 36 | 799 | 0 | 0 | 13,533 -> 14,332 of 15,038 |
+| 7004 | red | 1,734 | 1,359 | 330 | 45 | 1,734 | 0 | 0 | 22,536 -> 24,270 of 26,515 |
+| 7004 | blue | 2,073 | 1,612 | 438 | 23 | 2,073 | 0 | 0 | 30,790 -> 32,863 of 38,699 |
+| 7005 | red | 3,487 | 2,550 | 919 | 18 | 3,487 | 0 | 0 | 34,875 -> 38,362 of 48,744 |
+| 7005 | blue | 1,965 | 1,474 | 448 | 43 | 1,965 | 0 | 0 | 33,269 -> 35,234 of 36,661 |
+| 7006 | red | 4,205 | 3,176 | 1,013 | 16 | 4,205 | 0 | 0 | 74,287 -> 78,492 of 87,331 |
+| 7006 | blue | 3,873 | 3,054 | 737 | 82 | 3,873 | 0 | 0 | 53,289 -> 57,162 of 60,703 |
+
+*Result.* 21,055 of 21,055 exact; no other verdict changed in any game or seat (no regression). Both seats' exact
+labels rise from 317,002 to 338,057 of 375,115 adventure commands (84.5% to 90.1%); red 175,520 of 202,644
+(86.6%), blue 162,537 of 172,471 (94.2%). *Limits.* No command was rejected, so the rejecting paths (armies not
+shown together, rules refusing, a split toward the source, a different value) were not exercised by these data;
+the interface's army rules have no unit tests. Server pre-apply views only, as before.
