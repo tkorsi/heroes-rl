@@ -30389,3 +30389,18 @@ The attempts are kept (`replay-check/attempts/` of each game, and `replay-diagno
 *Correction to my procedure.* A diagnostic run must carry a wall-clock limit proportional to its expected time and
 must not start ten untested processes of a new build at once. Before any further sanitizer replay, one process of
 that build has to show progress within a short limit. No sanitizer run is pending; the next step is the user's call.
+
+## 2026-12-17 — Registered: one bounded AddressSanitizer replay (written at 11:36)
+
+The user approved one time-limited run (11:31). The replay wrapper now has a wall-clock limit (default 1,800 s; the
+process group it started is killed when the limit is reached) and an optional stack sample: if the replay still runs
+after a set time, macOS `sample` records 5 seconds of its stacks in the attempt folder, and if by then the replay has
+not started its log, it is stopped at once (tested with a stand-in program: stopped at 3.0 s and 7.1 s, nothing left).
+The wrapper also no longer copies an older replay's log into an attempt that wrote none.
+
+*Run.* One process: a plain replay of S2 6512 (the earliest of the eight divergences, input 35,063 of 284,962 on the
+02:38 build) on the AddressSanitizer build of 02:45, with
+`ASAN_OPTIONS=log_path=...:quarantine_size_mb=2048:detect_leaks=0`, limit 900 s, stack sample at 60 s. *Reading.* A stall before the log: the sample shows where the build hangs, and
+the sanitizer route needs a fix to the build first. A sanitizer report of a heap use after free: its read, free and
+allocation stacks locate the defect. No report before the replay ends: no read of quarantined freed memory occurred
+in this game under this layout, which would weaken the freed-memory explanation for it. Diagnostic only.
