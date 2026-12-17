@@ -30645,3 +30645,19 @@ trace variables through.
 
 *Correction (12:39).* The registration written at 12:32 gives the approval time as 12:45, which is impossible: the
 user's approval arrived between the 12:27 commit and 12:32.
+
+## 2026-12-17 — Registered: reruns of the same binaries, and fresh heap filled with 0xAA (written at 12:42)
+
+The user approved at 12:42 ("Yes, run them"). Binaries: the zero and pattern trees as built at 12:34 (with the trace's
+off-checks), unchanged since; no builds. Limits as before: 300 s, stall stop 60 s, two at a time, low priority.
+
+*Determinism (3 replays).* S2 6512 on both binaries and A2 6505 on the pattern binary, exactly as at 12:35. Rule:
+each must repeat its 12:35 outcome (verified, or the same divergence input and value). If any differs, replays are
+not deterministic for a fixed binary, all build comparisons so far are uninterpretable as build effects, and the next
+question is the source of run-to-run variation; the heap test is then not read.
+
+*Heap test (2 replays).* S2 6512 on both binaries with `MallocPreScribble=1`, which fills every newly allocated
+heap block with 0xAA and changes nothing else that the game computes. Read only if the determinism reruns hold. If
+either binary's outcome changes from its 12:35 outcome, the contents of fresh heap memory influence the outcome; if
+both then agree, that fits the deciding value being read from fresh heap memory. If neither changes, these runs give
+no evidence that fresh heap contents matter for 6512.
