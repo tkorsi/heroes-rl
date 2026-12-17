@@ -30938,3 +30938,43 @@ and technical inputs counted apart. *Reporting.* Per game and seat: views per in
 unchecked labels, commands naming unseen things with examples, and the pass still verifying to the recorded end.
 Limits known in advance: the view is the state when the server applied the input; legality covers checked types
 only; using hidden or future information is detectable only where a command names something outside the view.
+
+## 2026-12-17 — Five 0052 games: 10 of 10 replays match; validation finds no command naming unseen things (written at 14:25)
+
+*Games* (registered 13:41). Seeds 7002-7006 at once, 13:47:18-14:15:29 (28.2 min wall), all natural and verified,
+no dry map, cut-off, failure or crash, five distinct map and content hashes; water on the surface only (854-1,910
+tiles). Outcomes: 7002 red lost (175 days, 190 s play), 7003 red won (167, 198 s), 7004 red lost (292, 559 s),
+7005 red won (322, 1,016 s), 7006 red won (630, 1,688 s).
+
+*Replays.* Two plain replays per recording, the pair of one game at once, 14:15:41-14:17:03: 10 of 10 verified to
+the recorded end (8.3-28.9 s each); 5 of 5 games with both matching; no missing run, timeout or error.
+
+*Validation* (registered 14:17). One `--demonstrations --labels` pass per recording, five at once,
+14:17:15-14:25:17; each verified to the recorded end with the same terminals (85-481 s).
+
+| game | seat | inputs, all with pre-action view | Nullkiller2 adventure commands | exact labels | checked, not exact | unchecked types | BattleAI | naming unseen |
+|---|---|---|---|---|---|---|---|---|
+| 7002 | red | 23,113 | 20,082 | 17,738 (88.3%) | 744 | 1,600 | 3,015 | 0 |
+| 7002 | blue | 24,722 | 21,370 | 19,031 (89.1%) | 584 | 1,755 | 3,338 | 0 |
+| 7003 | red | 22,427 | 19,972 | 17,654 (88.4%) | 1,224 | 1,094 | 2,453 | 0 |
+| 7003 | blue | 16,217 | 15,038 | 13,533 (90.0%) | 354 | 1,151 | 1,175 | 0 |
+| 7004 | red | 29,675 | 26,515 | 22,536 (85.0%) | 1,631 | 2,348 | 3,147 | 0 |
+| 7004 | blue | 46,670 | 38,699 | 30,790 (79.6%) | 4,224 | 3,685 | 7,968 | 0 |
+| 7005 | red | 55,292 | 48,744 | 34,875 (71.5%) | 6,431 | 7,438 | 6,545 | 0 |
+| 7005 | blue | 39,643 | 36,661 | 33,269 (90.7%) | 818 | 2,574 | 2,962 | 0 |
+| 7006 | red | 96,875 | 87,331 | 74,287 (85.1%) | 3,920 | 9,124 | 9,540 | 0 |
+| 7006 | blue | 68,576 | 60,703 | 53,289 (87.8%) | 2,503 | 4,911 | 7,835 | 0 |
+| all | red | 227,382 | 202,644 | 167,090 (82.5%) | 13,950 | 21,604 | 24,700 | 0 |
+| all | blue | 195,828 | 172,471 | 149,912 (86.9%) | 8,483 | 14,076 | 23,278 | 0 |
+
+Neutral side: 10,667 BattleAI actions, no view by design. Not exact, largest kinds over all seats: no known route
+(boats, teleports), different transit, staying on the own tile or teleport entry, sailing, unsupported dialog
+families, teleport replies (no interface type). Unchecked: ArrangeStacks, trades, artifact exchanges, upgrades,
+DisbandCreature, BuildBoat and others.
+
+*Reading.* Every seat input of the five games has a pre-action view of its own seat, and no command names an
+object, tile, hero or query outside its sender's view. 84.5% of both seats' adventure commands are exact executable
+labels. Limits: the check detects only commands naming unseen things, not a decision that used hidden information
+without naming it; the view is the state when the server applied the input; battle decisions are BattleAI's,
+not Nullkiller2's, and are counted but not checked for legality or view; 9.6% of adventure commands are of
+unchecked types and 5.9% are checked but not exact. Five games on one build; no training or publication.
