@@ -30927,7 +30927,7 @@ from the saved attempt (first divergent input) and both attempts compared; nothi
 
 ## 2026-12-17 — Registered: training-data validation of the five 0052 recordings (written at 14:17)
 
-Instruction relayed by Codex in the user's chat (about 14:00): once all ten replays of 7002-7006 match their originals,
+Instruction relayed by Codex in chat (about 14:00): once all ten replays of 7002-7006 match their originals,
 validate these five recordings as training data without further confirmation; otherwise stop. The ten replays
 14:15:41-14:17:03 all verified to the recorded end (results in the next entry). *Procedure.* One
 `--demonstrations --labels` pass per recording on the 13:16 build, five at once, limit 1,800 s each, stall stop
