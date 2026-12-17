@@ -30460,3 +30460,20 @@ no warning. Struct members without defaults in the battle types are set by their
 pattern), each replaying the eight failures and six controls, bounded, at most two at a time. If outcomes differ
 between the two builds, uninitialized stack reads are confirmed; building the live game the same way would then make
 future recordings replay regardless of layout, and a search by source file could find the variable itself.
+
+## 2026-12-17 — Registered: uninitialized stack variables set to zero or to a pattern (written at 11:57)
+
+The user approved the test at 11:58. *Question.* Do uninitialized stack reads in the server's code change what a
+replay does? *Builds.* Two new build trees of the replay program (with `vcmiserver` beside it), `vcmi/build-init-zero`
+and `vcmi/build-init-pattern`: the main build's compiler (Xcode Apple clang 17.0.0, so the recordings' platform
+check passes unchanged), options and current source, plus only `-ftrivial-auto-var-init=zero` or `=pattern` in the
+C and C++ flags; built one after the other at low priority on 8 cores; ignored by Git. Each first runs once without
+arguments under a 20 s limit. *Replays.* The eight failures and six controls (A1 6006, 6007; A2 6505, 6506; S1 6003,
+6004), one plain replay each on each build, two at a time at low priority, limit 300 s (the longest earlier full
+replay took 42 s), stall stop at 60 s; the wrapper now records the build folder in each result.
+
+*Reading, fixed now.* For each game compare the outcome (verified, or divergence input, field and replayed value)
+between the two builds. A difference in any game shows uninitialized stack reads changing the server's behaviour
+there; identical outcomes in all 14 give no evidence for them in these games. Outcomes are also compared with the
+main build of 02:42 and the earlier builds. Which of the two values matches a live game is not knowable: the live
+game read whatever its thread had left. Diagnostic only; no recording is changed.
