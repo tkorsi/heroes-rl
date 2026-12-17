@@ -30477,3 +30477,39 @@ between the two builds. A difference in any game shows uninitialized stack reads
 there; identical outcomes in all 14 give no evidence for them in these games. Outcomes are also compared with the
 main build of 02:42 and the earlier builds. Which of the two values matches a live game is not knowable: the live
 game read whatever its thread had left. Diagnostic only; no recording is changed.
+
+## 2026-12-17 — Zero/pattern test: uninitialized stack values change replays in 3 of 14 games (written at 12:06)
+
+*What ran* (registered at 11:58). Builds 11:57:43-11:59:14 (zero) and 11:59:14-12:00:43 (pattern), no errors; both
+printed their usage at the 20 s start-up check. Replays 12:00:55-12:05:16, two at a time, each well inside its limit
+(none stopped). One tooling fault: the two runs of A1 6014 started in the same second, took the same attempt folder
+name, and the pattern run failed before replaying; the wrapper now takes the next free number (tested with two
+simultaneous starts), and 6014 was replayed on the pattern build alone at 12:05:59-12:06:17. Results:
+`replay-diagnostics-20261217/*-init-{zero,pattern}.json` and each game's attempt folders.
+
+*Result.* Outcomes per game (V = verified to the recorded end; otherwise the input where the replay diverged):
+
+| game | zero | pattern | 20:48 build | 02:42 build |
+|---|---|---|---|---|
+| A1 6014 | 107,012 randomizer | same as zero | 107,012 randomizer | - |
+| A1 6035 | V | V | 70,558 out count | 28,859 randomizer |
+| A2 6504 | V | 94,009 randomizer | 94,009 randomizer | - |
+| A2 6514 | 65,503 out count | same as zero | 65,503 out count | 65,503 out count |
+| A2 6524 | 117,022 BattleAttack | same as zero | 117,022 BattleAttack | V |
+| S1 6001 | 142,057 randomizer | same as zero | 142,057 randomizer | - |
+| S1 6034 | V | V | 165,326 next stack | V |
+| S2 6512 | V | 35,063 BattleAttack | 35,063 BattleAttack | V |
+| 6 controls | V (all six) | V except A2 6505: 42,567 randomizer | V | - |
+
+By the registered rule the test is positive: 6504, 6512 and the control 6505 come out differently when only the
+value of uninitialized stack variables changes, so such reads change what the server does in those games. Caveat:
+filling with zeros or with the pattern also compiles to slightly different code, so a code-layout effect is not
+strictly excluded; the control 6505, which verified on every earlier build and on the zero build and diverges only
+with the pattern, favours a value effect. Five of the eight failures (6035, 6504, 6524, 6034, 6512) have now verified
+on at least one build, each repeatably on that build; 6014, 6514 and 6001 diverge identically on every build tried,
+so they may have a different cause, or the live game read a value none of these builds reproduces.
+
+*Consequences.* Which recorded games replay depends on the replay build, so the build used to extract a game's
+demonstrations has to be one that verifies that game. Building the live game and the replay program with
+`-ftrivial-auto-var-init=zero` would give both the same values for this class of reads; locating the variable
+(bisecting the source files between zero and pattern) would allow a precise fix instead. Neither is started.
