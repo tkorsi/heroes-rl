@@ -31020,3 +31020,6 @@ labels rise from 317,002 to 338,057 of 375,115 adventure commands (84.5% to 90.1
 (86.6%), blue 162,537 of 172,471 (94.2%). *Limits.* No command was rejected, so the rejecting paths (armies not
 shown together, rules refusing, a split toward the source, a different value) were not exercised by these data;
 the interface's army rules have no unit tests. Server pre-apply views only, as before.
+
+*Correction to the entry above (same session).* The per-seat totals were mistyped: red 178,367 of 202,644 (88.0%),
+blue 159,690 of 172,471 (92.6%); they sum to the stated 338,057. The table and the overall figure are correct.
