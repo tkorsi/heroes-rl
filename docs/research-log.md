@@ -30722,3 +30722,42 @@ frequencies are reported. Records are aligned in order on input, method, argumen
 or army, values and bias (rolls). The first differing record, with its call stack symbolized to function names, is
 the read path. If the traces are identical through the divergence, the run-dependent choice does not act through
 random draws or their arguments. Nothing beyond what the traces show is claimed.
+
+## 2026-12-17 — Same-binary trace of S2 6512: the first difference is a ranged attack's damage range (written at 12:57)
+
+*What ran* (registered 12:48). The pattern tree's binaries of 12:34 with the trace switched on (the local replay
+wrapper now passes the two trace variables through and records the trace path in each result; checked with a
+stand-in replay program first). Six replays 12:49:11-12:50:11, two at a time, none stopped: r1-r4 and r6 diverged at
+35,063 with the same pack value as before (BattleAttack 522a59b0), r5 verified (41.6 s). Both outcomes appeared, so
+the registered comparison is valid. Each trace holds 65 records for inputs 35,044-35,063.
+
+*Result.* With call-stack addresses removed (they move with each run's load address), the five diverged traces are
+identical to each other. The verified trace equals them in records 0-48: every draw with the same arguments, result
+and stream position, and the same luck, morale and ability records. Record 49, at input 35,063, is the first
+difference: the first of ten damage draws in BattleInfo::getActualDamage, called from
+BattleActionProcessor::applyBattleEffects, makeAttack and doShootAction for a MakeAction input (a ranged attack). The
+stream position is the same; only the damage range differs: 30-40 in the verified run, 32-43 in all diverged runs.
+The ten draws average 35 (verified) and 37 (diverged). After them the generator positions agree again, and records
+59-64 are identical.
+
+*Reading.* For this game, the run-dependent value is an input to the damage range of this attack
+(CBattleInfoCallback::calculateDmgRange, DamageCalculator), not the random generator's state. The ranges imply a total
+damage factor 5-10 per cent higher in the diverged runs. Which part (attack or defense values, a percentage bonus,
+base damage or count) is not identified, nor whether the difference arose earlier without changing any pack. This is
+evidence for S2 6512 only; 6505 and 6504 diverge at battle ends with the randomizer differing and are not traced on
+one binary.
+
+*Static lead, not linked to this game at runtime.* When a node joins the bonus tree, newRedDescendant walks its
+propagating ancestors in a set ordered by address and appends their propagated bonuses to its list in that order.
+stackBonuses then sorts with an unstable sort that ranks only stacking key, type, subtype, value type and absolute
+value. Among bonuses that rank equal, the input order decides which one is kept, and a second copy of the same bonus
+object is removed only when it lands next to the first. A total can therefore depend on heap addresses. The project's
+patch 0042 (bonus regeneration) keeps the original orders and decisions.
+
+*Tally.* 6512 across all complete plain runs: 17 diverged, 5 verified; on this binary: 2 verified, 7 diverged.
+
+*Proposed next (needs approval).* A diagnostic build of the same tree, kept local and restored afterwards, that
+records at input 35,063, for this attack, every damage component (base damage, count, attack and defense values,
+the eleven attack and eleven defense factors, the cap) and the attacker's and defender's bonus lists before and after
+stacking, in order and with object identity. Then replay 6512 until both outcomes appear (at most eight runs). The
+differing component and list entries would name the field, and the list order would show whether ordering explains it.
