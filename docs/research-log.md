@@ -30661,3 +30661,46 @@ heap block with 0xAA and changes nothing else that the game computes. Read only 
 either binary's outcome changes from its 12:35 outcome, the contents of fresh heap memory influence the outcome; if
 both then agree, that fits the deciding value being read from fresh heap memory. If neither changes, these runs give
 no evidence that fresh heap contents matter for 6512.
+
+## 2026-12-17 — Reruns: the same binary gives different outcomes; no build comparison so far shows a build effect (written at 12:45)
+
+*What ran* (registered 12:41). Five replays 12:42:45-12:43:25, two at a time, none stopped; the binaries of 12:34,
+unchanged; no builds.
+
+| game | binary | 12:35 | plain rerun (12:42-12:43) | with MallocPreScribble=1 |
+|---|---|---|---|---|
+| S2 6512 | zero | 35,063 BattleAttack 522a59b0 | same | same |
+| S2 6512 | pattern | verified | 35,063 BattleAttack 522a59b0 | 35,063 BattleAttack 522a59b0 |
+| A2 6505 | pattern | verified | verified | - |
+
+*Reading by the registered rule.* The pattern binary verified 6512 at 12:35 and diverged on the plain rerun, with
+nothing changed but the run itself (its time and attempt folder, as in every run). Replays are therefore not
+deterministic for a fixed binary; every build comparison so far is uninterpretable as a build effect; the heap test is
+not read (its pattern result equals that binary's own plain rerun).
+
+*All attempts so far* (complete plain runs on every build): 6505 verified 9 times and diverged twice, both at 42,567
+with the same value; 6512 diverged 12 times, all at 35,063 with the same value, and verified 4 times; 6504 diverged 6
+times at 94,009 with the same value (plus one tolerate-state run that continues by design) and verified once. Each
+game has exactly two outcomes, so a single run-dependent choice decides each.
+
+*Correction of the entries of 12:06, 12:27 and 12:39.* The zero/pattern difference (3 of 14 games), the bisection's
+non-monotonic steps, the flips after the 02:42 rebuild and those after adding trace code are all consistent with this
+run-to-run variation and show no build effect. The 02:38 inference about uninitialized stack reads, already withdrawn
+at 12:27 as unproven, has no remaining support from these comparisons.
+
+*Static leads, no runtime link yet.* (1) An object's battlefield is chosen with the thread-local generator seeded
+from the thread id and wall time (CGObjectInstance::getBattlefield, reached from CGameState::battleGetBattlefieldType,
+and called twice there); with several eligible battlefields the choice varies by run. Its effect would appear in the
+battle-start pack, which matched in these three games, so it is a separate lead. (2) CBonusSystemNode::getFirstBonus
+visits parent nodes in a set ordered by address and returns the first match; heap addresses can change between runs.
+Battle code reaches it for spell-effect bonuses at turn start (BattleFlowProcessor), catapult and healer abilities
+(BattleActionProcessor) and a caster hero's special enchant bonuses (Timed effects). The general getBonus path keeps
+the deterministic attach order.
+
+*Consequences.* A verification is a property of one replay run, not of a recorded game or a binary: 115 of 123 is a
+single-run snapshot, and games may verify on one run and diverge on another. Demonstrations are usable only from a
+replay run that itself verifies to the recorded end. Live games may contain the same run-dependent choices.
+
+*Proposed next (not started; needs approval).* Trace one binary with the trace switched on (the wrapper passing the
+trace variables) for 6512 until both outcomes appear (about 4-6 runs of 9-42 s), then compare a verified and a
+diverged trace: the first difference names the read path, with no build difference between the runs.
