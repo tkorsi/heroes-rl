@@ -31038,3 +31038,27 @@ with the first (not_shown_together) and by the other player's hero (army_unseen 
 not_shown_together). The original verdict is unchanged. *Run.* One pass per recording 7002-7006, 7003 alone first,
 then four at once, limit 1,800 s. *Criteria.* Every altered copy gets its expected verdict; any other outcome is
 listed with examples. The originals' verdicts and verification must equal the 15:26 passes.
+
+## 2026-12-17 — Reject-path test: 146,688 altered ArrangeStacks copies, all with the expected verdict (written at 16:05)
+
+*What ran* (registered 15:50). The check moved into its own function `checkArrange`, unchanged, plus the opt-in
+altered copies (VCMI_EXPERIMENT_LABEL_MUTANTS); only vcmireplay rebuilt (15:54, no error), canonical check passed.
+7003 alone 15:55:09-15:56:30, then 7002, 7004, 7005, 7006 at once 15:56:34-16:04:51, limit 1,800 s. Every pass
+verified to the recorded end; per seat, all original verdicts and view digests equal the 15:26 passes.
+
+| altered copy | expected verdict | red | blue | both |
+|---|---|---|---|---|
+| unknown operation (what 4) | unknown_operation | 11,277 | 9,778 | 21,055 |
+| slot 7 | invalid_slot | 11,277 | 9,778 | 21,055 |
+| swap or merge with value 1 | different_value | 11,140 | 9,562 | 20,702 |
+| split toward the source | split_toward_source | 8 | 5 | 13 |
+| split of one more than the source | not_accepted | 137 | 216 | 353 |
+| slot paired with itself | not_accepted | 11,277 | 9,778 | 21,055 |
+| merge into an empty or other-creature slot | not_accepted | 10,912 | 9,489 | 20,401 |
+| own hero not shown with the first army | not_shown_together | 11,252 | 9,747 | 20,999 |
+| the other player's hero | army_unseen or not_shown_together | 11,277 | 9,778 | 21,055 |
+
+Per game: 7002 14,932, 7003 10,938, 7004 26,518, 7005 37,979, 7006 56,321. *Result.* 146,688 of 146,688 altered
+copies got their expected verdict; none was accepted as exact. *Limits.* The split-toward-source path has only 13
+cases; the alterations are synthetic and single-field; the town and exchange windows are tested only through the
+recorded commands that used them and the replaced-army copies; server pre-apply views only.
