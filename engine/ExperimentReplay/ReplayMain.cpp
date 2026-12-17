@@ -933,12 +933,36 @@ public:
 
 			const char * boundary = boundaryAfter(*pack, gameHandler->lastPackResult, server.outgoing);
 			const std::string after = "applied " + std::to_string(sequence);
-			expectEqual(after, "blocked", text(applied["blocked"]), gameHandler->lastPackBlocked ? "true" : "false");
-			expectEqual(after, "result", text(applied["result"]), gameHandler->lastPackResult ? "true" : "false");
-			expectEqual(after, "out", text(applied["out"]), std::to_string(server.outgoing.count));
-			expectEqual(after, "client_out", text(applied["client_out"]), std::to_string(server.outgoing.clientCount));
-			expectChain(after, applied, server.outgoing);
-			expectEqual(after, "boundary", text(applied["boundary"]), boundary ? boundary : "null");
+			try
+			{
+				expectEqual(after, "blocked", text(applied["blocked"]), gameHandler->lastPackBlocked ? "true" : "false");
+				expectEqual(after, "result", text(applied["result"]), gameHandler->lastPackResult ? "true" : "false");
+				expectEqual(after, "out", text(applied["out"]), std::to_string(server.outgoing.count));
+				expectEqual(after, "client_out", text(applied["client_out"]), std::to_string(server.outgoing.clientCount));
+				expectChain(after, applied, server.outgoing);
+				expectEqual(after, "boundary", text(applied["boundary"]), boundary ? boundary : "null");
+			}
+			catch(Divergence & divergence)
+			{
+				// The packs each run sent for this input (type:digest): the types show which mechanic differs.
+				auto & recordedSent = divergence.details["recorded_sent"].Vector();
+				recordedSent.clear();
+				for(const auto & entry : applied["sent"].Vector())
+				{
+					JsonNode item;
+					item.String() = std::to_string(entry[0].Integer()) + ":" + entry[1].String();
+					recordedSent.push_back(item);
+				}
+				auto & replayedSent = divergence.details["replayed_sent"].Vector();
+				replayedSent.clear();
+				for(const auto & [type, digest] : server.outgoing.sent)
+				{
+					JsonNode item;
+					item.String() = std::to_string(type) + ":" + digestHex(digest);
+					replayedSent.push_back(item);
+				}
+				throw;
+			}
 			JsonNode replayedTerminals;
 			replayedTerminals.Vector().clear();
 			for(const auto & [player, victory] : server.outgoing.terminals)
