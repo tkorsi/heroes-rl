@@ -30761,3 +30761,28 @@ records at input 35,063, for this attack, every damage component (base damage, c
 the eleven attack and eleven defense factors, the cap) and the attacker's and defender's bonus lists before and after
 stacking, in order and with object identity. Then replay 6512 until both outcomes appear (at most eight runs). The
 differing component and list entries would name the field, and the list order would show whether ordering explains it.
+
+## 2026-12-17 — Registered: S2 6512's damage components and bonus lists on one binary (written at 13:02)
+
+The user approved at about 13:02 ("Yes, build and trace"). *Question.* At the ranged attack at input 35,063, which
+damage component differs between a verifying and a diverging replay of S2 6512, which bonus entries account for it,
+and is the difference one of order (the same entries in a different order, so stacking keeps different ones), of
+content, or a stale cache?
+
+*Procedure.* One diagnostic build of the pattern tree, kept local and never committed: the random-draw trace of 12:34
+plus, while the trace is active (inputs 35,044-35,063), at every damage-range calculation, the attacker and defender
+(unit, count, position, attack flags), the base damage (one creature, after bless or curse, whole stack), the attack
+and defense values with their slayer and reduction parts, the eleven attack and eleven defense factors, the cap and
+the result. For the attacking and defending stacks it also records every node of their bonus trees in inheritance
+order with its own list, the fresh list of all bonuses, the list after limiters, the list after stacking, and the
+node's cached list, each entry with its object identity and all fields. The canonical sources are restored after the
+build and checked. One replay runs alone first; then replays run two at a time until both outcomes appear, at most
+eight; limit 300 s per replay, stall stop 60 s, 20 minutes in all.
+
+*Reading.* Valid only if both outcomes appear. Records are compared in order, with object addresses replaced by
+their order of first appearance in each record set. The first differing damage component names the factor; the
+first differing bonus-list entry names the field. If the lists before stacking hold the same entries in a different
+order and the stacked lists differ, ordering explains the difference; if they differ in content, the difference
+arose elsewhere and is named; if a run's cached list differs from its own fresh stacked list, the cache is stale. If
+all lists match but a component differs, the component's other inputs are named. Nothing beyond what the records
+show is claimed.
