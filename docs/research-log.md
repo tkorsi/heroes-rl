@@ -30978,3 +30978,19 @@ labels. Limits: the check detects only commands naming unseen things, not a deci
 without naming it; the view is the state when the server applied the input; battle decisions are BattleAI's,
 not Nullkiller2's, and are counted but not checked for legality or view; 9.6% of adventure commands are of
 unchecked types and 5.9% are checked but not exact. Five games on one build; no training or publication.
+
+## 2026-12-17 — Registered: ArrangeStacks label check, validation rerun on 7002-7006 (written at 15:25)
+
+Approved in chat (relayed by Codex): add a legality and exact-action check for ArrangeStacks, then rerun the
+demonstrations-and-labels validation once per existing recording 7002-7006; no new games, unrelated changes,
+training, benchmarks or publication. *Design.* In `vcmireplay --labels`, from the acting player's own callback
+before the command is applied, using the interface's own rules (ExplorerRL GarrisonRules and ArmyOperationRules):
+the two armies must be ones the interface displays together for that player, namely one own hero (hero window), an
+own town's upper army and visiting hero (town window), or the two armies of that player's open native exchange
+query (exchange window: own heroes, a joining neutral or an object garrison); native what 1, 2 and 3 map to
+swap_stacks, merge_stacks and split_stack, a split's moved count being the recorded destination total minus the
+destination's count; access rights and the effect (slots, creatures, counts, last-stack rule) must be accepted by
+those rules. Exact only if the interface would issue this same pack (operation, both armies, both slots, the
+quantity). Otherwise the reason is counted. *Reporting.* For the 21,055 ArrangeStacks commands: exact, mismatched
+(by reason) and unchecked, by game and player; any change in other verdicts (regressions); each pass verifying to
+the recorded end; overall exact labels against 317,002 / 375,115. Five passes at once, limit 1,800 s each.
