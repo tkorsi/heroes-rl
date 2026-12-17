@@ -30579,3 +30579,27 @@ is made until the field and its read path are found.
 (input number, caller, actor, chance, result, bias before and after) on the existing zero and pattern trees. First
 check that the trace leaves both games' outcomes unchanged; then the first differing draw before the divergence names
 the read path and the argument that differed, and a second trace of that argument's sources names the field.
+
+## 2026-12-17 — Registered: tracing every random draw in the zero and pattern replay builds (written at 12:32)
+
+The user approved at 12:45 ("Yes, run the trace"). *Question.* For A2 6505 and S2 6512, at which random draw does
+the zero build's sequence first differ from the pattern build's, through which code path, and with which argument?
+This names a read path; it does not by itself name the field.
+
+*Procedure.* A local diagnostic, kept out of the repository (its patch goes to private storage): with
+`VCMI_EXPERIMENT_RANDOM_TRACE` set, the game library writes one line per random draw (method, arguments, result,
+the generator's next state as a stream position, a 16-frame call stack) and one per bias roll (army, chance or
+morale/luck value, whether that army's generator was just created, bias before and after, result), each tagged with
+the replay's current input. Only inputs from the last matching end_turn check to the divergence are traced (6505:
+42,531-42,567; 6512: 35,044-35,063). The zero and pattern trees are rebuilt with it (three source files); the
+dependency checkout is then restored and the canonical check must pass. Four bounded replays, two at a time, limit
+300 s, stall stop 60 s.
+
+*Validity check first.* Each traced run must reproduce its earlier outcome: zero verifies both games; pattern
+diverges at the same input with the same value. If an outcome changes, the traces are not compared, and the change is
+recorded as evidence that outcomes depend on code or stack contents.
+
+*Reading.* Draw sequences are compared by method, arguments, result and stream position. The first differing line,
+with its call stack symbolized to function names, is the read path; an argument that differs there is what a second
+step traces back to its source (at most four more bounded replays under this approval, same limits, and only if a
+single argument differs). Nothing beyond what the traces show is claimed.
