@@ -30603,3 +30603,42 @@ recorded as evidence that outcomes depend on code or stack contents.
 with its call stack symbolized to function names, is the read path; an argument that differs there is what a second
 step traces back to its source (at most four more bounded replays under this approval, same limits, and only if a
 single argument differs). Nothing beyond what the traces show is claimed.
+
+## 2026-12-17 — Trace attempt: no trace was written, and code that only checks its switch changed 3 of 4 outcomes (written at 12:38)
+
+*What ran.* The trace was applied to the dependency checkout at 12:34:26, both trees were rebuilt (three files
+each, 12:34:26-12:34:30), and the three canonical files were restored at 12:34:30; the canonical check passed. Four
+replays ran 12:34:51-12:35:56, two at a time, none stopped (6505 21.8 s each, 6512 8.5 s and 42.2 s).
+
+*Procedure error.* The replay wrapper removes every `VCMI_*` variable from the replay's environment (by design,
+so that runs do not inherit settings), so `VCMI_EXPERIMENT_RANDOM_TRACE` never reached the replay and no trace
+was written. The four runs therefore tested binaries that differ from the earlier zero and pattern builds only by
+the trace code running its off-checks: one call per input, one check per draw, one early-returning call per roll.
+That code does not change what the game computes.
+
+| game | build | before the trace code (12:03-12:04) | with the trace code, switched off (12:35) |
+|---|---|---|---|
+| A2 6505 | zero | verified | verified |
+| A2 6505 | pattern | 42,567 randomizer a099de65 | verified |
+| S2 6512 | zero | verified | 35,063 BattleAttack 522a59b0 (the pattern build's earlier value) |
+| S2 6512 | pattern | 35,063 BattleAttack 522a59b0 | verified |
+
+*Reading by the registered rule.* Three of four outcomes changed, so the validity check failed and nothing is
+compared (no trace exists anyway). The change is recorded as evidence that replay outcomes depend on code differences
+that leave the computation unchanged, like the 02:38 to 02:42 rebuild of the replay program (4 of 8 failures flipped)
+and the bisection's non-monotonic steps. In the zero build every automatic variable of VCMI code is zero both before
+and after, yet 6512 flipped; so what decides 6512 is not the fill of those variables. Remaining candidates are memory
+that `-ftrivial-auto-var-init` does not cover (heap blocks, temporaries, code in prebuilt libraries), a dependence on
+addresses, or run-to-run variation. The last is not excluded: each of these binaries ran once. Earlier repeats are
+consistent with determinism per binary (6504 three identical attempts on the 20:48 build; the 20:48 and 02:38 builds
+agree on all eight failures), but none covers these binaries.
+
+*Consequences.* The zero/pattern difference and the bisection do not support attributing any outcome to filled
+values. The registered trace design cannot work as planned: trace code changes the outcomes it is meant to explain.
+A trace has to be present and switched on in both compared runs, with validity judged against the same binary.
+
+*Proposed next (not started; needs approval).* (1) Determinism: rerun the same binaries unchanged (6512 on both trees,
+6505 on the pattern tree). (2) Heap test: the two binaries now disagree on 6512; run both with `MallocPreScribble=1`,
+which fills every new heap block with 0xAA: if they then agree, the deciding value is read from fresh heap memory; if
+they still disagree, it is not. (3) Only then a trace, switched on in both compared runs, with the wrapper passing the
+trace variables through.
