@@ -30704,3 +30704,21 @@ replay run that itself verifies to the recorded end. Live games may contain the 
 *Proposed next (not started; needs approval).* Trace one binary with the trace switched on (the wrapper passing the
 trace variables) for 6512 until both outcomes appear (about 4-6 runs of 9-42 s), then compare a verified and a
 diverged trace: the first difference names the read path, with no build difference between the runs.
+
+## 2026-12-17 — Registered: tracing one binary until S2 6512 shows both outcomes (written at 12:48)
+
+The user approved at 12:48 ("Yes, trace it"). *Question.* Where do a verifying and a diverging replay of S2 6512 on the
+same binary first differ in their random draws, through which code path, and with which arguments? With one binary,
+no build difference can confound the comparison.
+
+*Procedure.* The pattern tree's binaries as built at 12:34 (they contain the trace code; this binary verified 6512
+once and diverged three times). The replay wrapper, a local tool, is changed to pass the two trace variables through;
+nothing else in the environment changes. The trace covers inputs 35,044-35,063 (last matching end_turn check to the
+divergence). Replays run two at a time with the trace switched on, each writing its own trace file; limit 300 s per
+replay, stall stop 60 s, 20 minutes in all; stop once both outcomes have appeared, at most six replays.
+
+*Reading.* Valid only if both outcomes appear with the trace switched on; otherwise nothing is compared and the
+frequencies are reported. Records are aligned in order on input, method, arguments, result and stream position (draws)
+or army, values and bias (rolls). The first differing record, with its call stack symbolized to function names, is
+the read path. If the traces are identical through the divergence, the run-dependent choice does not act through
+random draws or their arguments. Nothing beyond what the traces show is claimed.
