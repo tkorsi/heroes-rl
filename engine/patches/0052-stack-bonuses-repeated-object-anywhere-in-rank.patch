@@ -1,0 +1,29 @@
+--- a/lib/bonuses/BonusList.cpp
++++ b/lib/bonuses/BonusList.cpp
+@@ -40,7 +40,25 @@
+ 		const std::shared_ptr<Bonus> & current = bonuses[next];
+ 
+ 		if(current->stacking.empty())
+-			remove = current == last;
++		{
++			// The same bonus object can reach a list twice (the battle node holds its native-terrain bonuses twice).
++			// Copies rank equal, so the sort puts them in one run of equal-ranked bonuses, but another bonus of that
++			// rank may land between them depending on the input order. Every kept bonus of the run is compared, so
++			// a copy is removed wherever it lands and the kept bonuses do not depend on the order.
++			for(size_t previous = kept; previous-- > 0;)
++			{
++				const std::shared_ptr<Bonus> & candidate = bonuses[previous];
++				if(candidate == current)
++				{
++					remove = true;
++					break;
++				}
++				if(candidate->stacking != current->stacking || candidate->type != current->type
++					|| candidate->subtype != current->subtype || candidate->valType != current->valType
++					|| std::abs(candidate->val) != std::abs(current->val))
++					break;
++			}
++		}
+ 		else if(current->stacking == "ALWAYS")
+ 			remove = false;
+ 		else
