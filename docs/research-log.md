@@ -30872,3 +30872,16 @@ limitation noted when drafting it. It is not shown that 0052 alone causes the di
 *Consequences.* Recordings made without 0052 cannot be checked with it; validating 0052 needs games recorded with it
 and replayed repeatedly, which is a new game launch and needs approval. The main tree (vcmi/build) now contains 0052
 and so does anything started from it; the patch is committed locally only (e2c14da) and can be removed if not kept.
+
+## 2026-12-17 — Registered: one fresh recorded game with patch 0052, replayed six times (written at 13:20)
+
+Approved in the user's chat at about 13:20 (relayed by Codex: keep 0052; exactly one new recorded game, then six
+replays of it; no other games or retries, no training or publication). *Question.* Does a game recorded with 0052
+replay to its recorded end on every run of the same build? *Procedure.* The main tree as built at 13:16 (0052 in,
+canonical otherwise). One game, seed 7001, run folder vcmi-hota/runs/fix0052-game-20261217: the agreed A
+configuration (Nullkiller2 against Nullkiller2 at King with BattleAI, parallel loops, 4 threads, recording on and
+compressed, fresh full random L 108x108x2 map, all eligible templates, random factions, water requested and checked,
+fog on, no cheats), the launcher's limit of 4 hours. Then six plain replays of that recording on the same build, two
+at a time, limit 300 s each (raised only if the game is long; reported), stall stop 60 s. *Reading.* The game's
+outcome as reported. Replays: how many verify to the recorded end; for each other, its first divergence. If the
+game does not end naturally and verified, it is reported and nothing else is run.
