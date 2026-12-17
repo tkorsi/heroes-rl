@@ -30304,3 +30304,40 @@ once (median Q/P 0.861) did not appear at saturation. Every counted game of S1 a
 and had water on the surface level only. Serial play skipped no exchange (by construction); the parallel windows
 skipped six in two games. Over the four windows the hourly configuration gives 29 to 32 verified natural games an
 hour (mean 30.75).
+
+## 2026-12-17 — Replay sweep: 8 of 123 verified hourly games do not replay; scribble test registered (written at 02:38)
+
+*What ran* (registered at 00:50). 02:28:27-02:33:00, one plain replay of each of the 115 verified natural games of
+A1, A2, S1 and S2 not yet replayed (the eight of the label sample replayed before), eight at a time, the build that
+recorded them. Results: `vcmi-hota/runs/replay-sweep-20261217`.
+
+*Result.* 115 of 123 verified natural games replay to their recorded end (A1 30 of 32, A2 26 of 29, S1 29 of 31,
+S2 30 of 31). All eight failures diverge on a battle action (MakeAction), between 25% and 99% of the way through
+the game, while every earlier boundary matched:
+
+| game | input (of) | acting player | divergence |
+|---|---|---|---|
+| A1 6014 | 107,012 (166,324) | 1 | state part `randomizer` at a battle end, packs equal |
+| A1 6035 | 70,558 (78,278) | 0 | the replay sends one pack more (407,102 against 407,101) |
+| A2 6504 | 94,009 (100,845) | 1 | state part `randomizer` at a battle end (retreat), packs equal |
+| A2 6514 | 65,503 (141,935) | 0 | the replay sends three packs more (a WAIT action) |
+| A2 6524 | 117,022 (178,483) | 0 | pack 3 differs: BattleAttack |
+| S1 6001 | 142,057 (209,372) | 1 | state part `randomizer` at a battle end, packs equal |
+| S1 6034 | 165,326 (169,942) | 1 | pack 5 differs: BattleSetActiveStack |
+| S2 6512 | 35,063 (284,962) | 0 | pack 2 differs: BattleAttack |
+
+So random battle outcomes (damage, the next stack, extra packs as from morale or luck) or the generator's state
+differ between the recorded game and its replay, in both loop modes. Earlier, all 44 attempts of 11 games played
+five or ten at a time replayed; the cause is not known. Ruled out by reading the code: turn and battle timers (off in
+every record), the ordering of a multi-hex attack's targets (fixed by patch 0048, sorted by unit id), the battle
+turn order (ties broken deterministically), server-side threads (none in battle code). Not ruled out: server code
+reading memory it never initialized, or depending on addresses; state shared with the AIs in the same process.
+
+*Registered: scribble test.* macOS's allocator can fill every new allocation with 0xAA (`MallocPreScribble=1`) and
+freed memory with 0x55 (`MallocScribble=1`); a server that never reads uninitialized or freed memory replays a game
+identically with them. Games: the eight failures and the six lowest verified seeds of the sweep, two per window from
+A1, A2 and S1, failures and the label sample excluded (A1 6006, 6007; A2 6505, 6506; S1 6003, 6004).
+Each: one plain replay with both settings, on the diagnostic build of 02:38 (strict checks unchanged; a state
+divergence now lists every differing part). Reading: a verified game that diverges under scribbling shows the server
+reading such memory, and where; a failure that verifies, or diverges elsewhere, too. Also the registered
+`--tolerate-state` replays of the three randomizer-only failures. Diagnostic only.

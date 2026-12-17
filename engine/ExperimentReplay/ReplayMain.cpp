@@ -82,6 +82,10 @@ void unsetEnvironment(const char * key)
 /// own dialog reader offers this reply); otherwise why not, or "unchecked" for command types this check does not
 /// cover yet. It reads the state only, before the command is applied, and changes no replay check.
 ///
+/// --tolerate-state is a diagnostic: a boundary whose state digest differs from the record is noted (stage,
+/// every differing part) and the replay continues, so that it shows whether and where the difference reaches
+/// what the server sends; every other check still stops it, and a replay with a noted difference never verifies.
+///
 /// --prefix accepts a log the environment cut short by stopping the engine:
 /// its records are replayed in full, and observations the clients recorded
 /// after the last replayed pack are counted instead of required. Every loaded
@@ -137,14 +141,37 @@ void expectChain(const std::string & stage, const JsonNode & record, const Outgo
 	throw Divergence(stage, "chain", record["chain"].String(), digestHex(outgoing.chain));
 }
 
-/// The logical-state digest, naming the first part that differs when it does not match.
+/// The names of the recorded digest parts that the replayed state does not match.
+JsonNode differingParts(const JsonNode & record, CGameHandler & gameHandler)
+{
+	JsonNode names;
+	names.Vector().clear();
+	for(const auto & [name, digest] : stateDigestParts(gameHandler))
+	{
+		if(record["parts"][name].String() == digestHex(digest))
+			continue;
+		JsonNode entry;
+		entry.String() = name;
+		names.Vector().push_back(entry);
+	}
+	return names;
+}
+
+/// The logical-state digest, naming the first part that differs when it does not match (and listing all that do).
 void expectState(const std::string & stage, const JsonNode & record, CGameHandler & gameHandler)
 {
 	const auto actual = digestHex(stateDigest(gameHandler));
 	if(record["digest"].String() == actual)
 		return;
+	const auto differing = differingParts(record, gameHandler);
 	for(const auto & [name, digest] : stateDigestParts(gameHandler))
-		expectEqual(stage, std::string("digest part ") + name, record["parts"][name].String(), digestHex(digest));
+	{
+		if(record["parts"][name].String() == digestHex(digest))
+			continue;
+		Divergence divergence(stage, std::string("digest part ") + name, record["parts"][name].String(), digestHex(digest));
+		divergence.details["parts_differing"] = differing;
+		throw divergence;
+	}
 	throw Divergence(stage, "digest", record["digest"].String(), actual);
 }
 
@@ -272,6 +299,9 @@ class Replay
 	std::ofstream trace;
 	std::ofstream demonstrations; ///< --demonstrations
 	bool labels = false; ///< --labels
+	bool tolerateState = false; ///< --tolerate-state (diagnostic: a boundary state mismatch is noted, not fatal)
+	JsonNode stateMismatches; ///< the first noted mismatches: stage, differing parts, digests
+	int64_t stateMismatchCount = 0;
 	int64_t inputs = 0;
 	std::map<std::string, int64_t> boundaries;
 	JsonNode terminals;
@@ -770,6 +800,19 @@ public:
 
 	void checkLabels() { labels = true; }
 
+	/// Diagnostic only: keep replaying past a boundary whose state digest differs, to find whether and where the
+	/// difference becomes visible in what the server sends. Every other check still stops the replay, and a replay
+	/// with any noted mismatch never verifies.
+	void tolerateStateMismatches() { tolerateState = true; stateMismatches.Vector().clear(); }
+
+	JsonNode stateMismatchReport() const
+	{
+		JsonNode result;
+		result["count"].Integer() = stateMismatchCount;
+		result["first"] = stateMismatches;
+		return result;
+	}
+
 #ifdef HEROES_CONTEXTUAL_REPLAY
 	void setContextual(ContextualReplay & value) { contextual = &value; }
 #endif
@@ -910,6 +953,26 @@ public:
 			{
 				if(applied["digest"].isNull())
 					throw Divergence(after, "digest", "null", digestHex(stateDigest(*gameHandler)));
+				if(tolerateState)
+				{
+					PhaseTimer timer(timings["state_verification"]);
+					const auto actual = digestHex(stateDigest(*gameHandler));
+					if(applied["digest"].String() != actual)
+					{
+						if(stateMismatchCount < 100)
+						{
+							JsonNode entry;
+							entry["stage"].String() = after;
+							entry["boundary"].String() = boundary;
+							entry["expected"].String() = applied["digest"].String();
+							entry["actual"].String() = actual;
+							entry["parts_differing"] = differingParts(applied, *gameHandler);
+							stateMismatches.Vector().push_back(entry);
+						}
+						++stateMismatchCount;
+					}
+				}
+				else
 				{ PhaseTimer timer(timings["state_verification"]); expectState(after, applied, *gameHandler); }
 #ifdef HEROES_CONTEXTUAL_REPLAY
 				if(contextual && !prefix && index + 2 == records.size() && std::string(boundary) == "game_end"
@@ -954,6 +1017,14 @@ public:
 		}
 		terminals.Vector();
 		summary["terminals"] = terminals;
+		if(stateMismatchCount > 0)
+		{
+			const auto & first = stateMismatches.Vector().front();
+			Divergence divergence(first["stage"].String(), "digest (mismatches tolerated, diagnostic)",
+				first["expected"].String(), first["actual"].String());
+			divergence.details["replay_reached_end"].Bool() = true;
+			throw divergence;
+		}
 		return summary;
 	}
 
@@ -990,6 +1061,7 @@ int replayMain(int argc, const char * argv[])
 	bool allowPlatformMismatch = false;
 	bool prefix = false;
 	bool labels = false;
+	bool tolerateState = false;
 	for(int i = 1; i < argc; ++i)
 	{
 		const std::string argument = argv[i];
@@ -1017,6 +1089,8 @@ int replayMain(int argc, const char * argv[])
 			prefix = true;
 		else if(argument == "--labels")
 			labels = true;
+		else if(argument == "--tolerate-state")
+			tolerateState = true;
 		else
 		{
 			std::cerr << "Unknown argument " << argument << "\n";
@@ -1026,7 +1100,7 @@ int replayMain(int argc, const char * argv[])
 	if(logPath.empty() || reportPath.empty())
 	{
 		std::cerr << "Usage: vcmireplay --log replay.jsonl --report report.json [--observations dir] [--trace trace.jsonl]"
-			" [--demonstrations demonstrations.jsonl [--labels]] [--prefix]\n";
+			" [--demonstrations demonstrations.jsonl [--labels]] [--prefix] [--tolerate-state]\n";
 		return 2;
 	}
 
@@ -1096,6 +1170,8 @@ int replayMain(int argc, const char * argv[])
 			throw std::runtime_error("This server-only build has no interface to check labels against");
 #endif
 		}
+		if(tolerateState)
+			replay.tolerateStateMismatches();
 		report["summary"] = replay.run(records, allowPlatformMismatch, prefix,
 			boost::filesystem::absolute(reportPath).parent_path().string());
 #ifdef HEROES_CONTEXTUAL_REPLAY
@@ -1114,6 +1190,8 @@ int replayMain(int argc, const char * argv[])
 	{
 		report["divergence"] = divergence.details;
 		report["summary"] = replay.progress();
+		if(tolerateState)
+			report["state_mismatches"] = replay.stateMismatchReport();
 	}
 	catch(const std::exception & error)
 	{
