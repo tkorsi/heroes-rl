@@ -30900,3 +30900,27 @@ it does not establish determinism in general (6512 needed several runs to show b
 consecutive verifications there had a chance of only about 0.1 at its observed rate of 5 in 22). 6505 and 6504's
 causes remain untraced; recordings made before 0052 cannot be replayed with it (6512 diverges at 282). No further
 games, training or publication.
+
+## 2026-12-17 — Correction to the entry of 13:35 (fresh game with 0052) (written at 13:47)
+
+Raised by Codex and accepted. (1) The comparison with 6512's pass rate (5 of 22; "a chance of only about 0.1") is
+invalid: one game's rate says nothing about another game's odds, since their battles and their exposure to the
+duplicated bonus differ. (2) Six matches establish repeatability for the 7001 recording on that build only, not that
+0052 removed run-dependence in general. (3) "Recordings made before 0052 cannot be replayed with it" overstates the
+evidence: 6512's repeatable mismatch at input 282 shows this for 6512 only; other older recordings are affected only
+if their live battles kept a duplicated copy, which is untested.
+
+## 2026-12-17 — Registered: five fresh games with patch 0052, each replayed twice (written at 13:47)
+
+Approved in the user's pasted message (relayed by Codex): five new games, each recording replayed twice; no
+replacement games, extra retries, training, benchmarks or publication. *Question.* Do recordings of fresh games on
+the 0052 build replay to their recorded end on repeated runs? *Procedure.* The 13:16 main build, settings as game
+7001 (Nullkiller2 against Nullkiller2 at King with BattleAI, parallel loops, 4 threads, recording compressed, fresh
+full random L 108x108x2 map, all eligible templates, random factions, water requested and checked, fog on, no
+cheats). Seeds 7002-7006, run folder vcmi-hota/runs/fix0052-batch-20261217, five games at once (each seed played
+once; a map without water is reported and not replaced), each game stopped after 4 hours. Map hashes are checked to
+be distinct. Then each verified natural recording is replayed twice on the same build, two replays at a time,
+limit 300 s each, stall stop 60 s. *Reporting.* Per seed: outcome, natural end, duration, the launcher's checks,
+both replay results. Totals: games with both replays matching out of five, matching replays out of ten planned;
+missing runs, timeouts and verification errors listed apart; total wall time and concurrency. A mismatch is located
+from the saved attempt (first divergent input) and both attempts compared; nothing further is launched.
