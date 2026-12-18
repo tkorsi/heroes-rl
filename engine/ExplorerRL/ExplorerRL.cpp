@@ -232,6 +232,15 @@ void ExplorerRL::readInterfaceProfile()
 			throw std::runtime_error("Unsupported ExplorerRL delegation");
 		delegation = true;
 	}
+	// native-commands-v1 (opt-in, v8 only): commands the native adventure map sends that the interface otherwise
+	// lacks. move_to on the hero's own tile is the map's visit-object command (AdventureMapShortcuts::visitObject,
+	// offered when the player sees another object on that tile); without it such a move_to stays a no-op.
+	if(const char * commands = std::getenv("EXPLORER_RL_NATIVE_COMMANDS"); commands && *commands)
+	{
+		if(!expandedInterface || std::string(commands) != "native-commands-v1")
+			throw std::runtime_error("Unsupported native command extension");
+		nativeCommands = true;
+	}
 	if(const char * information = std::getenv("EXPLORER_RL_ARMY_INFORMATION"); information && *information)
 	{
 		if(!expandedInterface || std::string(information) != explorer_rl::ContextualEvidence::OWN_ARMY_INFORMATION)
@@ -1767,8 +1776,27 @@ void ExplorerRL::commanderGotLevel(const CCommanderInstance *, std::vector<ui32>
 {
 	if(!delegate(query, 0, "commander-first-skill")) unsupported("commander level-up");
 }
-void ExplorerRL::showTeleportDialog(const CGHeroInstance *, TeleportChannelID, TTeleportExitsList, bool, QueryID query)
+void ExplorerRL::showTeleportDialog(const CGHeroInstance *, TeleportChannelID, TTeleportExitsList exits, bool impassable, QueryID query)
 {
+	if(nativeCommands)
+	{
+		// HeroMovementController::showTeleportDialog: the listed exit the route continues to, else the engine's choice
+		// (-1), as for a visit without a route through the teleporter. The route's exit is a tile the player sees.
+		int reply = -1;
+		{
+			std::lock_guard lock(stateMutex);
+			if(!impassable && teleportExit)
+				for(size_t i = 0; i < exits.size(); ++i)
+					if(exits[i].second == *teleportExit)
+					{
+						reply = static_cast<int>(i);
+						break;
+					}
+			decisions.push_back(Decision{query, JsonNode(), reply});
+		}
+		changed.notify_all();
+		return;
+	}
 	if(!delegate(query, -1, "teleport-engine-exit")) unsupported("teleport");
 }
 void ExplorerRL::showRecruitmentDialog(const CGDwelling *, const CArmedInstance *, int, QueryID query)

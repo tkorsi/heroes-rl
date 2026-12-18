@@ -16,7 +16,7 @@ void ExplorerRL::showStructuredBlockingDialog(const MetaString & text, const std
 	std::optional<explorer_rl::NormalizedDialog> read;
 	try
 	{
-		read = explorer_rl::normalizeDialog(text, components, selection, cancel);
+		read = explorer_rl::normalizeDialog(text, components, selection, cancel, nativeCommands);
 	}
 	catch(const std::exception &)
 	{
@@ -81,6 +81,7 @@ void ExplorerRL::installAdventureDialog()
 		throw std::runtime_error("Adventure dialog actor became unavailable");
 	dialog.installed = true;
 	contextState.context = "dialog";
+	contextState.otherLevel = false; // a context change shows each hero's own level
 	contextState.subject = contextState.handle(dialog.hero);
 	contextState.selection = dialog.panel["ref"].String();
 	contextState.panel.clear();
@@ -141,6 +142,7 @@ bool ExplorerRL::executeDialogAction(const JsonNode & action, int64_t decision)
 		// Clear the answered query before the reply can produce another dialog.
 		// The new callback retains its own immutable payload and explicit choice.
 		contextState.context = "map";
+		contextState.otherLevel = false; // a context change shows each hero's own level
 		contextState.subject.clear();
 		contextState.panel.clear();
 		contextState.selection.clear();

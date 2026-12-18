@@ -106,6 +106,7 @@ Both kinds of seat play every rule. The Python seats do through this module,
 the reference; the native seats (``heroes.model.native``) through native.cpp's
 port of it, which has to answer every decision as this module does.
 """
+import functools
 from collections import Counter
 from dataclasses import dataclass
 
@@ -214,6 +215,17 @@ def towns(name):
     return 0 if name is None else _parsed(name)[6]
 
 
+# Teleport entrances (VCMI object IDs): one-way monolith entrance, two-way monolith, subterranean gate, whirlpool.
+TELEPORT_ENTRANCE_KINDS = frozenset((43, 45, 103, 111))
+TELEPORT_KINDS = TELEPORT_ENTRANCE_KINDS | {44}  # with the one-way monolith exit
+
+
+@functools.lru_cache(maxsize=256)
+def _teleport_cells(cells):
+    """One set object per distinct set of cells, so the row-major cache (keyed by the set's id) stays bounded."""
+    return frozenset(cells)
+
+
 def _hopeless(decision, hero, level, towns=0):
     """Under the fights rule at ``level`` and the towns rule at ``towns`` (0: off, as ``level`` 0 is): the tiles of
     the level ``hero`` (an observed ``Hero``) stands on that it may not be moved to at ``decision`` (a decision
@@ -270,7 +282,8 @@ def _opened_nothing(action, offers):
     """Whether the window ``action`` opened, now shown by ``offers``, holds nothing to do but to leave it."""
     context = offers.context
     if action.kind == "open_stack":
-        return context.kind == "stack" and context.panel == "overview" and not offers.stack_panel.offers
+        return (context.kind == "stack" and context.panel == "overview" and not offers.stack_panel.offers
+                and not offers.stack_panel.dismissable)
     if action.kind == "open_panel" and context.kind == "town" and offers.panel is not None:
         if action.panel == "hall" and context.panel == "hall":
             return not any(item.status == "allowed" for item in offers.panel.buildings)
@@ -331,7 +344,8 @@ def _command_key(action, observation, offers):
     if navigation is not None:
         target = navigation[2:]
     elif kind == "move_to":
-        target = (action.x, action.y)
+        # The level switch's other level is another tile of the same coordinates (native-commands-v1).
+        target = (action.x, action.y, "other") if context.other_level else (action.x, action.y)
     elif kind == "recruit":
         panel = offers.panel.recruitment
         card = next(card for card in panel.offers if card.ref == action.selection)
@@ -542,6 +556,14 @@ class GuardSupport:
             return action.kind == "end_turn" and not self._map_has_alternative(observation, offers)
         if action.kind == "end_turn":
             return not self._restless(observation, offers)
+        if action.kind == "switch_level":
+            # Shown only when it leads somewhere: a movable hero has a permitted target on the level it would show;
+            # never right after itself (switching back is the same view).
+            if self.previous_command is not None and self.previous_command[0] == "switch_level":
+                return False
+            other = not offers.context.other_level
+            return any(next(self._coordinates_on(subject, observation, offers, other), None) is not None
+                       for subject in self.movable_heroes)
         if action.kind == "move_to":
             return self._permits_movement(action.subject, action.x, action.y,
                                           self._revealed_coordinates(action.subject, observation),
@@ -611,13 +633,21 @@ class GuardSupport:
             return int(previous[-1])
         return None
 
-    def _revealed_coordinates(self, subject, observation):
+    def _revealed_coordinates(self, subject, observation, other_level=None):
         # Membership in the current observation is the whole rule. Blocked and
-        # visitable flags and route feasibility are not consulted.
+        # visitable flags and route feasibility are not consulted. The level is the hero's, or with the level switch
+        # (native-commands-v1) its other one.
+        if other_level is None:
+            other_level = observation.context.other_level
         hero = next((hero for hero in observation.heroes if hero.handle == subject), None)
-        level = None if hero is None else hero.position[2]
+        level = None if hero is None else (1 - hero.position[2] if other_level else hero.position[2])
+        if hero is not None and hero.movement == 0:
+            # Only the teleport it stands on can take it anywhere: the visible teleport objects on that level.
+            return _teleport_cells(tuple(sorted({o.position[:2] for o in observation.objects
+                                                 if o.kind in TELEPORT_KINDS and o.position[2] == level
+                                                 and o.position != hero.position})))
         if self.targets:
-            return _targets(observation, hero)
+            return _targets(observation, hero, level)
         return _revealed(observation.tiles, level)
 
     def _refused(self, subject):
@@ -632,8 +662,14 @@ class GuardSupport:
 
     def movement_coordinates(self, subject, observation, offers):
         """The coordinates the hero may move to, as row-major indices in ascending order."""
+        return self._coordinates_on(subject, observation, offers, observation.context.other_level)
+
+    def _coordinates_on(self, subject, observation, offers, other_level):
+        """movement_coordinates on the hero's level, or on its other one."""
         width, height, _ = offers.size
-        revealed = self._revealed_coordinates(subject, observation)
+        if other_level and self.hopeless:
+            return iter(())  # the fights and towns rules judge the hero's own level only: nothing elsewhere
+        revealed = self._revealed_coordinates(subject, observation, other_level)
         refused = self._refused(subject)
         return (index for index in _row_major(revealed, width)
                 if offers.permits(c.Action("move_to", subject, index % width, index // width,
@@ -697,7 +733,7 @@ def _frontier(tiles, level, water, width, height):
 _TARGETS = {}  # (ids of the tile and object tuples, the hero's tile, the own heroes' tiles) -> (the tuples, the targets)
 
 
-def _targets(observation, hero):
+def _targets(observation, hero, level=None):
     """Where the targets rule lets ``hero`` (an observed ``Hero``, or None) be moved, as a frozenset of ``(x, y)``:
     the tile of every visible object of its level but those of the seat's own heroes on the map, and the frontier of
     its kind of terrain there (``_frontier``). For no hero: nothing."""
@@ -705,10 +741,11 @@ def _targets(observation, hero):
         return frozenset()
     tiles, objects = observation.tiles, observation.objects
     own = frozenset(item.position for item in observation.heroes if not item.in_garrison)
-    key = (id(tiles), id(objects), hero.position, own)
+    if level is None:
+        level = hero.position[2]
+    key = (id(tiles), id(objects), hero.position, own, level)
     known = _TARGETS.get(key)
     if known is None or known[0] is not tiles or known[1] is not objects:
-        level = hero.position[2]
         water = any(tile.position == hero.position and tile.terrain == WATER_TERRAIN for tile in tiles)
         width, height, _ = observation.size
         found = frozenset((item.position[0], item.position[1]) for item in objects
@@ -893,7 +930,12 @@ class Tracker:
                 # The window just opened holds nothing to do: it stays shut until something changes.
                 self.empty_windows.add(self.navigated)
             self.decision, self.action, self.consumed = frame, None, False
-            movable = tuple(sorted(h.handle for h in frame.observation.heroes if h.movement > 0 and not h.in_garrison))
+            # A hero with no movement left on a teleport entrance may still leave by it (native-commands-v1: the
+            # visit command answered with the path's next node); it is movable, but never restless.
+            entrances = {o.position for o in frame.observation.objects if o.kind in TELEPORT_ENTRANCE_KINDS}
+            movable = tuple(sorted(h.handle for h in frame.observation.heroes if not h.in_garrison
+                                   and (h.movement > 0 or h.position in entrances)))
+            moving = tuple(sorted(h.handle for h in frame.observation.heroes if h.movement > 0 and not h.in_garrison))
             blocked = self.failed_coordinates | {(h.handle, h.position[0], h.position[1]) for h in frame.observation.heroes}
             if self.previous_move is not None:
                 blocked.add(self.previous_move)
@@ -915,7 +957,7 @@ class Tracker:
                 () if self.reorder_limit is None else
                 tuple(sorted(subject for subject, count in self.reorders.items() if count >= self.reorder_limit)),
                 self.useful_windows, self.tour, step, self.targets,
-                self._restless_heroes(frame.observation, movable),
+                self._restless_heroes(frame.observation, moving),
                 self._hopeless_tiles(frame, movable))
         if frame.kind == "submitted":
             self.action = frame.action
@@ -967,7 +1009,7 @@ class Tracker:
                     self.tour_town, self.tour_opened = None, set()
             if (result.accepted and (result.status in ("built", "recruited", "hired", "upgraded")
                     or result.status == "capability_applied" and self.action.kind in
-                        ("trade_resource", "buy_artifact", "choose_level_up"))):
+                        ("trade_resource", "buy_artifact", "choose_level_up", "build_boat"))):
                 self._progress()
             if self.action.kind == "move_to" and result.status in ("no_route_known", "movement_limit", "hero_unavailable", "reached", "rejected"):
                 hero = next((h for h in self.decision.observation.heroes if h.handle == self.action.subject), None)

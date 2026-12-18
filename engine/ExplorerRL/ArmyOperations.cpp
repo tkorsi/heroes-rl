@@ -155,6 +155,7 @@ void consume(State & state, int day, int64_t decision, const char * consumer)
 void changeContext(State & state, const JsonNode & context, int day, int64_t decision)
 {
 	state.context = context["kind"].String();
+	state.otherLevel = false; // a context change shows each hero's own level
 	state.subject = context["subject"].isString() ? context["subject"].String() : "";
 	state.panel = context["panel"].isString() ? context["panel"].String() : "";
 	state.selection = context["selection"].isString() ? context["selection"].String() : "";
@@ -488,17 +489,22 @@ JsonNode ExplorerRL::stackPanel()
 	}
 	if(contextState.panel == "upgrade" && result["selected_upgrade_ref"].isNull())
 		throw std::runtime_error("Selected upgrade is no longer displayed");
+	// native-commands-v1: the stack window's dismiss button (CGarrisonSlot::getDismiss): the player's own army with
+	// another stack, or one that does not need its last stack. Written only then, so other payloads are unchanged.
+	if(nativeCommands)
+		result["dismissable"].Bool() = army->getOwner() == playerID && (army->stacksCount() > 1 || !army->needsLastStack());
 	return result;
 }
 
 bool ExplorerRL::executeStackAction(const JsonNode & action, int64_t decision)
 {
 	const auto kind = action["kind"].String();
-	const bool opening = kind == "open_stack", selecting = kind == "select_upgrade", buying = kind == "upgrade_stack";
+	const bool opening = kind == "open_stack", selecting = kind == "select_upgrade", upgrading = kind == "upgrade_stack";
+	const bool dismissing = kind == "dismiss_stack" && nativeCommands, buying = upgrading || dismissing;
 	if(!armyManagement || (!opening && !selecting && !buying && kind != "back")
 		|| !action["subject"].isString() || !action["x"].isNull() || !action["y"].isNull()
 		|| !action["panel"].isNull() || !action["count"].isNull() || !action["destination"].isNull()
-		|| (kind == "back" ? !action["selection"].isNull() : !action["selection"].isString()))
+		|| (kind == "back" || dismissing ? !action["selection"].isNull() : !action["selection"].isString()))
 		throw std::runtime_error("Incorrect explicit stack action parameters");
 	const auto subject = action["subject"].String();
 	const auto selection = action["selection"].isString() ? action["selection"].String() : "";
@@ -510,6 +516,12 @@ bool ExplorerRL::executeStackAction(const JsonNode & action, int64_t decision)
 		openedStack(*callback, contextState, exchange);
 		if(kind == "back") return;
 		const auto & panel = touchObservation(contextState)["window"]["stack_panel"];
+		if(dismissing)
+		{
+			if(contextState.panel != "overview" || !panel["dismissable"].Bool())
+				throw std::runtime_error("Dismissal requires the opened stack overview's dismiss button");
+			return;
+		}
 		if(selecting && contextState.panel != "overview")
 			throw std::runtime_error("Upgrade selection requires the opened stack overview");
 		const auto & offers = panel["offers"].Vector();
@@ -582,7 +594,9 @@ bool ExplorerRL::executeStackAction(const JsonNode & action, int64_t decision)
 	{
 		const auto [army, currentSlot] = openedStack(*callback, contextState, exchange);
 		if(army->id.getNum() != armyID || currentSlot != slot) throw std::runtime_error("Upgrade stack changed before issue");
-		callback->upgradeCreature(army, SlotID(slot), upgrade);
+		// The native dismiss button asks Yes/No in the client (CStackWindow) and sends DisbandCreature on Yes.
+		if(dismissing) callback->dismissCreature(army, SlotID(slot));
+		else callback->upgradeCreature(army, SlotID(slot), upgrade);
 		// Native CStackWindow closes immediately after its explicit Yes callback.
 		changeContext(contextState, parent, callback->getDate(Date::DAY), decision);
 		contextState.stackParentContext = JsonNode();
@@ -594,6 +608,17 @@ bool ExplorerRL::executeStackAction(const JsonNode & action, int64_t decision)
 		validate();
 		const auto [army, currentSlot] = openedStack(*callback, contextState, exchange);
 		armyID = army->id.getNum(); slot = currentSlot;
+		if(dismissing)
+		{
+			beforeResources = resources(*callback);
+			before = snapshot(displayedRows(*callback, contextState, parent, exchange));
+			expected = before;
+			expected.at(armyID).at(slot) = {};
+			revision = contextState.revision;
+			consume(contextState, callback->getDate(Date::DAY), decision, "engine");
+			contextState.issueArmed = true;
+			return true;
+		}
 		const auto & panel = touchObservation(contextState)["window"]["stack_panel"];
 		for(const auto & choice : panel["offers"].Vector())
 			if(choice["ref"].String() == selection) upgrade = CreatureID(choice["creature"].Integer());
@@ -626,7 +651,7 @@ bool ExplorerRL::executeStackAction(const JsonNode & action, int64_t decision)
 			if(beforeResources[i] - after[i] != (accepted ? debit[i] : 0))
 				throw std::runtime_error("Upgrade acknowledgement does not match exact resource debit");
 	}
-	contextualResult(resultNode(accepted ? "upgraded" : "rejected", accepted), decision);
+	contextualResult(resultNode(accepted ? dismissing ? "dismissed" : "upgraded" : "rejected", accepted), decision);
 	return true;
 }
 

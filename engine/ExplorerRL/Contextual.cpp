@@ -353,6 +353,8 @@ JsonNode ContextualState::contextJson() const
 	JsonNode node;
 	node["kind"].String() = context;
 	node["subject"] = context == "map" ? JsonNode() : JsonNode(subject);
+	if(context == "map" && otherLevel)
+		node["other_level"].Bool() = true;
 	if((context == "town" && !panel.empty()) || context == "stack" || context == "exchange" || context == "dialog" || context == "capability")
 	{
 		node["panel"] = panel.empty() ? JsonNode() : JsonNode(panel);
@@ -1080,6 +1082,8 @@ JsonNode ExplorerRL::contextualObservation(explorer_rl::VisibleMap & map, bool m
 	if(!mapRead)
 		readVisibleMap(map);
 	observation["window"] = contextualWindow(openHero, openTown, policyText);
+	if(levelSwitch() && contextState.context == "map")
+		observation["level_switch"].Bool() = contextState.otherLevel;
 	return observation;
 }
 
@@ -1096,6 +1100,7 @@ JsonNode ExplorerRL::contextualWindow(const CGHeroInstance * openHero, const CGT
 		const auto day = callback->getDate(Date::DAY);
 		contextState.supersede(day, "subject_unavailable");
 		contextState.context = "map";
+		contextState.otherLevel = false; // a context change shows each hero's own level
 		contextState.subject.clear();
 		contextState.panel.clear();
 		contextState.selection.clear();
@@ -1216,6 +1221,7 @@ explorer_rl::CaptureSignature ExplorerRL::captureSignature(int day) const
 	signature.day = day;
 	const auto & state = contextState;
 	signature.context = state.context;
+	signature.otherLevel = state.otherLevel;
 	signature.subject = state.subject;
 	signature.panel = state.panel;
 	signature.selection = state.selection;
@@ -1364,6 +1370,11 @@ JsonNode & explorer_rl::touchObservation(explorer_rl::ContextualState & state)
 	return state.lastObservation;
 }
 
+bool ExplorerRL::levelSwitch() const
+{
+	return nativeCommands && callback && callback->getMapSize().z == 2;
+}
+
 bool ExplorerRL::captureAtSameState(int day, explorer_rl::CaptureSignature & signature)
 {
 	// A signature's generation names the game state: the packs applied that can change it and, while one waits for
@@ -1375,6 +1386,9 @@ bool ExplorerRL::captureAtSameState(int day, explorer_rl::CaptureSignature & sig
 	// to the capture that builds everything, as before.
 	auto & state = contextState;
 	if(!sameStateCapture || !state.lastSignature || state.lastObservation.isNull() || day != state.lastDay)
+		return false;
+	// The level switch stands outside "window" but follows the context: such views are captured in full.
+	if(levelSwitch())
 		return false;
 	const auto & last = *state.lastSignature;
 	if(last.generation != signature.generation)
@@ -1694,6 +1708,7 @@ void ExplorerRL::contextualTerminal(const char * outcome)
 		if(contextState.context != "map")
 		{
 			contextState.context = "map";
+			contextState.otherLevel = false; // a context change shows each hero's own level
 			contextState.subject.clear();
 			contextState.panel.clear();
 			contextState.selection.clear();
@@ -2110,7 +2125,8 @@ bool ExplorerRL::executeContextualAction(const JsonNode & action, int64_t decisi
 		}
 		if(kind == "split_stack" || kind == "merge_stacks" || kind == "swap_stacks")
 			return executeArmyAction(action, decision);
-		if(kind == "open_stack" || kind == "select_upgrade" || kind == "upgrade_stack" || stackBack)
+		if(kind == "open_stack" || kind == "select_upgrade" || kind == "upgrade_stack" || (kind == "dismiss_stack" && nativeCommands)
+			|| stackBack)
 			return executeStackAction(action, decision);
 		if(kind == "swap_garrison") return executeGarrisonAction(action, decision);
 		if(exchangeClose) return executeExchangeClose(action, decision);
@@ -2146,7 +2162,8 @@ bool ExplorerRL::executeContextualAction(const JsonNode & action, int64_t decisi
 	if(townEconomy)
 		for(const char * key : {"panel", "selection", "count", "destination"})
 			if(!action[key].isNull()) throw std::runtime_error("Unused town action parameter");
-	const bool navigation = kind == "open_hero" || kind == "open_town" || kind == "close";
+	const bool switching = kind == "switch_level" && levelSwitch();
+	const bool navigation = kind == "open_hero" || kind == "open_town" || kind == "close" || switching;
 	if(!navigation && kind != "move_to" && kind != "end_turn")
 		throw std::runtime_error("Unsupported contextual action");
 	const bool needsSubject = kind == "open_hero" || kind == "open_town" || kind == "move_to";
@@ -2185,12 +2202,14 @@ bool ExplorerRL::executeContextualAction(const JsonNode & action, int64_t decisi
 			const auto size = callback->getMapSize();
 			if(action["x"].Integer() < 0 || action["x"].Integer() >= size.x || action["y"].Integer() < 0 || action["y"].Integer() >= size.y)
 				throw std::runtime_error("Destination outside public map bounds");
-			// A destination is on the level the hero stands on; another level is reached through its gates.
+			// A destination is on the level the hero stands on, or with the level switch on its other level (the
+			// map of two levels), as the adventure map shows it after the hero is selected and the level switched.
 			const auto * mover = callback->getHero(subject);
 			if(!mover)
 				throw std::runtime_error("Unknown moving hero");
+			const int level = contextState.otherLevel ? 1 - mover->visitablePos().z : mover->visitablePos().z;
 			destination = contextState.actual(int3(static_cast<int>(action["x"].Integer()), static_cast<int>(action["y"].Integer()),
-				mover->visitablePos().z));
+				level));
 		}
 		contextState.executing = true;
 		contextState.commands = 0;
@@ -2201,9 +2220,29 @@ bool ExplorerRL::executeContextualAction(const JsonNode & action, int64_t decisi
 		consumed["decision_id"].Integer() = decision;
 		consumed["consumer"].String() = navigation ? "adapter" : "engine";
 		contextState.records.push_back(std::move(consumed));
-		if(navigation)
+		if(kind == "move_to" && contextState.otherLevel)
+		{
+			// The adventure map follows the moving hero: the view returns to its level before the first command.
+			contextState.otherLevel = false;
+			auto change = contextState.record("context", callback->getDate(Date::DAY));
+			change["decision_id"].Integer() = decision;
+			change["context"] = contextState.contextJson();
+			change["revision"].Integer() = ++contextState.revision;
+			contextState.records.push_back(std::move(change));
+		}
+		if(switching)
+		{
+			contextState.otherLevel = !contextState.otherLevel; // the map's context, shown on its other level
+			auto change = contextState.record("context", callback->getDate(Date::DAY));
+			change["decision_id"].Integer() = decision;
+			change["context"] = contextState.contextJson();
+			change["revision"].Integer() = ++contextState.revision;
+			contextState.records.push_back(std::move(change));
+		}
+		else if(navigation)
 		{
 			contextState.context = kind == "close" ? "map" : kind == "open_hero" ? "hero" : "town";
+			contextState.otherLevel = false; // a context change shows each hero's own level
 			contextState.subject = needsSubject ? action["subject"].String() : "";
 			contextState.panel = townEconomy && kind == "open_town" ? "overview" : "";
 			contextState.selection.clear();
@@ -2270,17 +2309,28 @@ bool ExplorerRL::executeContextualAction(const JsonNode & action, int64_t decisi
 		else
 		{
 			expected = hero->visitablePos();
-			if(expected == destination)
+			// The native visit-object command: the player's own view lists an object besides the hero on its tile.
+			if(expected == destination && nativeCommands && callback->getVisitableObjs(expected).size() > 1)
+				steps.push_back({destination, false});
+			else if(expected == destination)
 				status = "reached";
-			else if(hero->movementPointsRemaining() == 0)
+			else if(hero->movementPointsRemaining() == 0 && !nativeCommands)
 				status = "movement_limit";
 			else
 			{
 				const auto start = std::chrono::steady_clock::now();
-				const auto plan = explorer_rl::planRoute(*callback, *hero, destination, captureCheck);
+				const auto plan = explorer_rl::planRoute(*callback, *hero, destination, captureCheck, nativeCommands);
 				if(timeoutSeconds > 0 && std::chrono::steady_clock::now() - start > std::chrono::seconds(timeoutSeconds))
 					throw std::runtime_error("Knowledge route planning timed out");
 				steps = plan.steps;
+				// With no movement left only the teleport the hero stands on can be taken (the native visit command,
+				// answered with the stored path's next node); nothing else moves.
+				if(hero->movementPointsRemaining() == 0)
+				{
+					steps.clear();
+					if(plan.known && plan.nextTeleport)
+						steps.push_back({*plan.nextTeleport, false, true});
+				}
 				if(!plan.known)
 					status = "no_route_known";
 				else if(steps.empty())
@@ -2289,14 +2339,24 @@ bool ExplorerRL::executeContextualAction(const JsonNode & action, int64_t decisi
 		}
 	}
 	const auto routeStart = std::chrono::steady_clock::now();
-	for(const auto & routeStep : steps)
+	for(size_t index = 0; index < steps.size(); ++index)
 	{
+		const auto & routeStep = steps[index];
 		const auto & step = routeStep.position;
 		if(ended())
 			return true;
 		if(timeoutSeconds > 0 && std::chrono::steady_clock::now() - routeStart > std::chrono::seconds(timeoutSeconds))
 			throw std::runtime_error("Contextual route execution timed out");
-		if(step.z != expected.z || std::abs(step.x - expected.x) > 1 || std::abs(step.y - expected.y) > 1 || step == expected)
+		const bool visit = step == expected && step == destination && steps.size() == 1 && nativeCommands;
+		// A teleport step (native commands only) leaves from the entrance the hero stands on with the native visit
+		// command, as HeroMovementController::sendMovementRequest does; a step onto an entrance that the route leaves
+		// by teleport names that exit for the dialog's answer (showTeleportDialog).
+		const bool teleport = routeStep.teleport && nativeCommands;
+		const std::optional<int3> exit = teleport ? std::optional<int3>(step)
+			: index + 1 < steps.size() && steps[index + 1].teleport && nativeCommands ? std::optional<int3>(steps[index + 1].position)
+			: std::nullopt;
+		if(!teleport && (step.z != expected.z || std::abs(step.x - expected.x) > 1 || std::abs(step.y - expected.y) > 1
+			|| (step == expected && !visit)))
 			throw std::runtime_error("Knowledge route contains a non-adjacent command");
 		{
 			std::lock_guard lock(stateMutex);
@@ -2308,13 +2368,21 @@ bool ExplorerRL::executeContextualAction(const JsonNode & action, int64_t decisi
 			contextState.issueArmed = true;
 		}
 		bool issued = false;
+		{
+			std::lock_guard lock(stateMutex);
+			teleportExit = exit;
+		}
 		const bool accepted = executeRequest([&, this]
 		{
 			const auto * hero = callback->getHero(subject);
 			if(!hero || hero->getOwner() != playerID || hero->visitablePos() != expected)
 				throw std::runtime_error("Contextual route changed before native issue");
-			callback->moveHero(hero, hero->convertFromVisitablePos(step), routeStep.transit);
+			callback->moveHero(hero, hero->convertFromVisitablePos(teleport ? expected : step), routeStep.transit);
 		}, true, decision, &issued);
+		{
+			std::lock_guard lock(stateMutex);
+			teleportExit.reset();
+		}
 		if(!issued || ended())
 		{
 			if(ended())
@@ -2336,6 +2404,8 @@ bool ExplorerRL::executeContextualAction(const JsonNode & action, int64_t decisi
 					status = "interrupted";
 				else if(contextState.interactions != interactions)
 					status = "interaction";
+				else if(!teleport && exit && hero->visitablePos() == *exit)
+					++index; // the entrance step's visit already took the teleport step
 				else if(hero->visitablePos() != step)
 					status = "interrupted";
 				expected = hero->visitablePos();
@@ -2417,7 +2487,7 @@ void ExplorerRL::showInfoDialog(EInfoWindowMode mode, const std::string & text, 
 // without a query identifier. Preserve the legacy interface's behavior.
 // With delegation these windows, which have no query, are left unanswered as an AI's defaults leave them: nothing is
 // bought, upgraded or shown to the policy.
-void ExplorerRL::showShipyardDialog(const IShipyard *) { if(contextual && !delegate(QueryID(-1), 0, "shipyard-ignored")) unsupported("unsupported_interaction: shipyard"); }
+
 void ExplorerRL::showPuzzleMap() { if(contextual && !delegate(QueryID(-1), 0, "puzzle-map-ignored")) unsupported("unsupported_interaction: puzzle map"); }
 void ExplorerRL::viewWorldMap() { if(contextual && !delegate(QueryID(-1), 0, "world-map-ignored")) unsupported("unsupported_interaction: world map"); }
 void ExplorerRL::showHillFortWindow(const CGObjectInstance *, const CGHeroInstance *) { if(contextual && !delegate(QueryID(-1), 0, "hill-fort-ignored")) unsupported("unsupported_interaction: hill fort"); }

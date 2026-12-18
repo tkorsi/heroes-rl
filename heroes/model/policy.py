@@ -27,7 +27,8 @@ from ..game.window_repeats import WindowMemory
 MODEL_SCHEMA = "heroes-context-model-v7"  # reads the expanded adventure history (heroes-player-history-v8)
 _ACTIONS = ("move_to", "open_hero", "open_town", "end_turn", "close", "open_panel",
             "open_building", "construct", "back", "select_recruit", "recruit", "transfer_stack", "select_hero", "hire_hero", "split_stack", "merge_stacks", "swap_stacks",
-            "open_stack", "select_upgrade", "upgrade_stack", "swap_garrison", "choose_dialog")
+            "open_stack", "select_upgrade", "upgrade_stack", "swap_garrison", "choose_dialog", "dismiss_stack",
+            "switch_level")
 # Frames that carry bookkeeping instead of anything the player observed. The model skips them.
 _METADATA = frozenset(("issued", "superseded"))
 
@@ -458,7 +459,9 @@ def _field_plan(cls):
                           or cls is c.Hero and name == "in_garrison"
                           or cls is c.Window and name in ("armies", "stack_panel", "dialog_panel", "capability_panel", "capability_controls")
                           or cls is c.VisibleEvent and name in ("partner", "dialog", "capability")
-                          or cls is c.NoticeComponent and name == "skill")
+                          or cls is c.NoticeComponent and name == "skill"
+                          or cls is c.DialogComponent and name == "content_id"
+                          or cls is c.Context and name == "other_level")
         if name in ("handle", "ref", "control_ref", "selected_offer_ref", "selected_upgrade_ref", "subject", "selection", "partner", "schema", "inspected_subject"):
             continue
         if cls is c.ObjectView and name in ("quantity", "threat"):
@@ -1324,10 +1327,13 @@ class ContextualDistribution:
         return logits + offsets
 
     def _level_cells(self, subject, width, height):
-        """The cells a destination of ``subject`` is chosen among: those of the level the hero stands on."""
+        """The cells a destination of ``subject`` is chosen among: those of the level the hero stands on, or with the
+        level switch (native-commands-v1) of its other level."""
         if len(self.cells) == width * height:
             return self.cells
         level = next(hero.position for hero in self.observation.heroes if hero.handle == subject)[2]
+        if self.observation.context.other_level:
+            level = 1 - level
         return self.cells[level * width * height:(level + 1) * width * height]
 
     def _coordinate_positions(self, subject, width, height):
@@ -1405,10 +1411,11 @@ class ContextualDistribution:
             movable = offers.hero_refs if offers.movable_hero_refs is None else offers.movable_hero_refs
             return tuple(kind for kind in _ACTIONS if kind == "end_turn"
                          or kind == "move_to" and movable or kind == "open_hero" and offers.hero_refs
-                         or kind == "open_town" and offers.town_refs)
+                         or kind == "open_town" and offers.town_refs or kind == "switch_level" and offers.level_switch)
         if context.kind == "stack":
             if context.panel == "overview":
-                return ("back",) + (("select_upgrade",) if offers.stack_panel.offers else ())
+                return (("back",) + (("select_upgrade",) if offers.stack_panel.offers else ())
+                        + (("dismiss_stack",) if offers.stack_panel.dismissable else ()))
             return ("back",) + (("upgrade_stack",) if offers.stack_panel.affordable else ())
         if offers.armies:
             kinds = ("close",) + (("open_panel",) if offers.panel and offers.panel.controls else ())
@@ -1434,7 +1441,7 @@ class ContextualDistribution:
         return ("back", "select_recruit", "recruit") if recruitment.slider_max else ("back", "select_recruit")
 
     def _action(self, kind, **values):
-        subject = None if kind in ("close", "end_turn") else self.offers.context.subject
+        subject = None if kind in ("close", "end_turn", "switch_level") else self.offers.context.subject
         # A walk asks for the same few actions again and again; an action is a frozen value, so one object serves.
         key = (self.offers.schema, kind, subject, *values.items())
         action = _ACTION_MEMO.get(key)
@@ -1696,7 +1703,7 @@ class ContextualDistribution:
             if kind in ("transfer_stack", "split_stack"):
                 excluded = self._repeated_quantity(self._action(kind, selection=selection, destination=destination, count=1))
                 count = self._choose_count(choose, features, maximum, action.count if action else None, excluded)
-        elif kind in ("construct", "back", "recruit", "hire_hero", "swap_garrison", "upgrade_stack"):
+        elif kind in ("construct", "back", "recruit", "hire_hero", "swap_garrison", "upgrade_stack", "dismiss_stack"):
             subject = self.offers.context.subject
             if kind == "upgrade_stack":
                 selection = self.offers.stack_panel.selected_upgrade_ref

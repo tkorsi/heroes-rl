@@ -2,6 +2,7 @@
 #include "ExplorerRL.h"
 #include "VisibleWorld.h"
 #include "ArtifactMoveRules.h"
+#include "KnowledgePlanner.h"
 
 #include "../../lib/GameLibrary.h"
 #include "../../lib/callback/CCallback.h"
@@ -14,6 +15,7 @@
 #include "../../lib/gameState/InfoAboutArmy.h"
 #include "../../lib/bonuses/BonusParameters.h"
 #include "../../lib/mapObjects/CGTownInstance.h"
+#include "../../lib/mapObjects/IObjectInterface.h"
 #include "../../lib/networkPacks/ArtifactLocation.h"
 #include "../../lib/networkPacks/Component.h"
 #include "../../lib/mapping/TerrainTile.h"
@@ -84,6 +86,7 @@ const CGTownInstance * town(const CCallback & callback, const State & state, con
 void change(State & state, const JsonNode & context, int day, const char * recordKind, int64_t decision = -1, const char * reason = nullptr)
 {
 	state.context = context["kind"].String();
+	state.otherLevel = false; // a context change shows each hero's own level
 	state.subject = context["subject"].isString() ? context["subject"].String() : "";
 	state.panel = context["panel"].isString() ? context["panel"].String() : "";
 	state.selection = context["selection"].isString() ? context["selection"].String() : "";
@@ -101,6 +104,24 @@ JsonNode mapContext()
 JsonNode cost(int64_t gold)
 {
 	JsonNode result; for(int i = 0; i < 7; ++i) result.Vector().emplace_back(i == 6 ? gold : 0); return result;
+}
+/// native-commands-v1: the map shipyards whose window the native click opens with this hero selected
+/// (AdventureMapInterface: a non-enemy shipyard the hero has no path to, turns == 255) and that can build a boat now
+/// (otherwise the click shows only the problem text). The player's own map shipyards; towns have their own window.
+std::vector<const CGObjectInstance *> remoteShipyards(const CCallback & callback, const CGHeroInstance & hero, bool native)
+{
+	std::vector<const CGObjectInstance *> result;
+	if(!native || hero.isGarrisoned())
+		return result;
+	for(const auto * object : callback.getMyObjects())
+	{
+		const auto * shipyard = dynamic_cast<const IShipyard *>(object);
+		if(!shipyard || dynamic_cast<const CGTownInstance *>(object) || shipyard->shipyardStatus() != IBoatGenerator::GOOD)
+			continue;
+		if(!explorer_rl::planRoute(callback, hero, object->visitablePos(), false, native).known)
+			result.push_back(object);
+	}
+	return result;
 }
 std::vector<const CGObjectInstance *> visionsTargets(const CCallback & callback, const CGHeroInstance & caster)
 {
@@ -147,6 +168,7 @@ JsonNode ExplorerRL::capabilityControls()
 				result.Vector().emplace_back("spellbook");
 		}
 		if(current->hasBonusOfType(BonusType::VISIONS)) result.Vector().emplace_back("visions");
+		if(!remoteShipyards(*callback, *current, nativeCommands).empty()) result.Vector().emplace_back("shipyards");
 	}
 	else if(contextState.context == "town" && contextState.panel == "overview")
 	{
@@ -160,6 +182,8 @@ JsonNode ExplorerRL::capabilityControls()
 			if(artifact && artifact->getWarMachine().hasValue() && ArtifactUtils::isEquipmentAllowed(artifact->getId())
 				&& current->isWarMachineAvailable(artifact->getId())) purchase = true;
 		if(purchase) result.Vector().emplace_back("purchases");
+		// native-commands-v1: the town's shipyard building opens its shipyard window (CCastleInterface).
+		if(nativeCommands && current->hasBuilt(BuildingID::SHIPYARD)) result.Vector().emplace_back("shipyard");
 	}
 	else if(contextState.context == "exchange" && contextState.ownHeroExchange
 		&& !contextState.ownHeroExchange->joiningNeutral && !contextState.ownHeroExchange->objectGarrison
@@ -217,6 +241,41 @@ JsonNode ExplorerRL::capabilityPanel()
 				selected["artifact"].Integer() = id.getNum(); selected["cost"] = cost(price);
 				append(result, "choices", std::move(selected));
 			}
+		}
+	}
+	else if(contextState.panel == "shipyard")
+	{
+		// CShipyardWindow: its Build button sends buildBoat while the shipyard can build here and the player can pay
+		// (CPlayerInterface::showShipyardDialog; CGameHandler::buildBoat checks both again).
+		const auto * current = town(*callback, contextState, subject);
+		TResources price;
+		current->getBoatCost(price);
+		if(current->hasBuilt(BuildingID::SHIPYARD) && current->shipyardStatus() == IBoatGenerator::GOOD
+			&& callback->getResourceAmount().canAfford(price))
+		{
+			auto selected = choice("build_boat", subject);
+			JsonNode amounts;
+			for(int i = 0; i < 7; ++i) amounts.Vector().emplace_back(static_cast<int64_t>(price[i]));
+			selected["cost"] = std::move(amounts);
+			append(result, "choices", std::move(selected));
+		}
+	}
+	else if(contextState.panel == "shipyards")
+	{
+		// One shipyard window per remote shipyard of the hero (the native click on it), with Build while affordable.
+		const auto * selected = hero(*callback, contextState, subject);
+		for(const auto * object : remoteShipyards(*callback, *selected, nativeCommands))
+		{
+			TResources price;
+			dynamic_cast<const IShipyard *>(object)->getBoatCost(price);
+			if(!callback->getResourceAmount().canAfford(price))
+				continue;
+			auto build = choice("build_boat", subject);
+			build["destination"].String() = contextState.handle(object->id.getNum());
+			JsonNode amounts;
+			for(int i = 0; i < 7; ++i) amounts.Vector().emplace_back(static_cast<int64_t>(price[i]));
+			build["cost"] = std::move(amounts);
+			append(result, "choices", std::move(build));
 		}
 	}
 	else if(contextState.panel == "visions")
@@ -484,6 +543,47 @@ void ExplorerRL::showMapObjectSelectDialog(QueryID query, const Component & icon
 	catch(const std::exception &) { unsupported("unsupported_interaction: spell target"); }
 }
 
+void ExplorerRL::showShipyardDialog(const IShipyard * shipyard)
+{
+	// native-commands-v1: a map shipyard's window, opened by its visit (CGShipyard::onHeroVisit sends it only while a
+	// boat can be built), shows its price and the Build button (CShipyardWindow), enabled when the player can pay.
+	const auto * object = shipyard ? dynamic_cast<const CGObjectInstance *>(shipyard->getObject()) : nullptr;
+	if(!expandedInterface || !nativeCommands || !object || dynamic_cast<const CGTownInstance *>(object))
+	{
+		if(contextual && !delegate(QueryID(-1), 0, "shipyard-ignored")) unsupported("unsupported_interaction: shipyard");
+		return;
+	}
+	try
+	{
+		std::lock_guard lock(stateMutex);
+		if(!contextState.executingHero || contextState.capabilityDialog || object->getOwner() != playerID)
+			throw std::runtime_error("Shipyard window without its visit");
+		const auto subject = contextState.handle(*contextState.executingHero);
+		const auto ref = "capability-" + std::to_string(contextState.nextCapability++);
+		State::CapabilityDialog pending{*contextState.executingHero, -1, panel(ref, "shipyard", mapContext()), {}};
+		TResources price;
+		shipyard->getBoatCost(price);
+		if(shipyard->shipyardStatus() == IBoatGenerator::GOOD && callback->getResourceAmount().canAfford(price))
+		{
+			auto selected = choice("build_boat", subject);
+			JsonNode amounts;
+			for(int i = 0; i < 7; ++i) amounts.Vector().emplace_back(static_cast<int64_t>(price[i]));
+			selected["cost"] = std::move(amounts);
+			append(pending.panel, "choices", std::move(selected));
+			pending.replies.emplace(pending.panel["choices"].Vector().back()["ref"].String(), object->id.getNum());
+		}
+		auto record = contextState.record("event", callback->getDate(Date::DAY));
+		record["event"]["kind"].String() = "capability_requested";
+		record["event"]["subject"].String() = subject;
+		record["event"]["capability"] = pending.panel;
+		contextState.records.push_back(std::move(record));
+		contextState.capabilityDialog = std::move(pending);
+		++contextState.interactions;
+		changed.notify_all();
+	}
+	catch(const std::exception &) { unsupported("unsupported_interaction: shipyard window"); }
+}
+
 void ExplorerRL::showWorldViewEx(const std::vector<ObjectPosInfo> & objects, bool showTerrain)
 {
 	if(!expandedInterface) { if(contextual) unsupported("unsupported_interaction: world view"); return; }
@@ -601,10 +701,11 @@ bool ExplorerRL::executeCapabilityAction(const JsonNode & action, int64_t decisi
 	int query = -1, reply = -1;
 	const bool cast = kind == "cast_adventure_spell";
 	const bool answer = kind == "choose_level_up" || kind == "choose_spell_target" || kind == "cancel_spell_target";
+	std::optional<int> shipyardObject; // a map shipyard's window (its visit), else a town's shipyard
 	bool issued = false;
 	const bool accepted = executeRequest([&]
 	{
-		const auto * actor = kind == "trade_resource" ? nullptr : hero(*callback, contextState, selected["subject"].String());
+		const auto * actor = kind == "trade_resource" || (kind == "build_boat" && !shipyardObject) ? nullptr : hero(*callback, contextState, selected["subject"].String());
 		if(kind == "trade_resource")
 		{
 			const auto * market = town(*callback, contextState, selected["subject"].String());
@@ -613,6 +714,9 @@ bool ExplorerRL::executeCapabilityAction(const JsonNode & action, int64_t decisi
 				static_cast<ui32>(action["count"].Integer() * selected["give"].Integer()));
 		}
 		else if(kind == "buy_artifact") callback->buyArtifact(actor, ArtifactID(selected["artifact"].Integer()));
+		else if(kind == "build_boat" && shipyardObject)
+			callback->buildBoat(dynamic_cast<const IShipyard *>(callback->getObj(ObjectInstanceID(*shipyardObject))));
+		else if(kind == "build_boat") callback->buildBoat(town(*callback, contextState, selected["subject"].String()));
 		else if(kind == "move_artifact")
 		{
 			const auto * destination = hero(*callback, contextState, selected["destination"].String());
@@ -656,6 +760,17 @@ bool ExplorerRL::executeCapabilityAction(const JsonNode & action, int64_t decisi
 			reply = contextState.capabilityDialog->replies.at(action["selection"].String());
 		}
 		consume("engine"); contextState.issueArmed = true;
+		if(kind == "build_boat")
+		{
+			// CShipyardWindow closes on Build: back to the window's parent (the town screen or the adventure map).
+			if(contextState.capabilityDialog && contextState.capabilityDialog->installed)
+				shipyardObject = contextState.capabilityDialog->replies.at(action["selection"].String());
+			else if(selected["destination"].isString())
+				shipyardObject = resolve(contextState, selected["destination"].String());
+			const auto parent = contextState.capabilityParentContext;
+			contextState.capabilityDialog.reset();
+			change(contextState, parent, callback->getDate(Date::DAY), "context", decision);
+		}
 		if(cast || answer)
 		{
 			contextState.executingHero = resolve(contextState, selected["subject"].String());

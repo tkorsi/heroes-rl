@@ -1690,6 +1690,22 @@ int32_t record_of(int32_t type, std::vector<std::pair<const char *, int32_t>> gi
     return v_items(V_RECORD, type, items);
 }
 
+int32_t other_level_context() {  // Context(other_level=True): the map shown on each hero's other level
+    static int32_t made = -1;
+    static uint64_t made_generation = 0;
+    if (made_generation != value_generation) { made = -1; made_generation = value_generation; }
+    if (made < 0) made = record_of(T.context, {{"other_level", v_true}});
+    return made;
+}
+
+int32_t level_switch_of(int32_t observation) {  // Observation.level_switch: v_none, v_false or v_true
+    return field(observation, field_of(T.observation, "level_switch"));
+}
+
+int32_t map_context(int32_t observation) {  // Observation.context without a window
+    return level_switch_of(observation) == v_true ? other_level_context() : default_context();
+}
+
 int32_t str_value(const std::string &text) { return v_scalar(V_STR, 0, string_id(text.data(), text.size())); }
 
 int32_t offers_of(int32_t observation, const std::string &action_schema) {  // Offers.from_observation (v8 profile)
@@ -1700,7 +1716,7 @@ int32_t offers_of(int32_t observation, const std::string &action_schema) {  // O
     if (found != built.end()) return found->second;
     const int32_t window = field(observation, T.o_window);
     const bool windowed = V(window).kind == V_RECORD;
-    const int32_t context = windowed ? field(window, T.w_context) : default_context();
+    const int32_t context = windowed ? field(window, T.w_context) : map_context(observation);
     const bool map = str_is(field(context, T.c_kind), "map");
     std::vector<int32_t> movable;
     if (map)
@@ -1722,6 +1738,7 @@ int32_t offers_of(int32_t observation, const std::string &action_schema) {  // O
         for (int32_t town : V(field(observation, T.o_towns)).items) towns.push_back(field(town, T.t_handle));
         given.push_back({"hero_refs", heroes.empty() ? v_empty : v_items(V_TUPLE, -1, heroes)});
         given.push_back({"town_refs", towns.empty() ? v_empty : v_items(V_TUPLE, -1, towns)});
+        if (level_switch_of(observation) != v_none) given.push_back({"level_switch", v_true});
     }
     const int32_t offers = record_of(T.offers, given);
     built.emplace(key, offers);
@@ -2731,7 +2748,7 @@ int32_t vobservation_tree(int32_t observation) {
                                                      node("inspected_object", {vsubject(observation, vfield(panel, panel_type, "inspected_subject"))})});
         }
     }
-    const int32_t context = windowed ? field(window, T.w_context) : default_context();
+    const int32_t context = windowed ? field(window, T.w_context) : map_context(observation);
     const int32_t subject_node = node("current_window_subject", {vsubject(observation, vfield(context, T.context, "subject"))});
     int32_t own = node("observation", {size_node, resource_node, hero_set, town_set, window_node, subject_node});
     if (windowed && V(field(window, T.w_armies)).kind != V_NONE) {
@@ -3051,6 +3068,10 @@ struct TourKey { int32_t kind = -1, subject = -1, panel = -1, selection = -1;
 
 typedef std::vector<std::pair<int64_t, int64_t>> Cells;  // (x, y), sorted
 
+// guard.TELEPORT_ENTRANCE_KINDS and TELEPORT_KINDS (VCMI object IDs).
+bool teleport_entrance_kind(int64_t kind) { return kind == 43 || kind == 45 || kind == 103 || kind == 111; }
+bool teleport_kind(int64_t kind) { return teleport_entrance_kind(kind) || kind == 44; }
+
 struct Support {
     std::vector<Key> navigation;
     std::vector<std::string> management, movable;
@@ -3242,6 +3263,7 @@ void command_key_into(int32_t action, int32_t offers, Key &out) {  // guard._com
     } else if (kind_text == "move_to") {
         parts.part(str_of(field(action, G.action_x)));
         parts.part(str_of(field(action, G.action_y)));
+        if (V(F(context, "other_level")).number) parts.part("other");  // the level switch's other level
     } else if (kind_text == "recruit") {
         const int32_t recruitment = vfield(panel, V(panel).type, "recruitment");
         const int32_t card = find_by_ref(vfield(recruitment, V(recruitment).type, "offers"), selection);
@@ -3258,7 +3280,8 @@ void command_key_into(int32_t action, int32_t offers, Key &out) {  // guard._com
         parts.part(str_of(vfield(card, V(card).type, "portrait")));
     } else if (kind_text == "trade_resource" || kind_text == "buy_artifact" || kind_text == "move_artifact" || kind_text == "assemble_artifact"
                || kind_text == "disassemble_artifact" || kind_text == "cast_adventure_spell" || kind_text == "choose_level_up"
-               || kind_text == "choose_spell_target" || kind_text == "cancel_spell_target" || kind_text == "inspect_object") {  // CAPABILITY_ACTIONS
+               || kind_text == "choose_spell_target" || kind_text == "cancel_spell_target" || kind_text == "inspect_object"
+               || kind_text == "build_boat") {  // CAPABILITY_ACTIONS
         const int32_t capability = field(offers, G.offers_capability_panel);
         const int32_t choice = find_by_ref(vfield(capability, V(capability).type, "choices"), selection);
         const int32_t choice_type = V(choice).type;
@@ -3762,7 +3785,7 @@ struct Tracker {
     int64_t tour_steps = 0;                           // decisions whose one permitted action was a step of the walk, over the game
     std::vector<TourPanel> panels;                    // reused
     std::vector<TourKey> steps;
-    std::vector<int32_t> staying;
+    std::vector<int32_t> staying, entrances;
 
     void progress() { navigation.clear(); empty_windows.clear(); failed.clear(); layouts.clear(); epoch++; }
 
@@ -3835,9 +3858,15 @@ struct Tracker {
             out.movable.clear(); out.blocked.clear(); out.navigation.clear(); out.management.clear(); out.windows.clear();
             out.reorders.clear(); out.useful_windows = useful_windows;
             out.blocked.insert(out.blocked.end(), failed.begin(), failed.end());
+            entrances.clear();  // guard: a hero with no movement on a teleport entrance is movable, never restless
+            for (int32_t item : items_of(field(observation, T.o_objects)))
+                if (teleport_entrance_kind(num(field(item, G.object_kind)))) entrances.push_back(field(item, G.object_position));
+            std::sort(entrances.begin(), entrances.end());
             for (int32_t hero : V(field(observation, T.o_heroes)).items) {
                 const std::string &handle = str(field(hero, T.h_handle));
-                if (num(field(hero, G.hero_movement)) > 0 && !V(field(hero, T.h_in_garrison)).number) out.movable.push_back(handle);
+                if (!V(field(hero, T.h_in_garrison)).number
+                    && (num(field(hero, G.hero_movement)) > 0 || std::binary_search(entrances.begin(), entrances.end(), field(hero, G.hero_position))))
+                    out.movable.push_back(handle);
                 const auto &position = V(field(hero, G.hero_position)).items;
                 out.blocked.push_back(Coordinate{handle, num(position[0]), num(position[1])});
             }
@@ -3874,10 +3903,12 @@ struct Tracker {
                 for (size_t i = 0; i < out.movable.size(); i++) {
                     const std::string &subject = out.movable[i];
                     const int32_t handle = string_id(subject.data(), subject.size());
-                    if (restless && !tried.count(handle) && !std::binary_search(staying.begin(), staying.end(), handle)) out.restless.push_back(subject);
-                    if (!out.has_hopeless) continue;
                     int32_t hero = -1;  // the observation's heroes by handle: the last of a handle
                     for (int32_t item : heroes) if (handle_id(field(item, T.h_handle)) == handle) hero = item;
+                    const bool moving = hero >= 0 && num(field(hero, G.hero_movement)) > 0 && !V(field(hero, T.h_in_garrison)).number;
+                    if (restless && moving && !tried.count(handle) && !std::binary_search(staying.begin(), staying.end(), handle))
+                        out.restless.push_back(subject);
+                    if (!out.has_hopeless) continue;
                     out.hopeless[i] = hopeless_tiles(field(observation, T.o_objects), frame.hero_threats, hero, fights, towns);
                 }
             }
@@ -3946,7 +3977,7 @@ struct Tracker {
             }
             if (accepted && (str_is(status, "built") || str_is(status, "recruited") || str_is(status, "hired") || str_is(status, "upgraded")
                              || (str_is(status, "capability_applied") && (str_is(kind, "trade_resource") || str_is(kind, "buy_artifact")
-                                                                           || str_is(kind, "choose_level_up")))))
+                                                                           || str_is(kind, "choose_level_up") || str_is(kind, "build_boat")))))
                 progress();
             if (str_is(kind, "move_to") && (str_is(status, "no_route_known") || str_is(status, "movement_limit") || str_is(status, "hero_unavailable")
                                             || str_is(status, "reached") || str_is(status, "rejected"))) {
@@ -4179,7 +4210,7 @@ bool same_world(int32_t a, int32_t b) {  // window_repeats._same_world
 
 int32_t observation_context(int32_t observation) {  // Observation.context
     const int32_t window = field(observation, T.o_window);
-    return none(window) ? default_context() : field(window, T.w_context);
+    return none(window) ? map_context(observation) : field(window, T.w_context);
 }
 
 struct Step { int32_t before = -1, after = -1; bool has_target = false; Key target; };
@@ -4567,7 +4598,10 @@ bool offers_permit(int32_t offers, int32_t action) {  // Offers.permits
             if (subject != context_subject) return false;
             if (str_is(kind, "back")) return true;
             const int32_t stack = field(offers, G.offers_stack_panel);
-            if (str_is(context_panel, "overview")) return str_is(kind, "select_upgrade") && ref_in(F(stack, "offers"), selection);
+            if (str_is(context_panel, "overview")) {
+                if (str_is(kind, "dismiss_stack")) return V(F(stack, "dismissable")).number != 0;  // native-commands-v1
+                return str_is(kind, "select_upgrade") && ref_in(F(stack, "offers"), selection);
+            }
             return str_is(kind, "upgrade_stack") && V(F(stack, "affordable")).number && selection == F(stack, "selected_upgrade_ref");
         }
     }
@@ -4605,6 +4639,7 @@ bool offers_permit(int32_t offers, int32_t action) {  // Offers.permits
     }
     if (!str_is(context_kind, "map")) return str_is(kind, "close");
     if (str_is(kind, "end_turn")) return true;
+    if (str_is(kind, "switch_level")) return V(F(offers, "level_switch")).number != 0;
     if ((str_is(kind, "open_hero") || str_is(kind, "move_to")) && contains(F(offers, "hero_refs"), subject)) {
         if (str_is(kind, "open_hero")) return true;
         const int32_t movable = F(offers, "movable_hero_refs");
@@ -4692,18 +4727,18 @@ int32_t own_places(int32_t heroes) {  // the tiles of the seat's heroes on the m
 // tile of every visible object of its level but those of the seat's own heroes on the map, and the frontier of its
 // kind of terrain there. Memoised as guard._targets is, by the tiles, the objects, the hero's tile and the own
 // heroes' tiles (and the sizes read).
-const Revealed &target_cells(int32_t observation, int32_t hero, int64_t row_width) {
+const Revealed &target_cells(int32_t observation, int32_t hero, int64_t row_width, bool other_level = false) {
     static const Revealed nothing;
     if (hero < 0) return nothing;
-    static std::map<std::tuple<int32_t, int32_t, int32_t, int32_t, int32_t, int64_t>, Revealed> known;
+    static std::map<std::tuple<int32_t, int32_t, int32_t, int32_t, int32_t, int64_t, bool>, Revealed> known;
     FRESH(known);
     const int32_t tiles = field(observation, T.o_tiles), objects = field(observation, T.o_objects), place = field(hero, G.hero_position);
     const int32_t own = own_places(field(observation, T.o_heroes)), size = field(observation, T.o_size);
-    const auto key = std::make_tuple(tiles, objects, place, own, size, row_width);
+    const auto key = std::make_tuple(tiles, objects, place, own, size, row_width, other_level);
     auto found = known.find(key);
     if (found != known.end()) return found->second;
     if (known.size() >= 256) known.clear();
-    const int64_t level = num(items_of(place)[2]);
+    const int64_t level = other_level ? 1 - num(items_of(place)[2]) : num(items_of(place)[2]);
     bool water = false;  // the hero is in a boat
     for (int32_t tile : items_of(tiles))
         if (field(tile, T.tile_position) == place && num(field(tile, G.tile_terrain)) == WATER_TERRAIN) { water = true; break; }
@@ -4717,6 +4752,31 @@ const Revealed &target_cells(int32_t observation, int32_t hero, int64_t row_widt
     const auto &sizes = items_of(size);
     const Cells &frontier = frontier_cells(tiles, level, water, num(sizes[0]), num(sizes[1]));
     made.cells.insert(made.cells.end(), frontier.begin(), frontier.end());
+    std::sort(made.cells.begin(), made.cells.end());
+    made.cells.erase(std::unique(made.cells.begin(), made.cells.end()), made.cells.end());
+    for (auto &cell : made.cells) made.row_major.push_back(cell.second * row_width + cell.first);
+    std::sort(made.row_major.begin(), made.row_major.end());
+    return known.emplace(key, std::move(made)).first->second;
+}
+
+// guard._revealed_coordinates for a hero with no movement left: the visible teleport objects of the level but its own
+// tile (guard._teleport_cells). Memoised by the objects, the hero's tile, the level and the row width.
+const Revealed &teleport_cells(int32_t observation, int32_t hero, int64_t row_width, bool other_level) {
+    static std::map<std::tuple<int32_t, int32_t, int64_t, bool>, Revealed> known;
+    FRESH(known);
+    const int32_t objects = field(observation, T.o_objects), place = field(hero, G.hero_position);
+    const auto key = std::make_tuple(objects, place, row_width, other_level);
+    auto found = known.find(key);
+    if (found != known.end()) return found->second;
+    if (known.size() >= 256) known.clear();
+    const int64_t level = other_level ? 1 - num(items_of(place)[2]) : num(items_of(place)[2]);
+    Revealed made;
+    for (int32_t item : items_of(objects)) {
+        const int32_t position = field(item, G.object_position);
+        const auto &parts = items_of(position);
+        if (teleport_kind(num(field(item, G.object_kind))) && num(parts[2]) == level && position != place)
+            made.cells.push_back({num(parts[0]), num(parts[1])});
+    }
     std::sort(made.cells.begin(), made.cells.end());
     made.cells.erase(std::unique(made.cells.begin(), made.cells.end()), made.cells.end());
     for (auto &cell : made.cells) made.row_major.push_back(cell.second * row_width + cell.first);
@@ -4747,9 +4807,11 @@ struct Chooser {
 const char *ARRANGEMENT_KINDS[] = {"split_stack", "merge_stacks", "swap_stacks"};
 const char *ACTION_ORDER[] = {"move_to", "open_hero", "open_town", "end_turn", "close", "open_panel", "open_building", "construct", "back",
                               "select_recruit", "recruit", "transfer_stack", "select_hero", "hire_hero", "split_stack", "merge_stacks",
-                              "swap_stacks", "open_stack", "select_upgrade", "upgrade_stack", "swap_garrison", "choose_dialog"};
+                              "swap_stacks", "open_stack", "select_upgrade", "upgrade_stack", "swap_garrison", "choose_dialog", "dismiss_stack",
+                              "switch_level"};
 const char *CAPABILITY_ACTION_LIST[] = {"trade_resource", "buy_artifact", "move_artifact", "assemble_artifact", "disassemble_artifact",
-                                        "cast_adventure_spell", "choose_level_up", "choose_spell_target", "cancel_spell_target", "inspect_object"};
+                                        "cast_adventure_spell", "choose_level_up", "choose_spell_target", "cancel_spell_target", "inspect_object",
+                                        "build_boat"};
 
 template <class Seq> bool sorted_has(const Seq &items, const typename Seq::value_type &item) { return std::binary_search(items.begin(), items.end(), item); }
 
@@ -4782,7 +4844,7 @@ struct Walk {
 
     int32_t action(const std::string &kind, int32_t subject = -2, int32_t x = -1, int32_t y = -1, int32_t panel = -1, int32_t selection = -1,
                    int32_t count = -1, int32_t destination = -1) {  // _action: subject defaults to the context's
-        if (subject == -2) subject = (kind == "close" || kind == "end_turn") ? v_none : context_subject;
+        if (subject == -2) subject = (kind == "close" || kind == "end_turn" || kind == "switch_level") ? v_none : context_subject;
         auto value = [](int32_t item) { return item < 0 ? v_none : item; };
         return make_action(ActionSpec{kind_value(kind), subject, value(x), value(y), value(panel), value(selection), value(count), value(destination)}, schema);
     }
@@ -4790,10 +4852,17 @@ struct Walk {
     int32_t features(int32_t tree) { trees.push_back(tree); return tree; }
 
     // -- the guard (GuardSupport) ---------------------------------------------------------------------
+    bool other_level() { return V(F(context, "other_level")).number != 0; }
+
     std::vector<int64_t> coordinates(int32_t subject, size_t limit) {  // GuardSupport.movement_coordinates
+        return coordinates_on(subject, limit, other_level());
+    }
+
+    std::vector<int64_t> coordinates_on(int32_t subject, size_t limit, bool other) {  // GuardSupport._coordinates_on
         const auto &size = items_of(F(offers, "size"));
         const int64_t width = num(size[0]);
-        const Revealed &revealed = revealed_of(subject, width);
+        if (other && guard->has_hopeless) return {};  // the fights and towns rules judge the hero's own level only
+        const Revealed &revealed = revealed_of(subject, width, other);
         const Cells *refused = refused_of(subject);
         std::vector<int64_t> out;
         for (int64_t index : revealed.row_major) {
@@ -4807,12 +4876,17 @@ struct Walk {
         return out;
     }
 
-    const Revealed &revealed_of(int32_t subject, int64_t width) {  // GuardSupport._revealed_coordinates, by rows too
+    const Revealed &revealed_of(int32_t subject, int64_t width) { return revealed_of(subject, width, other_level()); }
+
+    const Revealed &revealed_of(int32_t subject, int64_t width, bool other) {  // GuardSupport._revealed_coordinates, by rows too
         int32_t found = -1;
         for (int32_t hero : items_of(field(observation, T.o_heroes)))
             if (field(hero, T.h_handle) == subject) { found = hero; break; }
-        if (guard->targets) return target_cells(observation, found, width);
-        return revealed_cells(field(observation, T.o_tiles), found >= 0, found >= 0 ? num(items_of(field(found, G.hero_position))[2]) : 0, width);
+        if (found >= 0 && num(field(found, G.hero_movement)) == 0) return teleport_cells(observation, found, width, other);
+        if (guard->targets) return target_cells(observation, found, width, other);
+        int64_t level = found >= 0 ? num(items_of(field(found, G.hero_position))[2]) : 0;
+        if (found >= 0 && other) level = 1 - level;
+        return revealed_cells(field(observation, T.o_tiles), found >= 0, level, width);
     }
 
     const Cells *refused_of(int32_t subject) {  // GuardSupport._refused; nullptr for none
@@ -4923,6 +4997,15 @@ struct Walk {
         if (guard->exhausted) return str_is(kind, "end_turn");
         if (repeats_command(candidate)) return str_is(kind, "end_turn") && !map_has_alternative();
         if (str_is(kind, "end_turn")) return !restless();
+        if (str_is(kind, "switch_level")) {  // only where it leads: a movable hero's permitted target on the level shown next
+            if (guard->has_previous && guard->previous.compare(0, guard->previous.find(SEP), "switch_level") == 0
+                && guard->previous.find(SEP) == std::string("switch_level").size())
+                return false;
+            const bool other = !other_level();
+            for (const std::string &subject : guard->movable)
+                if (!coordinates_on(str_value(subject), 1, other).empty()) return true;
+            return false;
+        }
         if (str_is(kind, "move_to")) {
             const int32_t subject = field(candidate, G.action_subject);
             const int64_t width = num(items_of(F(offers, "size"))[0]);
@@ -5016,11 +5099,17 @@ struct Walk {
             if (truthy_tuple(heroes)) out.push_back("open_hero");
             if (truthy_tuple(towns)) out.push_back("open_town");
             out.push_back("end_turn");
+            if (V(F(offers, "level_switch")).number) out.push_back("switch_level");
             return out;
         }
         if (str_is(context_kind, "stack")) {
             const int32_t stack = field(offers, G.offers_stack_panel);
-            if (str_is(context_panel, "overview")) return truthy_tuple(F(stack, "offers")) ? std::vector<std::string>{"back", "select_upgrade"} : std::vector<std::string>{"back"};
+            if (str_is(context_panel, "overview")) {
+                std::vector<std::string> kinds = {"back"};
+                if (truthy_tuple(F(stack, "offers"))) kinds.push_back("select_upgrade");
+                if (V(F(stack, "dismissable")).number) kinds.push_back("dismiss_stack");
+                return kinds;
+            }
             return V(F(stack, "affordable")).number ? std::vector<std::string>{"back", "upgrade_stack"} : std::vector<std::string>{"back"};
         }
         if (truthy_tuple(armies)) {
@@ -5099,7 +5188,7 @@ struct Walk {
             }
         } else if (kind == "open_capability") {
             for (int32_t panel : items_of(F(offers, "capability_controls"))) if (visit(action(kind, -2, -1, -1, panel))) return;
-        } else if (in_list_text(kind, CAPABILITY_ACTION_LIST, 10)) {
+        } else if (in_list_text(kind, CAPABILITY_ACTION_LIST, 11)) {
             for (int32_t choice : items_of(F(field(offers, G.offers_capability_panel), "choices")))
                 if (str_is_text(F(choice, "kind"), kind.c_str())) {
                     const int32_t made = kind == "trade_resource" ? quantity_representative(kind, num(F(choice, "max_count")), F(choice, "ref"))
@@ -5266,7 +5355,7 @@ struct Walk {
             subject = context_subject; panel = controls.at((size_t)index);
         } else if (kind == "close_capability") {
             subject = context_subject;
-        } else if (in_list_text(kind, CAPABILITY_ACTION_LIST, 10)) {
+        } else if (in_list_text(kind, CAPABILITY_ACTION_LIST, 11)) {
             std::vector<int32_t> choices, semantics, refs;
             for (int32_t item : items_of(F(field(offers, G.offers_capability_panel), "choices"))) {
                 if (!str_is_text(F(item, "kind"), kind.c_str())) continue;
@@ -5309,7 +5398,7 @@ struct Walk {
                         if (field(hero, T.h_handle) == subject) {
                             const auto &position = items_of(field(hero, G.hero_position));
                             if (guard != nullptr) { step.hx = num(position[0]); step.hy = num(position[1]); }
-                            step.level = num(position[2]); found = true; break;
+                            step.level = other_level() ? 1 - num(position[2]) : num(position[2]); found = true; break;
                         }
                     if (!found && guard != nullptr) { PyErr_SetString(PyExc_StopIteration, "the moving hero"); throw Fail(); }
                 }
@@ -5402,7 +5491,8 @@ struct Walk {
                 const bool has = repeated_quantity(action(kind, -2, -1, -1, -1, selection, v_count1, destination), excluded);
                 count = int_value(choose_count(feature, maximum, given >= 0 ? count_of(given) : 0, has, excluded));
             }
-        } else if (kind == "construct" || kind == "back" || kind == "recruit" || kind == "hire_hero" || kind == "swap_garrison" || kind == "upgrade_stack") {
+        } else if (kind == "construct" || kind == "back" || kind == "recruit" || kind == "hire_hero" || kind == "swap_garrison" || kind == "upgrade_stack"
+                   || kind == "dismiss_stack") {
             subject = context_subject;
             if (kind == "upgrade_stack") selection = F(field(offers, G.offers_stack_panel), "selected_upgrade_ref");
             else if (kind == "construct") selection = F(F(field(offers, G.offers_panel), "building"), "ref");

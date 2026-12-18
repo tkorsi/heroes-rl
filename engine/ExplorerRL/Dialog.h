@@ -23,6 +23,8 @@ struct NormalizedDialog
 	std::vector<int> replies;
 };
 
+/// nativeCommands (native-commands-v1) adds the families the native map shows on revisits and visits the base v8
+/// interface refuses: dwelling recruitment prompts, Pandora's box, the war machine factory and the Colosseum of the Magi.
 NormalizedDialog normalizeDialog(const MetaString & text,
-	const std::vector<Component> & components, bool selection, bool cancel);
+	const std::vector<Component> & components, bool selection, bool cancel, bool nativeCommands = false);
 }

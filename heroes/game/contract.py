@@ -39,10 +39,14 @@ MAX_INT = 2**63 - 1
 STACK_SIZE_BANDS = 9
 # The threat levels a neutral stack can show (ObjectView.threat): VCMI's popup, "effortless" to "impossible".
 THREAT_LEVELS = 12
-CAPABILITY_PANELS = ("marketplace", "purchases", "artifacts", "spellbook", "visions", "level_up", "spell_target", "world_view")
+# "shipyard" and "build_boat": native-commands-v1 only (a town's shipyard window, CShipyardWindow).
+# "shipyards": a hero's remote shipyard windows (native-commands-v1): the native click on an own or allied map shipyard
+# the selected hero has no path to opens that shipyard's window (AdventureMapInterface, turns == 255).
+CAPABILITY_PANELS = ("marketplace", "purchases", "artifacts", "spellbook", "visions", "level_up", "spell_target", "world_view",
+                     "shipyard", "shipyards")
 CAPABILITY_ACTIONS = ("trade_resource", "buy_artifact", "move_artifact", "assemble_artifact",
                       "disassemble_artifact", "cast_adventure_spell", "choose_level_up",
-                      "choose_spell_target", "cancel_spell_target", "inspect_object")
+                      "choose_spell_target", "cancel_spell_target", "inspect_object", "build_boat")
 CAPABILITY_MUTATIONS = tuple(kind for kind in CAPABILITY_ACTIONS if kind != "inspect_object")
 
 
@@ -145,10 +149,15 @@ class Context:
     subject: str | None = None
     panel: str | None = None
     selection: str | None = None
+    # native-commands-v1: the map shows each hero's other level (the adventure map's level switch after the hero is
+    # selected), so move_to coordinates name a tile of the level the moving hero does not stand on.
+    other_level: bool | None = None  # True while shown; absent otherwise, so older contexts read as before
 
     def __post_init__(self):
         if self.kind not in ("map", "hero", "town", "exchange", "stack", "dialog", "capability"):
             raise ValueError("Unsupported context")
+        if self.other_level is not None and (self.other_level is not True or self.kind != "map"):
+            raise ValueError("Only the map context shows the other level")
         if self.kind == "map":
             if self.subject is not None:
                 raise ValueError("Map context has no subject")
@@ -159,6 +168,8 @@ class Context:
                 raise ValueError("Unknown capability panel")
             if self.panel in ("level_up", "spell_target", "world_view"):
                 _text(self.selection)
+            elif self.panel == "shipyard" and self.selection is not None:
+                _text(self.selection)  # a map shipyard's window, delivered by its visit
             elif self.selection is not None:
                 raise ValueError("Only a delivered native query carries a capability selection")
         elif self.kind == "dialog":
@@ -208,15 +219,17 @@ class Action:
             town_actions += ("select_hero", "hire_hero")
         if profile.army_management:
             town_actions += ("split_stack", "merge_stacks", "swap_stacks", "swap_garrison",
-                             "open_stack", "select_upgrade", "upgrade_stack")
+                             "open_stack", "select_upgrade", "upgrade_stack", "dismiss_stack")
         if profile.dialogs:
             town_actions += ("choose_dialog",)
         if profile.capabilities:
             town_actions += ("open_capability", "close_capability", *CAPABILITY_ACTIONS)
+        if profile.capabilities:
+            town_actions += ("switch_level",)
         if self.kind not in ("move_to", "open_hero", "open_town", "close", "end_turn", *(
                 town_actions if profile.town_economy else ())):
             raise ValueError("Unsupported contextual action")
-        if self.kind in ("move_to", "open_hero", "open_town", *town_actions):
+        if self.kind in ("move_to", "open_hero", "open_town", *(kind for kind in town_actions if kind != "switch_level")):
             _text(self.subject)
         elif self.subject is not None:
             raise ValueError("This action has no subject")
@@ -226,7 +239,7 @@ class Action:
         elif self.x is not None or self.y is not None:
             raise ValueError("Only destination movement takes coordinates")
         if self.kind == "open_capability":
-            if self.panel not in ("marketplace", "purchases", "artifacts", "spellbook", "visions") or self.selection is not None:
+            if self.panel not in ("marketplace", "purchases", "artifacts", "spellbook", "visions", "shipyard", "shipyards") or self.selection is not None:
                 raise ValueError("Capability navigation selects an explicit available window")
         elif self.kind == "open_panel":
             if self.panel == "recruitment":
@@ -767,8 +780,12 @@ class StackPanel:
     selected_upgrade_ref: str | None
     total_cost: tuple[int, ...] | None
     affordable: bool | None
+    # native-commands-v1: whether the window shows its dismiss button (CGarrisonSlot::getDismiss); absent otherwise.
+    dismissable: bool | None = None
 
     def __post_init__(self):
+        if self.dismissable is not None and type(self.dismissable) is not bool:
+            raise ValueError("The dismiss button is shown or not")
         if (type(self.parent_context) is not Context or self.parent_context.kind not in ("hero", "town", "exchange")
                 or self.parent_context.kind == "town" and self.parent_context.panel != "overview"):
             raise ValueError("Stack popup requires its explicitly opened parent army window")
@@ -1032,6 +1049,7 @@ class CapabilityChoice:
             "choose_spell_target": {"spell", "destination", "x", "y"},
             "cancel_spell_target": {"spell"},
             "inspect_object": {"destination", "x", "y"},
+            "build_boat": {"cost", "destination"},
         }[self.kind]
         for field in fields(self):
             if field.name not in {"ref", "kind", "subject"} | allowed and getattr(self, field.name) is not None:
@@ -1047,6 +1065,7 @@ class CapabilityChoice:
             "choose_spell_target": {"spell", "destination"},
             "cancel_spell_target": {"spell"},
             "inspect_object": allowed,
+            "build_boat": {"cost"},
         }[self.kind]
         if any(getattr(self, name) is None for name in required):
             raise ValueError("Capability choice omits a displayed argument")
@@ -1089,7 +1108,7 @@ class CapabilityPanel:
                    "artifacts": {"move_artifact", "assemble_artifact", "disassemble_artifact"},
                    "spellbook": {"cast_adventure_spell"}, "level_up": {"choose_level_up"},
                    "spell_target": {"choose_spell_target", "cancel_spell_target"}, "world_view": set(),
-                   "visions": {"inspect_object"}}[self.kind]
+                   "visions": {"inspect_object"}, "shipyard": {"build_boat"}, "shipyards": {"build_boat"}}[self.kind]
         if any(choice.kind not in allowed for choice in self.choices):
             raise ValueError("Capability choices must belong to the displayed panel")
         if self.kind == "level_up":
@@ -1099,8 +1118,11 @@ class CapabilityPanel:
                 raise ValueError("Level-up query requires its one or two native secondary-skill choices")
         elif self.hero_level is not None or self.primary_skill is not None:
             raise ValueError("Only a delivered level-up exposes its level and gained primary skill")
-        if self.kind in ("marketplace", "level_up", "spell_target") and self.items:
+        if self.kind in ("marketplace", "level_up", "spell_target", "shipyard", "shipyards") and self.items:
             raise ValueError("This choice panel contains no inventory")
+        if any(choice.kind == "build_boat" and (choice.destination is None) != (self.kind != "shipyards")
+               for choice in self.choices):
+            raise ValueError("Only a hero's remote shipyards name the shipyard of each boat")
         if self.kind == "world_view" and any(item.kind not in ("world_object", "world_terrain") for item in self.items):
             raise ValueError("World view contains only delivered objects")
         if self.inspected_subject is not None:
@@ -1114,6 +1136,10 @@ class CapabilityPanel:
                 raise ValueError("Visions reveals only the inspected target's displayed details")
         elif any(item.kind in ("creature_exact", "creature_quantity", "primary_skill", "hero_stat", "town_stat", "monster_intent") for item in self.items):
             raise ValueError("Inspection details require an open Visions panel")
+
+
+_MAP_CONTEXT = Context()
+_OTHER_LEVEL = Context(other_level=True)
 
 
 @dataclass(frozen=True)
@@ -1138,7 +1164,7 @@ class Window:
         if self.capability_controls is not None:
             _tuple(self.capability_controls, str, "available capability windows")
             _unique(self.capability_controls, "capability control")
-            allowed = {"hero": ("artifacts", "spellbook", "visions"), "town": ("marketplace", "purchases"),
+            allowed = {"hero": ("artifacts", "spellbook", "visions", "shipyards"), "town": ("marketplace", "purchases", "shipyard"),
                        "exchange": ("artifacts",)}.get(self.context.kind, ())
             if any(control not in allowed for control in self.capability_controls):
                 raise ValueError("Capability control does not belong to this open window")
@@ -1302,9 +1328,15 @@ class Observation:
     window: Window | None = None
     army_information: str | None = None
     own_armies: tuple[OwnArmy, ...] | None = None
+    # native-commands-v1, on the map of two levels: the adventure map's level switch, True while it shows each hero's
+    # other level. None where there is no switch (another interface, one level, an open window).
+    level_switch: bool | None = None
 
     def __post_init__(self):
         _position(self.size)
+        if self.level_switch is not None and (type(self.level_switch) is not bool or self.window is not None
+                                              or self.size[2] != 2):
+            raise ValueError("The level switch is shown on the map of two levels")
         if any(n <= 0 for n in self.size) or self.size[2] > MAX_LEVELS:
             raise ValueError("The contextual interface reads one or two map levels")
         # Most observations carry the very tile tuple of the one before. Its
@@ -1422,13 +1454,13 @@ class Observation:
                 for choice in capability.choices:
                     if choice.subject not in own_subjects:
                         raise ValueError("Capability actor must be a currently owned subject")
-                    if choice.destination is not None and choice.destination not in (visible_subjects if choice.kind == "inspect_object" else own_subjects):
+                    if choice.destination is not None and choice.destination not in (visible_subjects if choice.kind in ("inspect_object", "build_boat") else own_subjects):
                         raise ValueError("Capability destination must bind a displayed owned recipient")
                     if choice.x is not None and (choice.x >= self.size[0] or choice.y >= self.size[1]):
                         raise ValueError("Displayed spell target is outside map bounds")
                     if choice.kind == "trade_resource" and choice.max_count != min((2**31 - 1) // choice.give, self.resources[choice.resource_from] // choice.give):
                         raise ValueError("Trade lots must match visible funds and displayed native exchange rate")
-                    if choice.kind == "buy_artifact" and any(price > held for price, held in zip(choice.cost, self.resources)):
+                    if choice.kind in ("buy_artifact", "build_boat") and any(price > held for price, held in zip(choice.cost, self.resources)):
                         raise ValueError("Available purchase must be affordable from visible resources")
                 for item in capability.items:
                     if item.subject is not None and item.subject not in (visible_subjects if capability.kind == "visions" else own_subjects):
@@ -1451,7 +1483,8 @@ class Observation:
 
     @property
     def context(self):
-        return self.window.context if self.window is not None else Context()
+        return self.window.context if self.window is not None else (
+            _OTHER_LEVEL if self.level_switch else _MAP_CONTEXT)
 
 
 @dataclass(frozen=True)
@@ -1469,11 +1502,18 @@ class Offers:
     dialog_panel: DialogPanel | None = None
     capability_controls: tuple[str, ...] | None = None
     capability_panel: CapabilityPanel | None = None
+    # native-commands-v1: whether the map's level switch is shown (a map of two levels, the map context).
+    level_switch: bool | None = None
 
     def __post_init__(self):
         profile = profile_for(self.schema)
         if self.schema != profile.action_schema:
             raise ValueError("Offers require an action schema")
+        if self.level_switch is not None and (type(self.level_switch) is not bool or not profile.capabilities
+                                              or (self.level_switch and (self.context.kind != "map" or self.size[2] != 2))):
+            raise ValueError("The level switch belongs to the map of two levels")
+        if self.context.other_level and self.level_switch is not True:
+            raise ValueError("The other level is shown only where the level switch is")
         if type(self.context) is not Context:
             raise ValueError("Offers require a typed context")
         _position(self.size)
@@ -1542,7 +1582,11 @@ class Offers:
         if observation.context.kind != "map":
             built = cls(observation.context, observation.size, panel=observation.window.town_panel, schema=schema, **extra)
         else:
-            built = cls(Context(), observation.size, tuple(h.handle for h in observation.heroes),
+            if observation.level_switch is not None:
+                if not profile.capabilities:
+                    raise ValueError("The level switch requires the expanded interface")
+                extra["level_switch"] = True
+            built = cls(observation.context, observation.size, tuple(h.handle for h in observation.heroes),
                         tuple(t.handle for t in observation.towns), schema=schema, **extra)
         if cls is Offers:
             if len(_OFFERS_BUILT) >= 2048:
@@ -1584,6 +1628,8 @@ class Offers:
                 if action.kind == "back":
                     return True
                 if self.context.panel == "overview":
+                    if action.kind == "dismiss_stack":
+                        return self.stack_panel.dismissable is True
                     return action.kind == "select_upgrade" and action.selection in {item.ref for item in self.stack_panel.offers}
                 return (action.kind == "upgrade_stack" and self.stack_panel.affordable
                         and action.selection == self.stack_panel.selected_upgrade_ref)
@@ -1620,6 +1666,8 @@ class Offers:
             return action.kind == "close"
         if action.kind == "end_turn":
             return True
+        if action.kind == "switch_level":
+            return self.level_switch is True
         if action.kind in ("open_hero", "move_to") and action.subject in self.hero_refs:
             return action.kind == "open_hero" or ((self.movable_hero_refs is None or action.subject in self.movable_hero_refs)
                                                   and action.x < self.size[0] and action.y < self.size[1])
@@ -1665,6 +1713,14 @@ NOTICE_TEXT_IDS = frozenset({
 TOWN_NOTICE_TEXT_IDS = frozenset({"core.genrltxt.17"})
 MANAGEMENT_NOTICE_TEXT_IDS = frozenset({"core.genrltxt.18", "core.genrltxt.19", "core.genrltxt.275"})
 DIALOG_TEXT_IDS = frozenset(f"core.advevent.{index}" for index in (0, 71, 84, 86, 90, 91, 146, 158, 187))
+# native-commands-v1 families (the engine sends them only with EXPLORER_RL_NATIVE_COMMANDS): a dwelling's recruitment
+# prompt, Pandora's box, the war machine factory and the Colosseum of the Magi.
+# A guarded dwelling shows a general-text template and its guards' quantity word (CGDwelling: 173 + 3 x band).
+_QUANTITY_WORD_TEXT_IDS = frozenset(f"core.arraytxt.{173 + 3 * band}" for band in range(9))
+NATIVE_DIALOG_TEXT_IDS = frozenset({*(f"core.advevent.{index}" for index in (14, 32, 35, 41, 47, 119, 122, 148, 149, 151, 157)),
+                                    "core.genrltxt.421",
+                                    *_QUANTITY_WORD_TEXT_IDS, "mapObject.core.arena.arena.onSelect",
+                                    "mapObject.hota.mapobjects.colosseumOfTheMagi.colosseumOfTheMagi.onSelect"})
 DIALOG_NOTICE_TEXT_IDS = frozenset({
     *(f"core.advevent.{index}" for index in (1, 72, 73, 85, 87, 115, 145, 159, 160)),
     *(f"core.genrltxt.{index}" for index in (29, 139, 140, 141, 142, 147, 148)),
@@ -1673,12 +1729,21 @@ DIALOG_NOTICE_TEXT_IDS = frozenset({
 CAPABILITY_NOTICE_TEXT_IDS = frozenset({*(f"core.genrltxt.{index}" for index in (70, 123, 124, 125, 135, 221, 335, 336, 337, 580)), "heroes.notice.period", "heroes.experiment.no_artifacts_v1"})
 NECROMANCY_NOTICE_TEXT_IDS = frozenset({"core.genrltxt.145", "core.genrltxt.146"})
 _REWARD_NOTICE_TEXT_ID = re.compile(r"(?:spell|skill|artifact)\." + _SCOPED + r"\.name")
+# A visited map object's displayed name, as a dwelling's recruitment prompt substitutes it (native-commands-v1).
+_MAP_OBJECT_NAME_TEXT_ID = re.compile(r"mapObject\.[a-z][a-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]{0,63}){1,4}\.name")
+# An object class's own name (ObjectClass::getNameTextID), displayed for subtypes without a name of their own.
+_OBJECT_CLASS_NAME_TEXT_ID = re.compile(r"object\.[a-z][a-z0-9_]*\.[A-Za-z][A-Za-z0-9_]{0,63}\.name")
+# Creature bank prompts (CRewardableObject::onHeroVisit): H3 bank, Dragon Utopia, Crypt, Shipwreck; HotA banks.
+_BANK_PROMPT_TEXT_IDS = frozenset(f"core.advevent.{index}" for index in (32, 41, 47, 119, 122))
+_HOTA_BANK_PROMPT_TEXT_ID = re.compile(r"mapObject\.hota\.mapobjects\.creatureBank\.[A-Za-z][A-Za-z0-9_]{0,63}\.onGuarded")
 _ARTIFACT_EVENT_TEXT_ID = re.compile(r"artifact\." + _SCOPED + r"\.event")
 # VCMI CCreature::getName{Singular,Plural}TextID uses the plural "creatures"
 # namespace. The producer must still prove the delivered template/operation
 # sequence and that the referenced creature is legitimate player information.
 _CREATURE_NOTICE_TEXT_ID = re.compile(r"creatures\." + _SCOPED + r"\.name\.(?:singular|plural)")
 _NOTICE_CONTENT_ID = re.compile(r"core:[A-Za-z][A-Za-z0-9_]{0,63}")
+# A creature bank's guard: a static definition of the base game or a mod, such as hota.factory's creatures.
+_DIALOG_CREATURE_ID = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){0,3}:[A-Za-z][A-Za-z0-9_]{0,63}")
 NOTICE_RESOURCES = ("wood", "mercury", "ore", "sulfur", "crystal", "gems", "gold")
 
 
@@ -1695,8 +1760,11 @@ class NoticeToken:
             if self.number is not None or (self.text_id is None) == (self.owner is None):
                 raise ValueError("Notice text operation requires exactly one text ID or relative owner")
             if self.text_id is not None:
-                if (type(self.text_id) is not str or self.text_id not in NOTICE_TEXT_IDS | TOWN_NOTICE_TEXT_IDS | MANAGEMENT_NOTICE_TEXT_IDS | DIALOG_TEXT_IDS | DIALOG_NOTICE_TEXT_IDS | NECROMANCY_NOTICE_TEXT_IDS | CAPABILITY_NOTICE_TEXT_IDS
+                if (type(self.text_id) is not str or self.text_id not in NOTICE_TEXT_IDS | TOWN_NOTICE_TEXT_IDS | MANAGEMENT_NOTICE_TEXT_IDS | DIALOG_TEXT_IDS | DIALOG_NOTICE_TEXT_IDS | NECROMANCY_NOTICE_TEXT_IDS | CAPABILITY_NOTICE_TEXT_IDS | NATIVE_DIALOG_TEXT_IDS
                         and _CREATURE_NOTICE_TEXT_ID.fullmatch(self.text_id) is None
+                        and _MAP_OBJECT_NAME_TEXT_ID.fullmatch(self.text_id) is None
+                        and _OBJECT_CLASS_NAME_TEXT_ID.fullmatch(self.text_id) is None
+                        and _HOTA_BANK_PROMPT_TEXT_ID.fullmatch(self.text_id) is None
                         and _REWARD_NOTICE_TEXT_ID.fullmatch(self.text_id) is None
                         and _ARTIFACT_EVENT_TEXT_ID.fullmatch(self.text_id) is None
                         and _HERO_NAME_TEXT_ID.fullmatch(self.text_id) is None):
@@ -1723,9 +1791,26 @@ class DialogComponent:
     resource: str | None = None
     amount: int | None = None
     skill: str | None = None
+    # A creature's static core definition (native-commands-v1 creature banks); absent from every other component.
+    content_id: str | None = None
 
     def __post_init__(self):
         _integer(self.amount, low=1, high=2**31 - 1, name="displayed dialog amount")
+        if self.kind == "creature":
+            if (self.resource is not None or self.skill is not None or type(self.content_id) is not str
+                    or _DIALOG_CREATURE_ID.fullmatch(self.content_id) is None):
+                raise ValueError("A guard component shows only its static creature definition and displayed count")
+            return
+        if self.content_id is not None:
+            raise ValueError("Only a creature component carries a content definition")
+        if self.kind == "level":
+            if self.resource is not None or self.skill is not None or self.amount != 1:
+                raise ValueError("A level component shows one level only")
+            return
+        if self.kind == "resource_cost":
+            if self.resource not in ("gold", "gems") or self.skill is not None:
+                raise ValueError("A displayed price is gold or gems with its amount")
+            return
         if self.kind == "resource":
             if self.resource != "gold" or self.skill is not None:
                 raise ValueError("Supported dialog resource is displayed gold only")
@@ -1776,14 +1861,52 @@ class DialogPanel:
             raise ValueError("Dialog flags must be explicit booleans")
         templates = {"guarded_mine": (84, 187), "neutral_free_join": (86,), "neutral_paid_join": (90,),
                      "neutral_flee": (91,), "chest": (146,), "arena": (0,),
-                     "school_magic": (71,), "school_war": (158,)}
-        if self.family not in templates or not self.text or self.text[0] not in tuple(
-                NoticeToken("append_text", text_id=f"core.advevent.{index}") for index in templates[self.family]):
+                     "school_magic": (71,), "school_war": (158,),
+                     "dwelling_recruit": (35,), "pandora_box": (14,), "war_machine_factory": (157,),
+                     "tree_of_knowledge": (148, 149, 151)}
+        native = {"colosseum": "mapObject.hota.mapobjects.colosseumOfTheMagi.colosseumOfTheMagi.onSelect",
+                  "arena_choice": "mapObject.core.arena.arena.onSelect", "dwelling_guarded": "core.genrltxt.421"}
+        allowed = (tuple(NoticeToken("append_text", text_id=f"core.advevent.{index}") for index in templates[self.family])
+                   if self.family in templates else (NoticeToken("append_text", text_id=native[self.family]),)
+                   if self.family in native else ())
+        if self.family == "creature_bank" and self.text and self.text[0].op == "append_text" and (
+                self.text[0].text_id in _BANK_PROMPT_TEXT_IDS
+                or _HOTA_BANK_PROMPT_TEXT_ID.fullmatch(self.text[0].text_id or "") is not None):
+            allowed = (self.text[0],)
+        if not self.text or self.text[0] not in allowed:
             raise ValueError("Dialog family requires its exact delivered template")
-        component_family = self.family in ("chest", "arena", "school_magic", "school_war")
+        component_family = self.family in ("chest", "arena", "school_magic", "school_war", "colosseum", "arena_choice")
         if self.selection != component_family or self.cancel != (self.family not in ("chest", "arena")):
             raise ValueError("Dialog flags disagree with the enumerated native family")
-        if self.family in ("neutral_free_join", "neutral_paid_join", "neutral_flee"):
+        if self.family == "dwelling_recruit":
+            if (len(self.text) != 3 or self.components or self.text[1].op != "replace_text"
+                    or self.text[1].text_id is None or _MAP_OBJECT_NAME_TEXT_ID.fullmatch(self.text[1].text_id) is None
+                    or self.text[2].op != "replace_text" or self.text[2].text_id is None
+                    or _CREATURE_NOTICE_TEXT_ID.fullmatch(self.text[2].text_id) is None
+                    or not self.text[2].text_id.endswith(".plural")):
+                raise ValueError("A recruitment prompt shows only its dwelling's name and creatures")
+        elif self.family == "dwelling_guarded":
+            if (len(self.text) != 4 or self.components or self.text[1].op != "replace_text"
+                    or self.text[1].text_id is None or _MAP_OBJECT_NAME_TEXT_ID.fullmatch(self.text[1].text_id) is None
+                    or self.text[2] not in tuple(NoticeToken("replace_text", text_id=word) for word in _QUANTITY_WORD_TEXT_IDS)
+                    or self.text[3].op != "replace_text" or self.text[3].text_id is None
+                    or _CREATURE_NOTICE_TEXT_ID.fullmatch(self.text[3].text_id) is None):
+                raise ValueError("A guarded dwelling shows its name, its guards' quantity word and creatures only")
+        elif self.family == "tree_of_knowledge":
+            prices = {"core.advevent.148": (), "core.advevent.149": (DialogComponent("resource_cost", "gold", 2000),),
+                      "core.advevent.151": (DialogComponent("resource_cost", "gems", 10),)}
+            if (len(self.text) != 2 or self.text[1].op != "replace_text" or self.text[1].text_id is None
+                    or (_MAP_OBJECT_NAME_TEXT_ID.fullmatch(self.text[1].text_id) is None
+                        and _OBJECT_CLASS_NAME_TEXT_ID.fullmatch(self.text[1].text_id) is None)
+                    or self.components != (DialogComponent("level", amount=1),) + prices[self.text[0].text_id]):
+                raise ValueError("The Tree of Knowledge shows its name, one level and its exact price")
+        elif self.family == "creature_bank":
+            if (len(self.text) != 2 or self.text[1].op != "replace_text" or self.text[1].text_id is None
+                    or (_MAP_OBJECT_NAME_TEXT_ID.fullmatch(self.text[1].text_id) is None
+                        and _OBJECT_CLASS_NAME_TEXT_ID.fullmatch(self.text[1].text_id) is None)
+                    or len(self.components) > 4 or any(item.kind != "creature" for item in self.components)):
+                raise ValueError("A creature bank shows its prompt, its name and its guards only")
+        elif self.family in ("neutral_free_join", "neutral_paid_join", "neutral_flee"):
             name = self.text[-1]
             if (name.op != "replace_text" or name.text_id is None or _CREATURE_NOTICE_TEXT_ID.fullmatch(name.text_id) is None):
                 raise ValueError("Neutral dialog needs only its rendered creature-name replacement")
@@ -1801,8 +1924,11 @@ class DialogPanel:
         if self.family == "chest" and (len(self.components) != 2 or self.components[0].kind != "resource"
                 or self.components[0].amount not in (1000, 1500, 2000) or self.components[1].kind != "experience"):
             raise ValueError("Chest exposes its actual ordered gold and native experience choices")
+        if self.family in ("pandora_box", "war_machine_factory") and self.components:
+            raise ValueError("This confirmation shows no components")
         skills = {"arena": ("attack", "defence", 2), "school_magic": ("spellpower", "knowledge", 1),
-                  "school_war": ("attack", "defence", 1)}
+                  "school_war": ("attack", "defence", 1), "colosseum": ("spellpower", "knowledge", 2),
+                  "arena_choice": ("attack", "defence", 2)}
         if self.family in skills:
             first, second, amount = skills[self.family]
             if self.components != (DialogComponent("primary_skill", amount=amount, skill=first),
@@ -2085,7 +2211,7 @@ class VisibleEvent:
             _text(self.subject)
             if (type(self.capability) is not CapabilityPanel
                     or self.kind == "level_gained" and (self.capability.kind != "level_up" or self.capability.mandatory)
-                    or self.kind == "capability_requested" and not (self.capability.mandatory or self.capability.kind == "world_view")
+                    or self.kind == "capability_requested" and not (self.capability.mandatory or self.capability.kind in ("world_view", "shipyard"))
                     or any(value is not None for value in (self.object_kind, self.object_subtype, self.owner,
                         self.side, self.won, self.notice, self.partner, self.dialog))):
                 raise ValueError("Capability request contains only its owned actor and exact delivered query")
@@ -2156,6 +2282,8 @@ _PAYLOAD_NAMES = tuple(sorted(set().union(*_PAYLOADS.values())))  # every field 
 
 
 def _validate_context(context, profile):
+    if context.other_level and not profile.capabilities:
+        raise ValueError("The level switch requires the expanded interface")
     if context.kind == "capability" and not profile.capabilities:
         raise ValueError("Expanded capability windows require v8")
     if context.kind == "dialog" and not profile.dialogs:
@@ -2197,6 +2325,8 @@ def _validate_observation(observation, profile):
 
 def _check_observation(observation, profile):
     _validate_context(observation.context, profile)
+    if observation.level_switch is not None and not profile.capabilities:
+        raise ValueError("The level switch requires the expanded interface")
     if observation.army_information is not None and not profile.capabilities:
         raise ValueError("Passive own army information requires history v8")
     if any(profile.army_management != (hero.in_garrison is not None) for hero in observation.heroes):
@@ -2534,12 +2664,12 @@ class PlayerHistory:
             self._match_action(frame)
             if self.consumed:
                 raise ValueError("Duplicate action consumption")
-            if (self.action.kind in ("construct", "transfer_stack", "hire_hero", "split_stack", "merge_stacks", "swap_stacks", "upgrade_stack", "choose_dialog", *CAPABILITY_MUTATIONS)
+            if (self.action.kind in ("construct", "transfer_stack", "hire_hero", "split_stack", "merge_stacks", "swap_stacks", "upgrade_stack", "dismiss_stack", "choose_dialog", *CAPABILITY_MUTATIONS)
                     or self.action.kind == "close" and self.context.kind == "exchange") and frame.consumer != "engine":
                 raise ValueError("Construction, transfer and hero hiring require native engine consumption")
             if self.profile.army_management and self.action.kind in ("open_stack", "select_upgrade", "back") and frame.consumer != "adapter":
                 raise ValueError("Stack navigation requires adapter consumption")
-            if self.action.kind in ("open_capability", "close_capability", "inspect_object") and frame.consumer != "adapter":
+            if self.action.kind in ("open_capability", "close_capability", "inspect_object", "switch_level") and frame.consumer != "adapter":
                 raise ValueError("Explicit capability navigation requires adapter consumption")
             self.consumed = True
             self.consumer = frame.consumer
@@ -2549,7 +2679,7 @@ class PlayerHistory:
         elif kind == "issued":
             self._match_consumed(frame)
             if self.action.kind not in ("move_to", "end_turn", "construct", "recruit", "transfer_stack", "hire_hero",
-                                        "split_stack", "merge_stacks", "swap_stacks", "upgrade_stack", "swap_garrison", "choose_dialog", *CAPABILITY_MUTATIONS) and not (
+                                        "split_stack", "merge_stacks", "swap_stacks", "upgrade_stack", "dismiss_stack", "swap_garrison", "choose_dialog", *CAPABILITY_MUTATIONS) and not (
                     self.action.kind == "close" and self.decision.observation.context.kind == "exchange"):
                 raise ValueError("Navigation cannot issue native game commands")
             if self.action.kind == "recruit" and (self.consumer != "engine" or self.capacity_notice):
@@ -2560,6 +2690,8 @@ class PlayerHistory:
                 raise ValueError("Dialog must return to map before issuing its explicit native reply")
             if self.action.kind in ("cast_adventure_spell", "choose_level_up", "choose_spell_target", "cancel_spell_target") and (self.context != Context() or self.context_changes != 1):
                 raise ValueError("Spell/query command requires explicit map return before native issuance")
+            if self.action.kind == "build_boat" and (self.context != self._context_target() or self.context_changes != 1):
+                raise ValueError("The shipyard window closes before its native command")
             if (self.pending_command is not None or frame.command_index != self.commands or self.native_rejected
                     or self.action.kind != "move_to" and self.commands != 0):
                 raise ValueError("Native commands require ordered acknowledgement; rejected steps stop execution")
@@ -2579,8 +2711,10 @@ class PlayerHistory:
                 raise ValueError("Context change must match consumed navigation and advance revision")
             if self.action.kind in ("construct", "recruit", "hire_hero") and self.commands != 1:
                 raise ValueError("Purchase closes its panel only after genuine native issuance")
-            if self.action.kind in ("open_panel", "open_building", "back", "construct", "select_recruit", "recruit", "select_hero", "hire_hero", "open_stack", "select_upgrade", "upgrade_stack", "close", "choose_dialog", "open_capability", "close_capability", *CAPABILITY_ACTIONS) and self.context_changes:
+            if self.action.kind in ("open_panel", "open_building", "back", "construct", "select_recruit", "recruit", "select_hero", "hire_hero", "open_stack", "select_upgrade", "upgrade_stack", "dismiss_stack", "close", "choose_dialog", "open_capability", "close_capability", *CAPABILITY_ACTIONS) and self.context_changes:
                 raise ValueError("Town action has already emitted its context transition")
+            if self.action.kind == "move_to" and (self.context_changes or self.commands):
+                raise ValueError("A move returns the view to its hero's level once, before its first command")
             if self.action.kind == "open_stack":
                 self.stack_origin = self.decision.observation
             self.context, self.revision = frame.context, frame.revision
@@ -2588,7 +2722,7 @@ class PlayerHistory:
             self.inspected_subject = None
             if self.action.kind == "choose_dialog":
                 self.active_dialog = None
-            if self.action.kind in ("close_capability", "cast_adventure_spell", "choose_level_up", "choose_spell_target", "cancel_spell_target"):
+            if self.action.kind in ("close_capability", "cast_adventure_spell", "choose_level_up", "choose_spell_target", "cancel_spell_target", "build_boat"):
                 self.active_capability = None
             if self.action.kind == "close":
                 self.active_join = False
@@ -2636,6 +2770,9 @@ class PlayerHistory:
                     raise ValueError("Capability query must follow genuine native command issuance")
                 if panel.kind in ("spell_target", "world_view") and (self.action is None or self.action.kind not in ("cast_adventure_spell", "choose_spell_target")):
                     raise ValueError("Spell window must follow this player's explicit cast")
+                if panel.kind == "shipyard" and (self.action is None or self.action.kind not in ("move_to", "choose_dialog")
+                                                 or self.action.subject != event.subject):
+                    raise ValueError("A map shipyard's window follows its visit by this hero")
                 if panel.parent_context != Context():
                     raise ValueError("Delivered native capability query returns to the adventure map")
                 if (panel.kind == "level_up" and self.action is not None and self.action.subject == event.subject
@@ -2770,6 +2907,8 @@ class PlayerHistory:
             return self.decision.observation.window.capability_panel.parent_context
         if action.kind in ("cast_adventure_spell", "choose_level_up", "choose_spell_target", "cancel_spell_target"):
             return Context()
+        if action.kind == "build_boat":  # CShipyardWindow closes on Build
+            return self.decision.observation.window.capability_panel.parent_context
         if action.kind == "open_hero":
             return Context("hero", action.subject)
         if action.kind == "open_town":
@@ -2785,7 +2924,7 @@ class PlayerHistory:
             return Context("stack", army.subject, "overview", action.selection)
         if action.kind == "select_upgrade":
             return replace(before, panel="upgrade")
-        if action.kind == "upgrade_stack":
+        if action.kind in ("upgrade_stack", "dismiss_stack"):
             return self.decision.observation.window.stack_panel.parent_context
         if action.kind == "back":
             if before.kind == "stack":
@@ -2796,6 +2935,10 @@ class PlayerHistory:
             return Context("town", action.subject, "overview")
         if action.kind in ("select_recruit", "select_hero"):
             return before
+        if action.kind == "switch_level":
+            return replace(before, other_level=None if before.other_level else True)
+        if action.kind == "move_to" and before.other_level:
+            return Context()  # the adventure map follows the moving hero back to its own level
         return None
 
     def _check_result(self, result):
@@ -2827,7 +2970,7 @@ class PlayerHistory:
                     or self.accepted_commands != 1 or self.native_rejected or self.context_changes != 1
                     or self.context != Context()):
                 raise ValueError("Dialog result requires exactly one accepted reply and explicit map return")
-        elif action.kind in ("split_stack", "merge_stacks", "swap_stacks", "swap_garrison", "open_stack", "select_upgrade", "upgrade_stack") or (
+        elif action.kind in ("split_stack", "merge_stacks", "swap_stacks", "swap_garrison", "open_stack", "select_upgrade", "upgrade_stack", "dismiss_stack") or (
                 action.kind == "back" and self.decision.observation.context.kind == "stack"):
             self._check_management_result(result)
         elif action.kind == "transfer_stack":
@@ -2854,15 +2997,19 @@ class PlayerHistory:
             if result.position is not None:
                 if any(p >= n for p, n in zip(result.position, self.decision.observation.size)):
                     raise ValueError("Movement result outside public map bounds")
-                actual = result.position == (action.x, action.y, before.position[2])
+                level = 1 - before.position[2] if self.decision.observation.context.other_level else before.position[2]
+                actual = result.position == (action.x, action.y, level)
                 if result.destination_reached is not actual:
                     raise ValueError("Destination flag must reflect actual position")
             elif result.destination_reached is not None:
                 raise ValueError("Cannot claim arrival without observed position")
+            if self.context_changes != int(bool(self.decision.observation.context.other_level)):
+                raise ValueError("A move from the other level's view returns it to the hero's level exactly once")
         else:
             if any(x is not None for x in (result.position, result.movement, result.destination_reached)):
                 raise ValueError("Only movement has movement-result fields")
             expected = {"open_hero": "opened", "open_town": "opened", "close": "closed", "end_turn": "turn_ended",
+                        "switch_level": "opened",
                         "open_panel": "opened", "open_building": "opened", "back": "closed", "construct": "built",
                         "select_recruit": "selected", "recruit": "recruited", "select_hero": "selected", "hire_hero": "hired"}
             if result.status not in (expected[action.kind], "rejected", *( ("no_capacity",) if action.kind == "recruit" else () )):
@@ -2912,6 +3059,9 @@ class PlayerHistory:
                     raise ValueError("Rejected selection cannot change the displayed card or context revision")
             if result.accepted and action.kind != "end_turn" and self.context != target:
                 raise ValueError("Navigation result requires matching explicit context change")
+            if action.kind == "switch_level" and (not result.accepted or self.consumer != "adapter" or self.commands
+                                                  or self.context_changes != 1):
+                raise ValueError("The level switch is one adapter view change without a native command")
             if result.accepted and action.kind in ("open_panel", "open_building", "back", "construct", "select_recruit", "recruit", "select_hero", "hire_hero") and self.context_changes != 1:
                 raise ValueError("Successful town operation requires its explicit context revision")
             if not result.accepted and action.kind not in ("construct", "recruit", "hire_hero") and self.context != self.decision.observation.context:
@@ -2922,7 +3072,8 @@ class PlayerHistory:
         observed = next((item.observation for item in reversed(self._frames) if item.observation is not None), before)
         expected_status = {"split_stack": "split", "merge_stacks": "merged", "swap_stacks": "swapped",
                            "swap_garrison": "garrison_swapped", "open_stack": "opened",
-                           "select_upgrade": "selected", "upgrade_stack": "upgraded", "back": "closed"}[action.kind]
+                           "select_upgrade": "selected", "upgrade_stack": "upgraded", "dismiss_stack": "dismissed",
+                           "back": "closed"}[action.kind]
         if result.status not in (expected_status, "rejected") or any(value is not None for value in (
                 result.position, result.movement, result.destination_reached)):
             raise ValueError("Army operation has an incompatible result")
@@ -2970,6 +3121,21 @@ class PlayerHistory:
             participants = {army_slot(before.window.armies, ref)[0].subject for ref in (action.selection, action.destination)}
             if observed.window != expected or not _same_heroes(before.heroes, observed.heroes, army_subjects=participants):
                 raise ValueError("Army acknowledgement must match the exact displayed slot effect")
+            return
+        if action.kind == "dismiss_stack":
+            if (self.consumer != "engine" or self.commands != 1 or self.accepted_commands != int(result.accepted)
+                    or self.context_changes != 1 or self.context != before.window.stack_panel.parent_context
+                    or self.stack_origin is None):
+                raise ValueError("Dismissal requires one native command and explicit return to its frozen parent")
+            source = before.window.stack_panel.source
+            expected_window = self.stack_origin.window
+            if result.accepted:
+                expected_window = _replace_window_slots(expected_window, {source.ref: replace(source, creature=None, count=0)})
+            if (observed.window != expected_window or observed.resources != before.resources
+                    or not _same_heroes(before.heroes, observed.heroes,
+                                        army_subjects=(before.context.subject,) if result.accepted else ())
+                    or observed.towns != before.towns):
+                raise ValueError("Dismissal receipt must empty exactly the shown stack and change nothing else")
             return
         if action.kind == "upgrade_stack":
             if (self.consumer != "engine" or self.commands != 1 or self.accepted_commands != int(result.accepted)
@@ -3094,6 +3260,8 @@ def _decode_context(raw, profile):
             raise ValueError("Panel fields are absent from this context/schema")
     elif not {"panel", "selection"} <= data.keys():
         raise ValueError("Town v3 context requires explicit panel and selection")
+    if "other_level" in data and data["other_level"] is not True:
+        raise ValueError("The other level is written only when shown")
     context = _decode_simple(data, Context)
     _validate_context(context, profile)
     return context
@@ -3171,7 +3339,9 @@ def decode_army(raw):
 def decode_stack_panel(raw, profile):
     if not profile.army_management:
         raise ValueError("Stack panel requires v6")
-    data = _exact_record(raw, StackPanel)
+    data = _record(raw, StackPanel)
+    if set(data) not in (_field_set(StackPanel), _field_set(StackPanel) - {"dismissable"}):
+        raise ValueError("Incomplete StackPanel wire payload")
     data["parent_context"] = _decode_context(data["parent_context"], profile)
     data["source"] = ArmySlot(**_exact_record(data["source"], ArmySlot))
     data["offers"] = tuple(UpgradeChoice(**_exact_record(item, UpgradeChoice)) for item in _array(data["offers"]))
@@ -3180,12 +3350,20 @@ def decode_stack_panel(raw, profile):
     return StackPanel(**data)
 
 
+def _dialog_component_record(raw):
+    """A dialog component's exact fields; content_id is written for creature components only."""
+    data = _record(raw, DialogComponent)
+    if set(data) not in (_field_set(DialogComponent), _field_set(DialogComponent) - {"content_id"}):
+        raise ValueError("Incomplete DialogComponent wire payload")
+    return data
+
+
 def decode_dialog_panel(raw, *, schema=DIALOGS_SCHEMA):
     if not profile_for(schema).dialogs:
         raise ValueError("Adventure dialog payload requires v7")
     data = _exact_record(raw, DialogPanel)
     data["text"] = tuple(NoticeToken(**_exact_record(token, NoticeToken)) for token in _array(data["text"]))
-    data["components"] = tuple(DialogComponent(**_exact_record(item, DialogComponent)) for item in _array(data["components"]))
+    data["components"] = tuple(DialogComponent(**_dialog_component_record(item)) for item in _array(data["components"]))
     data["choices"] = tuple(DialogChoice(**_exact_record(item, DialogChoice)) for item in _array(data["choices"]))
     return DialogPanel(**data)
 
@@ -3375,6 +3553,8 @@ def decode_observation(raw, *, schema=SCHEMA, unchanged_map=None):
         changed = _changed_tiles(unchanged_map[0], raw["tile_changes"])
         raw = {name: value for name, value in raw.items() if name != "tile_changes"}
     data = _record(raw, Observation)
+    if "level_switch" in data and (type(data["level_switch"]) is not bool or not profile.capabilities):
+        raise ValueError("The level switch is written only where it is shown, in the expanded interface")
     if ("army_information" in data) != ("own_armies" in data):
         raise ValueError("Passive own army fields must be present together")
     if "army_information" in data:
@@ -3511,6 +3691,8 @@ def _wire(value):
             data[name] = item if type(item) in _WIRE_LEAVES else _wire(item)
         if kind is Context and value.panel is None and value.kind not in ("exchange", "dialog"):
             del data["panel"], data["selection"]
+        if kind is Context and value.other_level is None:
+            del data["other_level"]
         elif kind is Action and value.schema == ACTION_SCHEMA:
             for name in ("panel", "selection", "count", "destination"):
                 del data[name]
@@ -3520,15 +3702,19 @@ def _wire(value):
                     del data[name]
         elif kind is Hero and value.in_garrison is None:
             del data["in_garrison"]
-        elif kind is Observation and value.army_information is None:
-            del data["army_information"], data["own_armies"]
+        elif kind is Observation:
+            if value.army_information is None:
+                del data["army_information"], data["own_armies"]
+            if value.level_switch is None:
+                del data["level_switch"]
         elif kind is VisibleEvent:
             for name in ("partner", "dialog", "capability"):
                 if getattr(value, name) is None:
                     del data[name]
         elif kind is Offers:
             del data["schema"]  # bound by the enclosing frame's explicit schema
-            for name in ("panel", "armies", "stack_panel", "movable_hero_refs", "dialog_panel", "capability_controls", "capability_panel"):
+            for name in ("panel", "armies", "stack_panel", "movable_hero_refs", "dialog_panel", "capability_controls", "capability_panel",
+                         "level_switch"):
                 if getattr(value, name) is None:
                     del data[name]
         elif kind is TownPanel:
