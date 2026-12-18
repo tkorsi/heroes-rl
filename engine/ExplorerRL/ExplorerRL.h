@@ -206,6 +206,11 @@ private:
 	bool contextual = false;
 	bool expandedInterface = false; ///< opt-in protocol-10 native adventure capabilities
 	bool ownArmyInformation = false; ///< opt-in v8 passive owned-army composition and popup statistics
+	bool nativeCommands = false; ///< opt-in v8 native-commands-v1: move_to on the hero's own tile visits what it stands on
+	/// native-commands-v1 on a map of two levels: the adventure map's level switch (switch_level) is shown.
+	bool levelSwitch() const;
+	/// native-commands-v1: the exit a route's teleport step names, for the dialog's answer (stateMutex).
+	std::optional<int3> teleportExit;
 	std::string evidenceActor;
 	bool townEconomy = false; ///< separate protocol-5 profile; never changes v2
 	bool heroRecruitment = false; ///< opt-in protocol-7 owned-town tavern and multiple heroes

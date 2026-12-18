@@ -39,6 +39,10 @@ class Engine:
     # teleporter's exit is the engine's, other windows close, unreadable dialogs are declined), each logged by the
     # engine as "Experiment delegated: player=P day=D rule=R"; None fails the game on them, as training requires.
     delegation: str | None = None
+    # "native-commands-v1" (opt-in, the expanded interface only): commands VCMI's own adventure map sends that the
+    # interface otherwise lacks. move_to on the hero's own tile is then the map's visit-object command when the seat
+    # sees another object there (otherwise it stays a no-op). The engine reads EXPLORER_RL_NATIVE_COMMANDS.
+    native_commands: str | None = None
     replay_ledger: bool = False  # let the engine write its replay ledger: 130 KB per decision that training never reads
     # Without the ledger, still let the server write its replay log (engine/replay.jsonl): both seats' requests and the
     # engine's digest after each, all a replay needs (vcmireplay), at about 0.5 KB per request.
@@ -110,6 +114,9 @@ class Engine:
             raise ValueError(f"Difficulty is 0 (Pawn) to 4 (King): {self.difficulty}")
         if self.delegation not in (None, "native-rules-v1"):
             raise ValueError(f"Unknown delegation rules: {self.delegation}")
+        if self.native_commands not in (None, "native-commands-v1") or (
+                self.native_commands is not None and self.interface != contract.EXPANDED_ENVIRONMENT):
+            raise ValueError(f"Native commands need native-commands-v1 and the expanded interface: {self.native_commands}")
         if self.mirrored and self.seat_relative:
             raise ValueError("Mirror fixed players or mirror seats by their start, not both")
         if (self.mirrored or self.seat_relative) and not mirrors(binary):
@@ -294,6 +301,8 @@ class Engine:
             environment["EXPLORER_RL_ARMY_INFORMATION"] = self.army_information
         if self.delegation is not None:
             environment["EXPLORER_RL_DELEGATION"] = self.delegation
+        if self.native_commands is not None:
+            environment["EXPLORER_RL_NATIVE_COMMANDS"] = self.native_commands
         for player in own_start_on_right(played) if self.seat_relative else self.mirrored:
             if player in players:  # the built-in opponent reads the engine's own map
                 environment[f"EXPLORER_RL_MIRROR_{player}"] = "1"

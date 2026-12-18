@@ -31062,3 +31062,471 @@ Per game: 7002 14,932, 7003 10,938, 7004 26,518, 7005 37,979, 7006 56,321. *Resu
 copies got their expected verdict; none was accepted as exact. *Limits.* The split-toward-source path has only 13
 cases; the alterations are synthetic and single-field; the town and exchange windows are tested only through the
 recorded commands that used them and the replaced-army copies; server pre-apply views only.
+
+## 2026-12-17 — Overnight authorization; registered: combined label validation on 7002-7006 (written at 17:59)
+
+Authorized in chat (relayed by Codex, 17:59): until 08:00 Kyiv on 18 December, local replay validations, new test
+games, profiling, performance measurements, fixes and repeated checks without waiting; no neural training,
+publication, paid resources or commits (journal entries stay uncommitted). Priority: 100% exact executable
+adventure labels on 7002-7006, then fresh games with identical settings, then speed toward 1,000 verified natural
+games an hour without weakening the AI or the records. *Registered.* The checks of
+docs/label-validation-notes.md (local): ArrangeStacks; trades and artifact moves with eligibility; teleport replies
+and own-tile moves classified without changing their verdicts; altered copies on. One pass per recording, 7003
+alone first, then four at once, 1,800 s each. Acceptance criteria as in the notes (every pass to the recorded end;
+baseline verdicts and digests unchanged; category sums 5,232, 6,086, 2,752 and 4,425; altered copies as expected).
+Baseline 338,057 of 375,115 exact adventure labels.
+
+### Result: combined validation and two checker rounds (18:00-18:26)
+
+*Combined pass (17:59:56-18:09:14, build 17:58).* All five passes verified to the recorded end with the recorded
+terminals; no verdict outside trades and artifact moves changed; view and command digests and naming-unseen counts
+unchanged. Trades 5,232 of 5,232 exact; artifact moves 5,894 of 6,086 exact, 192 source_locked. Exact adventure
+labels 349,183 of 375,115 (93.1%). Teleport replies: forced_single_exit 1,473, visible_choice 1,237, random_exit
+42, dialog_only_exit 0. Own-tile moves: teleport_entrance 2,602, town 1,487, other_object 249, no_object 87. Altered
+copies: 5,940 got a different rejection than listed (an enemy hero named during an open exchange is blocked by the
+query rule first; a locked source fails before a backpack position); the expectations were corrected.
+
+*Checks added (round 2, build 18:13).* Exact checks for UpgradeCreature (the stack window's first three upgrade
+buttons, whole-stack cost affordable), GarrisonHeroSwap (the town window's swap and its native refusals),
+BuyArtifact (spellbook or war machine of an own town) and CastAdvSpell (the spellbook panel's offers, including the
+fogged Dimension Door rule). Route runs: the interface sends every step of a planned route as its own move, so a
+recorded step that is not a whole route by itself is exact when it and the directly following recorded steps of the
+same hero equal the interface's plan to one of those tiles (shortest such route); the remaining steps are exact as
+continuations only at the expected input, for the same hero, and when a fresh plan to the same target from there
+is still exactly the rest. Mismatched moves record the destination tile's class; locked sources record their kind.
+
+*Round 2 pass (18:16:04-18:25:50).* All five verified to the end, terminals equal, 0 record-level regressions
+against the combined pass, 0 of 196,972 altered copies unexpected. Exact adventure labels 355,406 of 375,115
+(94.75%); by seat red 190,916 of 202,644 (94.2%), blue 164,490 of 172,471 (95.4%). Newly exact: 3,730 route
+steps and 3,722 other moves (1,901 + 444 + 62 first steps, 1,829 + 327 + 31 continuations), 607 upgrades, 497
+garrison swaps, 488 spells, 37 purchases.
+
+*Remaining 19,709, from source inspection of the native client.* (a) Native actions the interface lacks: own-tile
+visits (the client's visit-object shortcut, offered when the hero's tile shows another object) 4,338; teleport exit
+replies 2,752 (the client answers with its path's next exit or -1); sailing 2,464 plus boarding and BuildBoat;
+DisbandCreature 750; dialog families 2,300. (b) Command forms the native client never sends: a transit step onto a
+teleport entrance 2,221 (the client enters teleports with a plain move), Town Portal cast with a target 843 (the
+client casts without one and answers the server's town dialog), spellbook transfers 192 (the artifact windows open
+the book instead), own-tile moves without another object 87, and transit steps of flights over land that the
+native pathfinder walks (about 3,300 of the remaining transit and no-route moves; to be confirmed). Group (b)
+cannot become exact without an interface beyond the native one; that is reported as a blocker for a decision.
+
+### Implementation: opt-in native-commands-v1 extension (18:28-19:20, unstaged)
+
+Question: how many of group (a) become exact when the interface issues the native client's own commands for them?
+Acceptance: every pass verifies to the recorded end with the recorded terminals, view digests unchanged, no
+record-level regression that is not explained by a more native planner, altered copies as expected.
+
+*Implemented.* EXPLORER_RL_NATIVE_COMMANDS=native-commands-v1 (heroes/engine/process.py `native_commands`; only
+with the expanded interface; anything else is refused). Off by default, so the default interface, its action IDs
+and its live behaviour are unchanged. With it:
+
+- move_to on the hero's own tile sends the native visit-object command when the player's view lists another
+  object there (as AdventureMapShortcuts offers it);
+- six dialog families are accepted with only their displayed text: dwelling recruitment (advevent 35 + dwelling
+  name + creature plural), guarded dwelling (genrltxt 421 + name + quantity word + creature), Pandora's box
+  (advevent 14), war machine factory (advevent 157), Colosseum of the Magi and the arena choice (their two primary
+  skill components). The dialog reader takes the APPEND_TEXT, local GENERAL_TXT and local ARRAY_TXT tokens these
+  use; without the extension such tokens are refused as before. contract.DialogPanel enumerates the families and
+  their exact token shapes; the model encodes family and tokens as hashed text, so no model change is needed;
+- the knowledge planner applies the native sailing rules (embark onto a visible boat, sail, disembark) and routes
+  through teleports over the channels the player's callback lists (CGameInfoCallback filters them to visible
+  objects), with the game's own pathfinder settings (useBoat, useMonolithTwoWay and useWhirlpool on, one-way
+  monoliths off). A teleport step leaves from the entrance with the own-tile visit command; the interface answers
+  the teleport dialog with the listed exit its route continues to, else -1 (HeroMovementController's rule);
+- the checker (vcmireplay --labels) follows the same rules. A teleport reply is exact as -1 when no route of the
+  interface continues, or as a listed exit when the player's previous input was this hero's own-tile visit and a
+  move_to to that exit, planned from the entrance, leaves by this teleport, on the hero's level.
+
+*Tested.* python -m pytest: 375 passed, 11 skipped after the process change; tests/test_contract.py 7 passed after
+the contract change (two new tests for the families). The live teleport and boat execution in the interface has
+compiled but has not yet run in a game.
+
+### Result: native-commands passes (18:37-19:20)
+
+All passes verified to the recorded end with the recorded terminals; view digests unchanged; altered copies 0 of
+196,972 unexpected in each five-game pass. Exact adventure labels of 375,115:
+
+| Pass | Change | Exact | Share |
+|---|---|---:|---:|
+| r4 | before the extension | 355,406 | 94.75% |
+| r7 | own-tile visits | 359,744 | 95.90% |
+| r8 | six dialog families | 361,400 | 96.34% |
+| r10 | native sailing and boarding | 364,081 | 97.06% |
+
+r7 made 4,338 own-tile visits exact, r8 1,656 dialogs, r10 2,463 sailing steps and 219 boarding or newly routed
+moves. r10 has one record-level regression (7004 input 34013): a four-step route run that matched the planner
+without boats no longer equals the native plan with boats; the boat rules are the native ones, so the older verdict
+was the inexact one. r10 by game and seat: 7002 blue 20,998 of 21,370, red 19,583 of 20,082; 7003 blue 14,833 of
+15,038, red 19,661 of 19,972; 7004 blue 37,191 of 38,699, red 25,712 of 26,515; 7005 blue 36,192 of 36,661, red
+45,935 of 48,744; 7006 blue 59,166 of 60,703, red 84,810 of 87,331.
+
+Teleport routing on 7003 alone: 17 replies exact; 130 name an exit on another level (subterranean gates, outside
+the move_to targets of the hero's level); 8 name the hero's own tile as the exit, which the native client never
+sends. The five-game pass with teleport routing is running.
+
+## 2026-12-17 — Registered: five fresh games with identical settings for label coverage (written at 20:01)
+
+Within the overnight authorization. 100% exact labels on 7002-7006 is not reachable without a decision on the
+non-native Nullkiller2 command forms (reported in chat: flights over land, transit onto teleport entrances, teleport
+exits on the other level, Town Portal with a target, water-walking steps, spellbook moves), so the fresh games test
+whether the checks reached so far hold on independent games and whether new gap types appear. *Procedure.* The 13:16
+build (game binaries unchanged since 7002-7006), the identical launcher command and settings: Nullkiller2 against
+Nullkiller2 at King with BattleAI, 4 threads, compressed recording, fresh L 108x108x2 maps from all eligible
+templates, random factions, normal water required, fog on, no cheats; seeds 7101-7105, five at once, run folder
+vcmi-hota/runs/fresh-labels-20261217, window 14,400 s, wall limit 15,300 s. Then each verified natural recording gets
+one combined `--demonstrations --labels` pass with native-commands-v1 and the altered copies on. *Acceptance.* Every
+recording verifies to its recorded end with its recorded terminals; altered copies as expected; per game and seat the
+exact share and the remaining categories are reported, new categories apart.
+
+### Result: teleport routing, bank dialogs and dismissal (r13, r15, r16; 19:17-20:22)
+
+Same acceptance as above; every five-game pass verified to the recorded end with the recorded terminals, view
+digests unchanged, 0 of 196,972 altered copies unexpected.
+
+| Pass | Change | Exact of 375,115 | Share | Regressions |
+|---|---|---:|---:|---:|
+| r13 | teleport routing and native exit answers | 364,615 | 97.20% | 3 |
+| r15 | creature banks, Tree of Knowledge | 365,148 | 97.34% | 0 |
+| r16 | dismiss_stack (DisbandCreature) | 365,898 | 97.54% | 0 |
+
+r13 made 526 teleport replies exact; 2,151 name an exit on the other map level (outside the move_to targets of the
+hero's level), 56 name the hero's own tile, 19 come without movement points. Its three regressions are flying
+heroes' route runs (7002 input 40236, 7004 73620, 7005 91926) that matched the planner without teleports and no
+longer equal the native plan, which now may use two-way monoliths and whirlpools (game settings). r15 made 533
+dialogs exact. r16 made all 750 DisbandCreature inputs exact under the native dismiss rule. r16 by game and seat:
+7002 blue 21,181 of 21,370, red 19,748 of 20,082; 7003 blue 14,875 of 15,038, red 19,732 of 19,972; 7004 blue
+37,384 of 38,699, red 25,791 of 26,515; 7005 blue 36,314 of 36,661, red 46,224 of 48,744; 7006 blue 59,513 of
+60,703, red 85,136 of 87,331.
+
+Diagnostics added to mismatched moves (flying, water walking, destination terrain) confirm the transit gap: of the
+remaining different_transit and no_known_route moves without an object, about 2,900 are flying heroes' transit steps
+over land or water the native pathfinder plans differently, about 440 are water-walking plain steps onto water.
+
+*Remaining after r16 (9,217):* transit onto teleport entrances 2,221; teleport exits on the other level 2,151;
+flying and water-walking forms about 3,160 (different_transit and no_known_route without an object); Town Portal
+with a target 843; spellbook moves 192; differing single-step routes 218; dialogs 111 (Scholar and Witch Hut left
+out for leak risk 69, Experimental Shop guards 31 fixed after r16, others 11); own-tile moves without an object 87;
+BuildBoat 65; own-tile exits 56; other moves 72; spells without the spellbook panel 20; exits without movement 19.
+All but BuildBoat, about 40 dialogs and the spell panel cases are command forms the native client never sends or
+lie outside the action space; they need a decision (reported in chat).
+
+*Tests.* python -m pytest after the contract, policy, native-model and guard changes: 379 passed, 11 skipped.
+The live interface paths (boat and teleport routes, exit answers, dismissal, new dialogs) compiled but have not
+run in a policy game: no inference-only launcher exists and `python -m heroes train` updates weights.
+
+### Fresh games 7101-7105 (20:01-20:22)
+
+Launched with the registered command; 5 of 5 verified natural, no cut-off, failure or crash; templates Clash of
+Dragons, Extreme II XL, Monk's Retreat, Poor Jebus, Reckless; water on the surface; red lost all five (238, 523,
+588, 286 and 536 days; 252-1,241 s play). Their label pass follows.
+
+### Result: label pass on the fresh games 7101-7105 (n1, 20:23-20:51)
+
+One combined pass per recording (native-commands-v1 and altered copies on; the r16 build plus the scoped bank
+guard check). All five verified to the recorded end with the recorded terminals; no failure or timeout.
+Exact adventure labels 559,605 of 582,126 (96.13%): 7101 blue 28,076 of 29,547, red 29,233 of 29,609; 7102 blue
+83,180 of 87,607, red 61,886 of 62,447; 7103 blue 72,752 of 78,623, red 71,633 of 73,456; 7104 blue 37,150 of
+38,947, red 26,955 of 27,520; 7105 blue 80,685 of 84,783, red 68,055 of 69,587. Remaining by category:
+different_transit without an object 9,501, no_known_route without an object 5,664 (both mostly flying heroes),
+Town Portal with a target 1,992, transit onto teleport entrances 1,933, exits on the other level 1,918, other route
+differences 512, spellbook moves 256, transit onto other objects 222, dialogs 194, own-tile moves without an object
+100, own-tile exits 78, unchecked 69 (BuildBoat), smaller 20. No category new to these games beyond single cases
+(swap_stacks not_accepted 2, dismiss_stack eligibility_unknown 1), to be traced. These games are no longer unseen:
+confirmation after 100% needs new seeds.
+
+## 2026-12-17 — Registered: level switch, town shipyard, equivalent-form marks; validation r18 (written at 21:00)
+
+Instruction relayed in chat (about 21:00): implement legal visible cross-level targets and BuildBoat; recheck the
+Experimental Shop without guessing an object from a shared name; investigate flight, transit and Town Portal by
+native executable routes; keep strict exact counts apart from equivalent sequences and automatic follow-ups; no
+hidden data, future inputs, invented commands or exclusions; validate all 375,115; reserve new unseen seeds for
+confirmation after 100%; no training, publication, paid resources or optimization before confirmed 100%.
+
+*Implemented (unstaged; all inside native-commands-v1, base interface unchanged).*
+- Level switch: the adventure map's switch to the other level. `switch_level` (new action kind, appended; adapter
+  navigation, no command) toggles `Context.other_level` (written only when True); the observation carries
+  `level_switch` (None without the switch, else whether the other level is shown) on maps of two levels; any
+  context change shows the heroes' own levels again. move_to coordinates then name a tile of the moving hero's
+  other level, as the native client sends after the hero is selected and the level switched. The coordinate head
+  is unchanged and scores that level's cells. Guard: offered only when a movable hero has a permitted target on the
+  level it would show, never twice in a row; under the fights or towns rules nothing on the other level (those
+  rules judge the hero's own level only). Limits: the other level does not follow a hero through a teleport as
+  the native view does (the commands sent are the same); same-state captures are off while the switch is shown
+  (speed only); the learner's map replay reads one level (unchanged), so two-level games are not trainable there.
+- Town shipyard: capability control `shipyard` in an own town window with a built shipyard, one `build_boat`
+  choice (its cost) while the shipyard can build and the player can pay (CShipyardWindow's Build button); it sends
+  buildBoat. Map shipyards (opened natively by a visit) have no interface path: verdict object_shipyard.
+- Checker: teleport exits on the other level are judged like same-level exits when the switch exists; BuildBoat
+  is checked (checkBuildBoat). Experimental Shop: the strict unique-name rule is kept (the earlier fallback to the
+  smallest of shared IDs was reverted before any run); its name is defined once in the HotA data.
+- Equivalent forms, reported beside the strict verdict and never counted as exact: a move whose transit flag
+  differs from the native route's onto a tile with no visitable object and no guarding creature
+  (transit_flag_without_effect: CGameHandler::moveHero then differs only in the visit and the guard check, and
+  charges the same cost); a transit step onto a teleport entrance followed, as the player's next input, by that
+  hero's exact own-tile visit (teleport_entry: the native plain move visits it); a targeted Town Portal naming an
+  own or allied town without a visiting hero (town_selection: the native cast without a tile and the server's town
+  question, which the interface answers). The second mark is set at the visit, from the player's past inputs only.
+
+*Run (r18).* After the tests: the combined pass on 7002-7006, 7003 first, then four at once, limit 1,800 s each.
+*Acceptance.* Every pass verifies to the recorded end with the recorded terminals; view digests and unseen
+naming unchanged against r16; 0 unexpected altered copies; no regression of an exact label; strict exact counts
+by seat and category; equivalent forms counted apart by form.
+
+## 2026-12-17 — Result: r18 on 7002-7006 (21:02-21:17)
+
+Build with the level switch, the town shipyard and the equivalent-form marks (registered at 21:00). Base r16.
+
+| Seed | Verified | Terminals | Regressions | Blue strict exact | Red strict exact |
+|---|---|---|---|---|---|
+| 7002 | yes | equal | 0 | 21,200 / 21,370 (99.20%) | 19,789 / 20,082 (98.54%) |
+| 7003 | yes | equal | 0 | 14,940 / 15,038 (99.35%) | 19,791 / 19,972 (99.09%) |
+| 7004 | yes | equal | 0 | 37,506 / 38,699 (96.92%) | 25,988 / 26,515 (98.01%) |
+| 7005 | yes | equal | 0 | 36,415 / 36,661 (99.33%) | 46,318 / 48,744 (95.02%) |
+| 7006 | yes | equal | 0 | 60,000 / 60,703 (98.84%) | 85,950 / 87,331 (98.42%) |
+
+Strict exact adventure labels 365,898 -> 367,897 of 375,115 (98.08%); altered copies not as expected 0 of
+196,972. Newly exact: 1,967 teleport exits on the other level, 32 dialogs. Equivalent native forms, counted apart:
+teleport_entry 2,221 (every transit step onto an entrance), transit_flag_without_effect 1,835, town_selection 843
+(not split by mastery yet); strict plus these 372,796 (99.38%). All 65 BuildBoat inputs name map shipyards (the
+town panel adds none here): 9 sent with an own hero on the shipyard's entrance, 56 with none there.
+Remaining strict gaps: transit flags (2,221 entrance + 1,854 no object + 31 other object), flying runs without a
+matching native route (1,308 + 40), Town Portal targets 843, other route differences 218, teleport exits without
+movement points 203, spellbook transfers 192, 79 unsupported blocking dialogs, 87 own-tile moves with nothing to
+visit, 65 map-shipyard boats, 56 exits onto the own tile, 20 casts without a spellbook panel.
+
+## 2026-12-17 — Registered: map-shipyard window, view return, diagnostics; r19 and fresh n2 (written at 21:20)
+
+*Implemented.* (1) A map shipyard's window delivered by its visit (CGShipyard::onHeroVisit; native-commands-v1):
+a non-mandatory shipyard panel with Build while the player can pay; the window closes on Build (town panel too:
+back to the town screen). Checker: a map-shipyard BuildBoat is exact when the player's previous input was the move
+of the hero now on its entrance, the shipyard is the player's, can build and the player can pay (past inputs only).
+Diagnostics: own heroes with no known route to the shipyard (the native click on such a shipyard opens it).
+(2) Correction to the level switch: a move from the other level's view now returns the view to the hero's level
+before its first command (the native map follows the moving hero). Without it, a dialog or level-up during that
+move would have met a contract that expects the map context; no game had used the switch yet.
+(3) Town Portal: below the mastery that allows a selection, the server ignores the tile (nearest town): marked
+target_ignored apart from town_selection. (4) Route diagnostics for unmatched moves: the recorded run up to the
+first tile the native planner reaches, compared step by step (positions, transit flags, whether they matter).
+*Run.* r19 on 7002-7006 (base r18), then n2 on 7101-7105 (base n1), same build, limits 2,000/2,400/3,600 s.
+*Acceptance.* As for r18; the fresh games are reported separately from 7002-7006.
+
+## 2026-12-17 — Result: r19 on 7002-7006 (21:19-21:35)
+
+Build with the map-shipyard window, the view return, the Town Portal mastery split and the route diagnostics.
+All five verified to the recorded end with equal terminals, 0 regressions, 0 of 196,972 altered copies unexpected.
+Strict exact 367,897 -> 367,898 of 375,115 (98.08%): one map-shipyard boat built right after its visit. Equivalent
+forms, counted apart: teleport_entry 2,221, transit_flag_without_effect 1,835, town_selection 724, target_ignored
+119 (Town Portal below the selecting mastery); strict plus these 372,797. Map shipyards: 64 still non-exact; in 57
+of them every own hero has a known route to the shipyard (no native click opens its window), in 7 some hero has
+none (the native click on the shipyard with that hero selected opens it; no interface action yet).
+
+## 2026-12-17 — Correction: strict route labels used later inputs (found at 21:50)
+
+The route-run rule (routeRun, since the movement work) judged a move that is not a whole interface route by itself
+as exact when the player's following recorded moves, up to some tile, equal the native plan to that tile; the
+continuation steps were then exact against that later-identified target. On 7002-7006 (r19) these were 2,417 run
+starts and 3,947 continuations. The rule reads inputs after the judged one, which the instructions allow for
+diagnostics only. Replacement (implemented, not yet run): strict verdicts from past inputs only. At a run's first
+step, the candidates are every destination a move_to reaches today whose plan begins with this step and its
+transit; a following step of the same hero, as the player's next input, is exact when some candidate continues
+with it and choosing that candidate's destination again now plans exactly its remaining steps. A -1 teleport answer
+is exact unless every candidate route continues. The look-ahead result stays as the diagnostic future_route. r20
+will show how many of the earlier route labels remain strict.
+
+## 2026-12-17 — Investigation: zero-movement teleport replies, emitters of the blocked forms (21:40-21:55)
+
+*203 teleport replies at zero movement.* Each follows the hero's exact own-tile visit of a teleport entrance with
+no movement left. Native rules: the pathfinder starts the next turn before adding teleport exits when movement is
+zero (CPathfinder::calculatePaths), so the exit is a turn-1 node and the client starts no move
+(HeroMovementController: nextNode().turns == 0), but the visit command (AdventureMapShortcuts::visitObject,
+moveHero(h, h->pos)) needs no movement, and the dialog answer takes the stored path's next node whatever its turn
+(HeroMovementController::showTeleportDialog). So "path through the entrance, then visit" picks the exit natively.
+Fix (implemented, not yet run): RoutePlan.nextTeleport (the path's first node when it is a teleport exit); with
+native commands a move_to of a hero with no movement issues only that teleport step; the checker judges such
+replies by it. The contract already offered move_to for heroes with zero movement; the guard's movement > 0 rule
+(a policy filter) is unchanged, so the trained policy does not yet choose it: a limitation.
+*Emitters.* Native client (HeroMovementController::sendMovementRequest): transit is set exactly for AIR and WATER
+path nodes; a teleport is left with moveHero(h, h->pos, false); Town Portal is cast from the spellbook without a
+tile (CSpellWindow, castSpell(h, id)) for every non-ranged spell, and the server asks for the town only at a
+mastery with allowTownSelection (TownRelatedAdventureSpellEffect::beginCast). Nullkiller2
+(AIGateway::moveHeroToTile): transit=true when the next object is a teleport (isNextObjectTeleport) or the node is
+in its own pathfinder's AIR layer; Town Portal through AdventureSpellCast with the town's tile (castSpell(hero,
+spell, tile)). Counterexamples (r19 records): 7005 seq 5757, player 0, transit step onto the teleport entrance at
+(106,1,1) (native: a plain move); 7002 seq 34294, player 1, flying step (13,3,1)->(13,4,1) with transit onto open
+land where the native plan walks; 7002 seq 45674, player 1, Town Portal at expert mastery with the tile (84,75,1)
+(native: no tile, then the town question); 7002 seq 17408, player 0, Town Portal without the selecting mastery
+with the tile (32,80,1) (the server ignores it and takes the nearest town). Whether any native route at all begins
+with such a transit step is what the past-only candidate search answers in r20.
+
+## 2026-12-17 — Result: fresh games n2 on 7101-7105 (21:35-22:05), reported apart from 7002-7006
+
+Same build as r19, base n1. 7103 did not finish: its replay reached the 1,800 s per-replay limit and the truncated
+demonstrations file stopped the summary (a tooling limit, not a verification failure); it is rerun in n3 with a
+3,000 s limit. The other four verified to the recorded end with equal terminals and 0 regressions; altered copies
+not as expected 0 of 287,797. Strict exact on these four 415,220 -> 416,778 of 430,047 (96.91%): 1,557 teleport
+exits on the other level, one map-shipyard boat after its visit. Equivalent forms, counted apart:
+transit_flag_without_effect 5,418, teleport_entry 1,682, town_selection 702, target_ignored 362; strict plus these
+424,942. Largest strict gaps: transit steps without object 5,466, flying runs without a matching route 3,745 + 58,
+teleport-entrance transit 1,684, Town Portal tiles 1,064, other route differences 386, spellbook transfers 210,
+unsupported dialogs 175, transit onto other objects 144, zero-movement teleport replies 117, exits onto the own tile
+78, own-tile moves with nothing to visit 68, map-shipyard boats 68, 2 stack swaps not accepted (to inspect).
+These counts still include the route labels that read later inputs (see the correction at 21:50).
+
+## 2026-12-17 — Registered: r20 and n3 (written at 22:07)
+
+Build with the past-only route verdicts and the zero-movement teleport step (both described above). r20 on
+7002-7006 against r19; n3 on 7101-7105 against n2 (7103 against n1); per-replay limit 3,000 s. Expected: route
+labels may move from exact to non-exact where only the later inputs justified them; the zero-movement replies
+should become exact. Acceptance as before (verified to the end, equal terminals, 0 unexpected altered copies).
+Changes from exact to non-exact are reported as consequences of the stricter rule, not hidden.
+
+## 2026-12-17 — Result: r20 on 7002-7006 (22:06-22:22)
+
+Build of the 22:07 registration; base r19. All five verified to the recorded end with equal terminals; 0
+regressions; altered copies not as expected 0 of 196,972. Strict exact 367,898 -> 368,760 of 375,115 (98.31%). By
+seat: 7002 blue 21,206 of 21,370, red 19,820 of 20,082; 7003 blue 14,947 of 15,038, red 19,812 of 19,972; 7004
+blue 37,684 of 38,699, red 26,061 of 26,515; 7005 blue 36,435 of 36,661, red 46,730 of 48,744; 7006 blue 60,051 of
+60,703, red 86,014 of 87,331. Newly exact: 203 zero-movement teleport replies (the path's next node), 318 + 47 + 10
+route continuations, 161 + 115 + 8 run starts. No label exact in r19 lost that status under the past-only rule: the
+candidate set (every destination reachable today whose route begins with the recorded step) contains every route
+the later inputs had confirmed. Remaining: teleport-entrance transit 2,167, transit without object 1,778, Town
+Portal tiles 843, no known route without object 832, spellbook transfers 192, other route differences 179 + 19 + 2,
+own-tile moves with nothing to visit 87, unsupported dialogs 79, map-shipyard boats 64, exits onto the own tile 56,
+no route to another object 37, Town Portal without its panel 20. Equivalent forms, counted apart: teleport_entry
+2,167, transit_flag_without_effect 1,776, town_selection 724, target_ignored 119; strict plus these 373,546.
+*Limitation found in an audit of this rule (22:15).* A continuation is exact when some route of the candidates
+continues with it, so a run whose steps are each consistent with some route can be a prefix that no single move_to
+issues: with every candidate continuing past the run's last step, the interface would have walked on. The r20
+count therefore mixes fixed-destination decisions with possible prefixes; the segment accounting below separates
+them. Rejected commands stay in every total (for example the two stack swaps of 7104 that the server refused,
+labelled not_accepted).
+
+## 2026-12-17 — Registered: segment accounting, zero-movement guard, remote shipyards; r21 and n4 (22:35)
+
+*Segment accounting (checker, diagnostic and reported apart).* Each run of route steps gets a segment number. The
+run closes at the player's next labelled input that does not continue it, and that input's label carries
+closed_segment {segment, steps, end, complete, boundary_inside}. end is route_end when some candidate's route ends
+exactly with the run's last step (one fixed destination issues the whole run); interaction when the closing input
+answers a dialog or a battle, which stops the interface's walk; prefix_only otherwise. A run still open when the
+replay ends is unresolved. boundary_inside marks runs in which some step followed a step where a candidate route
+already ended: the run is then at least two decisions, which the per-step rule accepts but which the segment
+reports. compare_records.py reports, beside the strict count, the strict labels outside prefix-only and unresolved
+runs, and the route-run steps by closure; nothing is removed from the totals.
+*Zero-movement guard.* Checked without training: the contract offered move_to for a spent hero on a teleport, but
+the guard's movable set required movement > 0 (guard.py, native.cpp), so the guarded policy could never choose it.
+Now a hero on the map with no movement that stands on a teleport entrance (object IDs 43, 45, 103, 111) is
+movable, never restless, and may be sent only to the visible teleport objects of the level (with the one-way exit,
+44), as the native visit-then-answer does. Tests: a new hand-made case holds both guards to this rule; full suite
+384 passed, 11 skipped.
+*Remote shipyards.* Native click (AdventureMapInterface): with a hero selected that has no path to a non-enemy
+shipyard (turns == 255) the click opens that shipyard's window. Interface (native-commands-v1): a hero window
+control "shipyards" opens a panel with one build_boat per own map shipyard that can build, that the hero has no
+known route to and the player can pay; each choice names its shipyard (destination). Build closes the panel to its
+parent. Checker: a map-shipyard build is exact also when the shipyard is the player's, can build, is affordable and
+some own hero on the map has no known route to it (source remote_shipyard). Allied shipyards, which the native
+click also opens, are not offered (limitation). Panel and action IDs are appended; existing IDs are unchanged.
+r21 on 7002-7006 against r20, n4 on 7101-7105 against n3, same limits, after n3 ends (no relink while it runs).
+Acceptance as before; any exact -> non-exact change is reported.
+
+## 2026-12-17 — Result: n3 on fresh games 7101-7105 (22:22-22:55), reported apart from 7002-7006
+
+Build of the 22:07 registration (past-only route verdicts, zero-movement teleport step); bases n2 (7101, 7102,
+7104, 7105) and n1 (7103). All five verified to the recorded end with equal terminals; 0 regressions; altered copies
+not as expected 0 of 287,797 on the first four and 0 of 88,006 on 7103. 7103 took
+1,951 s, within the new 3,000 s limit. Strict exact: 7101, 7102, 7104, 7105 together 416,778 -> 419,368 of 430,047
+(97.52%); 7103 144,385 -> 146,319 of 152,079 (96.21%); all five 565,687 of 582,126 (97.18%). By seat: 7101 blue
+28,630 of 29,547, red 29,377 of 29,609; 7102 blue 84,165 of 87,607, red 62,097 of 62,447; 7103 blue 74,252 of
+78,623, red 72,067 of 73,456; 7104 blue 37,609 of 38,947, red 27,141 of 27,520; 7105 blue 81,780 of 84,783, red
+68,569 of 69,587. Newly exact on the first four: 1,348 + 142 + 20 route continuations, 602 + 341 + 20 run starts,
+117 zero-movement teleport replies; on 7103 also 255 teleport exits on the other level (n1 predates the level
+switch). Equivalent forms on the first four, counted apart: transit_flag_without_effect 5,252, teleport_entry 1,554,
+town_selection 702, target_ignored 362. The 2 stack swaps of 7104 remain not_accepted (server-refused commands, in
+the totals). Like r20, these strict counts include possible prefixes; see the segment accounting of r21/n4.
+
+## 2026-12-17 — Audit: spellbook transfers and the equivalent-form total (22:40-22:55)
+
+*Spellbook transfers (192 in 7002-7006: blue 118, red 74).* All are Nullkiller2 ExchangeArtifacts packs taking the
+spellbook from its slot inside a shown own-hero exchange. Native controls: the artifact windows never pick a
+spellbook up (CWindowWithArtifacts::checkSpecialArts opens it), and the exchange window's bulk buttons send
+BulkMoveArtifacts, whose worn-artifact loop skips unmovable slots (ArtifactUtils::isArtRemovable). No native control
+issues these packs, so they stay strict non-exact whatever the server does. Server: CGameHandler::moveArtifact has
+no spellbook rule of its own (only slot, lock, catapult, backpack and swap checks), so it may accept them. The
+records carry no acceptance, so r21 adds diagnostics to these labels: server_accepts (the server's checks
+evaluated before the pack applies), destination_slot, destination_occupied, same_holder.
+*Equivalent total.* 4,786 = 2,167 teleport_entry + 1,776 transit_flag_without_effect + 724 town_selection + 119
+target_ignored. The sum 2,167 + 1,778 + 843 = 4,788 counts all 1,778 transit steps without object; two of them
+(7005 seq 44643 and 46601, player 0, single flying steps whose transit flag changes the effect) have no equivalent
+form and remain strict non-exact without one.
+*r21/n4 reporting (registered).* Beside the strict count: a conservative executable count whose numerator drops
+steps of prefix-only and unresolved runs (denominator unchanged), the strict exact labels by role (independent
+decisions; route starts by run closure; automatic actions: route continuations, forced or random teleport replies,
+visits completing a teleport entry), closed runs by end (route_end, interaction = verified interruption by a dialog
+or battle, prefix_only), and the strict non-exact labels by category as decision-time limitations.
+
+## 2026-12-17 — Result: r21 on 7002-7006 (22:55-23:11), with segment accounting and bounds
+
+Build of the 22:35 registration plus the spellbook acceptance diagnostics (22:40); base r20. All five verified to
+the recorded end with equal terminals; 0 regressions; altered copies not as expected 0 of 196,972. The bound and
+refusal report was added to compare_records.py after the run's own summary; its numbers come from rerunning the
+comparison on the same r21 records (private: fix0052-batch-20261217/r21-full.txt).
+*Strict.* 368,760 -> 368,769 of 375,115 (98.31%); the 9 new are map-shipyard boats exact as remote shipyard clicks.
+*Conservative executable.* 366,730 (97.76%): the strict count less 2,039 exact steps of runs that closed as
+prefix_only (no unresolved runs). Closed runs: route_end 785, route_end with several decisions inside 780,
+prefix_only 858, prefix_only with several decisions inside 54. No run was closed by an interaction, so this set
+shows no verified interruption of a route by a dialog or battle at the run's end.
+*By role (strict exact).* Automatic actions: route continuations 1,698 (in runs with one destination) and 2,676 (in
+runs holding several decisions; which of their steps begin a new decision is not decidable from the steps alone),
+teleport replies with one exit 1,473 and random exits 42, visits completing a teleport entry 2,167. Route starts
+785 + 780. Excluded from the conservative numerator 2,039. All other exact labels are independent decisions
+(single-step moves 290,996, swaps 15,874, recruits 13,328, dialogs 5,922 and the rest).
+*Proven impossible natively (3,173), giving the strict upper bound 371,942 (99.15%).* Transit onto a teleport
+entrance by a hero neither flying nor on water 2,138 (the native client sets transit only for air and water path
+nodes); Town Portal with a tile 843 (the spellbook casts without one); spellbook transfers 192 (never picked up
+natively). The rest of the 6,346 strict non-exact labels are decision-time limitations not proven impossible
+(route differences, flying transit, unknown routes, unsupported dialogs, 55 map-shipyard boats, exits onto the own
+tile, 20 Town Portal casts without the panel).
+*Server refusals.* None in 7002-7006. The server's checks, evaluated before each pack applies, accept all 192
+spellbook transfers: they are server-legal commands with no native control.
+
+## 2026-12-17 — Audit: the blue/red gap on 7101-7105 (n3), seat-specific handling (23:00-23:15)
+
+Question: is blue's lower exact rate (94.44-96.90% against red's 98.11-99.44%) a seat-specific error? Non-exact
+rates: red 3,368 of 262,619 (1.28%), blue 13,071 of 319,507 (4.09%). Ground moves are alike (red 0.36%, blue
+0.42% of moves); the difference is flying steps (red 0.80% + 0.08%, blue 3.56% + 0.42% of moves) and Town Portal
+tiles (red 333, blue 1,659). By 60-day bucket both seats' rates rise with the flying steps; from day 240 red is
+losing (red lost all five games) and blue's late game dominates: from day 360 red 0.56%, blue 6.60%, with 5,208 of
+blue's 6,520 misses flying. Code audit: AI visibility is the same for both seats (cheats_allowed=0, open_map=0,
+use_object_graph=0, 97 initial tiles each); labels use the recording player's own callback; seat numbers appear
+only in range checks (ExplorerRL.cpp, Notice.cpp); ownership is mapped relative to the player; no view symmetry
+was set in these validations and the checker compares engine packs in true coordinates. Conclusion: exposure
+(blue wins and flies and casts Town Portal more), not a demonstrated seat defect; no fix was made.
+
+## 2026-12-17 — Result: n4 on fresh games 7101-7105 (23:11-23:42), reported apart from 7002-7006
+
+Same build as r21; base n3. All five verified to the recorded end with equal terminals; 0 regressions; altered
+copies not as expected 0 of 375,803. Strict exact 565,687 -> 565,696 of 582,126 (97.18%): 9 map-shipyard boats
+exact as remote shipyard clicks. By seat: 7101 blue 28,630 of 29,547, red 29,377 of 29,609; 7102 blue 84,165 of
+87,607, red 62,097 of 62,447; 7103 blue 74,252 of 78,623, red 72,067 of 73,456; 7104 blue 37,611 of 38,947, red
+27,147 of 27,520; 7105 blue 81,781 of 84,783, red 68,569 of 69,587.
+*Conservative executable.* 554,331 (95.23%): the strict count less 11,365 exact steps of prefix-only runs (no
+unresolved runs). Closed runs: route_end 3,767, route_end with several decisions inside 3,803, prefix_only 4,467,
+prefix_only with several decisions inside 248; no run closed by an interaction. Prefix-only runs are about five
+times more frequent per label here than in 7002-7006 (11,365 against 2,039 steps).
+*By role.* Automatic: route continuations 7,820 + 13,450, teleport replies 1,345 + 47, visits completing a teleport
+entry 1,759; route starts 3,767 + 3,803.
+*Proven impossible natively 3,874; strict upper bound 578,252 (99.33%).* Town Portal with a tile 1,992, land
+transit onto a teleport entrance 1,624, spellbook transfers 256 (all accepted by the server's checks), stack swaps
+refused by the server 2 (7104; server refusals, kept in the totals).
+*Decision-time limitations (not proven impossible), largest:* flying and other transit steps without object
+9,117, unknown routes 2,359 + 57, route differences 410 + 34 + 1, unsupported dialogs 194, own-tile moves with
+nothing to visit 100, exits onto the own tile 78, map-shipyard boats 59, transit onto other objects 9, one
+dismissal whose eligibility the checker cannot judge, one Town Portal without its panel. Equivalent forms, counted
+apart: 12,862; strict plus these 578,558.
+*Open question for the prefix-only runs.* The native client can stop a moving hero (a click during movement aborts
+after the current step), which would make a route that stops early a native sequence, but only with a stop decision
+between steps that the interface does not have. Not implemented: it changes the decision structure and is left for
+the user's decision.
+*Precision (23:50).* HeroMovementController::onMoveHeroApplied: any input during movement sets stoppingMovement,
+and the walk ends after a step only where canHeroStopAtNode allows it (so not in the air over a blocked tile); a
+dialog also aborts it (CPlayerInterface requestMovementAbort). A stop decision would have to respect that rule.

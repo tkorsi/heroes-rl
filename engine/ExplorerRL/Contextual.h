@@ -195,6 +195,7 @@ struct CaptureSignature
 	uint64_t generation = 0; ///< packs applied that can change the game state
 	int day = 0;
 	std::string context, subject, panel, selection, selectedUpgradeRef, capabilityRef;
+	bool otherLevel = false; ///< ContextualState::otherLevel
 	/// Of the routing tables, which only grow: equal sizes of one table are equal tables. The tavern's and the
 	/// upgrades' handles are among them; their maps are not copied into every signature.
 	std::vector<size_t> sizes;
@@ -248,6 +249,9 @@ struct ContextualState
 	std::string lastBaseText;
 	int lastDay = 0;
 	std::string context = "map";
+	/// native-commands-v1, map context: the level switch shows each hero's other level (move_to names its tiles).
+	/// Every context change clears it.
+	bool otherLevel = false;
 	std::string subject;
 	std::string panel; ///< empty outside the opt-in v3 town context
 	std::string selection;

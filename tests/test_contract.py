@@ -127,3 +127,163 @@ def test_after_a_level_up_only_the_interrupted_visits_garrison_window_may_open(e
     history, _ = _level_up_answered("move_to")
     with pytest.raises(ValueError, match="Exchange encounter must bind the current native action"):
         history.emit("event", event=event)
+
+
+def _yes_no(ref):
+    return (c.DialogChoice(f"{ref}-accept", "accept"), c.DialogChoice(f"{ref}-decline", "decline"))
+
+
+def test_native_command_dialog_families_take_only_their_displayed_text():
+    """native-commands-v1 families: a dwelling's prompt binds its displayed name and creatures; the others show
+    their template alone; the Colosseum shows its two +2 bonuses as a component choice."""
+    name = c.NoticeToken("replace_text", text_id="mapObject.hota.cove.creatureGeneratorCommon.waterfall.name")
+    creatures = c.NoticeToken("replace_text", text_id="creatures.hota.cove.nymph.name.plural")
+    prompt = c.NoticeToken("append_text", text_id="core.advevent.35")
+    c.DialogPanel("dialog-1", "dwelling_recruit", (prompt, name, creatures), (), False, True, _yes_no("dialog-1"))
+    for family, index in (("pandora_box", 14), ("war_machine_factory", 157)):
+        c.DialogPanel("dialog-2", family, (c.NoticeToken("append_text", text_id=f"core.advevent.{index}"),), (),
+                      False, True, _yes_no("dialog-2"))
+    colosseum = c.NoticeToken("append_text",
+                              text_id="mapObject.hota.mapobjects.colosseumOfTheMagi.colosseumOfTheMagi.onSelect")
+    bonuses = (c.DialogComponent("primary_skill", amount=2, skill="spellpower"),
+               c.DialogComponent("primary_skill", amount=2, skill="knowledge"))
+    c.DialogPanel("dialog-3", "colosseum", (colosseum,), bonuses, True, True,
+                  (c.DialogChoice("dialog-3-0", "select_component", 0), c.DialogChoice("dialog-3-1", "select_component", 1),
+                   c.DialogChoice("dialog-3-cancel", "cancel")))
+    with pytest.raises(ValueError):  # singular creature names are not what the prompt shows
+        c.DialogPanel("dialog-4", "dwelling_recruit",
+                      (prompt, name, c.NoticeToken("replace_text", text_id="creatures.hota.cove.nymph.name.singular")),
+                      (), False, True, _yes_no("dialog-4"))
+    with pytest.raises(ValueError):  # a prompt with any other template
+        c.DialogPanel("dialog-5", "dwelling_recruit", (c.NoticeToken("append_text", text_id="core.advevent.14"),
+                                                       name, creatures), (), False, True, _yes_no("dialog-5"))
+    with pytest.raises(ValueError):  # the Colosseum's bonuses are spellpower and knowledge +2
+        c.DialogPanel("dialog-6", "colosseum", (colosseum,), tuple(reversed(bonuses)), True, True,
+                      (c.DialogChoice("dialog-6-0", "select_component", 0),
+                       c.DialogChoice("dialog-6-1", "select_component", 1), c.DialogChoice("dialog-6-cancel", "cancel")))
+    with pytest.raises(ValueError):  # Pandora's box shows no reward
+        c.DialogPanel("dialog-7", "pandora_box", (c.NoticeToken("append_text", text_id="core.advevent.14"),),
+                      (c.DialogComponent("experience", amount=500),), False, True, _yes_no("dialog-7"))
+
+
+def test_guarded_dwelling_and_arena_choice_show_only_their_displayed_parts():
+    name = c.NoticeToken("replace_text", text_id="mapObject.core.creatureGeneratorCommon.unicornGlade.name")
+    guarded = (c.NoticeToken("append_text", text_id="core.genrltxt.421"), name,
+               c.NoticeToken("replace_text", text_id="core.arraytxt.179"),
+               c.NoticeToken("replace_text", text_id="creatures.core.unicorn.name.plural"))
+    c.DialogPanel("dialog-1", "dwelling_guarded", guarded, (), False, True, _yes_no("dialog-1"))
+    with pytest.raises(ValueError):  # 180 is no quantity word (173 + 3 x band)
+        c.DialogPanel("dialog-2", "dwelling_guarded", guarded[:2] + (
+            c.NoticeToken("replace_text", text_id="core.arraytxt.180"),) + guarded[3:], (), False, True, _yes_no("dialog-2"))
+    arena = c.NoticeToken("append_text", text_id="mapObject.core.arena.arena.onSelect")
+    bonuses = (c.DialogComponent("primary_skill", amount=2, skill="attack"),
+               c.DialogComponent("primary_skill", amount=2, skill="defence"))
+    choices = (c.DialogChoice("dialog-3-0", "select_component", 0), c.DialogChoice("dialog-3-1", "select_component", 1),
+               c.DialogChoice("dialog-3-cancel", "cancel"))
+    c.DialogPanel("dialog-3", "arena_choice", (arena,), bonuses, True, True, choices)
+    with pytest.raises(ValueError):  # the rewardable arena offers a cancel
+        c.DialogPanel("dialog-4", "arena_choice", (arena,), bonuses, True, False, choices[:2])
+
+
+def test_a_creature_bank_shows_its_prompt_name_and_counted_guards_only():
+    """native-commands-v1: a bank's prompt with its displayed name and the guards its window prints with counts; the
+    creature definition travels only on creature components, and old payloads without it still decode."""
+    prompt = c.NoticeToken("append_text", text_id="core.advevent.32")
+    name = c.NoticeToken("replace_text", text_id="mapObject.core.creatureBank.dragonflyHive.name")
+    guards = (c.DialogComponent("creature", amount=30, content_id="core:dragonFly"),)
+    c.DialogPanel("dialog-1", "creature_bank", (prompt, name), guards, False, True, _yes_no("dialog-1"))
+    hota = c.NoticeToken("append_text", text_id="mapObject.hota.mapobjects.creatureBank.churchyard.onGuarded")
+    crypt = c.NoticeToken("replace_text", text_id="object.core.crypt.name")
+    c.DialogPanel("dialog-2", "creature_bank", (hota, crypt), (), False, True, _yes_no("dialog-2"))
+    with pytest.raises(ValueError):  # a reward that is not a guard
+        c.DialogPanel("dialog-3", "creature_bank", (prompt, name), (c.DialogComponent("experience", amount=500),),
+                      False, True, _yes_no("dialog-3"))
+    with pytest.raises(ValueError):  # any other prompt
+        c.DialogPanel("dialog-4", "creature_bank", (c.NoticeToken("append_text", text_id="core.advevent.14"), name),
+                      guards, False, True, _yes_no("dialog-4"))
+    with pytest.raises(ValueError):  # a creature needs its static definition
+        c.DialogComponent("creature", amount=3)
+    with pytest.raises(ValueError):  # only creatures carry one
+        c.DialogComponent("experience", amount=3, content_id="core:imp")
+    old = {"kind": "experience", "resource": None, "amount": 500, "skill": None}
+    assert c._dialog_component_record(old) == old
+    with pytest.raises(ValueError):
+        c._dialog_component_record({"kind": "experience", "amount": 500})
+
+
+def test_the_tree_of_knowledge_shows_one_level_and_its_exact_price():
+    name = c.NoticeToken("replace_text", text_id="object.core.treeOfKnowledge.name")
+    level = c.DialogComponent("level", amount=1)
+    for index, price in ((148, ()), (149, (c.DialogComponent("resource_cost", "gold", 2000),)),
+                         (151, (c.DialogComponent("resource_cost", "gems", 10),))):
+        prompt = c.NoticeToken("append_text", text_id=f"core.advevent.{index}")
+        c.DialogPanel("dialog-1", "tree_of_knowledge", (prompt, name), (level,) + price, False, True, _yes_no("dialog-1"))
+    with pytest.raises(ValueError):  # the gold price belongs to template 149
+        c.DialogPanel("dialog-2", "tree_of_knowledge", (c.NoticeToken("append_text", text_id="core.advevent.151"), name),
+                      (level, c.DialogComponent("resource_cost", "gold", 2000)), False, True, _yes_no("dialog-2"))
+    with pytest.raises(ValueError):
+        c.DialogComponent("level", amount=2)
+
+
+def _two_level_map(level_switch):
+    tiles = tuple(c.Tile((x, y, z), 0, 0, False, False) for z in range(2) for y in range(2) for x in range(2))
+    hero = c.Hero("hero-1", (0, 0, 0), 1000, in_garrison=False)
+    return c.Observation((2, 2, 2), tiles, (), (0,) * 7, (hero,), (), level_switch=level_switch)
+
+
+def test_the_level_switch_shows_each_heros_other_level_and_is_written_only_where_shown():
+    schema = EXPANDED.action_schema
+    plain = c.Offers.from_observation(_two_level_map(None), schema=schema)
+    assert plain.level_switch is None and not plain.permits(c.Action("switch_level", schema=schema))
+    own = c.Offers.from_observation(_two_level_map(False), schema=schema)
+    assert own.level_switch is True and own.context == c.Context()
+    assert own.permits(c.Action("switch_level", schema=schema))
+    other = c.Offers.from_observation(_two_level_map(True), schema=schema)
+    assert other.context == c.Context(other_level=True) and other.permits(c.Action("move_to", "hero-1", 1, 1, schema=schema))
+    assert "other_level" not in c._wire(c.Context()) and c._wire(c.Context(other_level=True))["other_level"] is True
+    assert "level_switch" not in c._wire(_two_level_map(None))
+    with pytest.raises(ValueError):
+        c.Context(other_level=False)
+    with pytest.raises(ValueError):
+        c.Context("hero", "hero-1", other_level=True)
+    with pytest.raises(ValueError):  # one level: no switch
+        c.Observation((2, 2, 1), (), (), (0,) * 7, (), (), level_switch=False)
+    with pytest.raises(ValueError):  # the switch takes no subject
+        c.Action("switch_level", "hero-1", schema=schema)
+
+
+def test_a_town_shipyard_offers_one_priced_boat():
+    choice = c.CapabilityChoice("capability-1", "build_boat", "town-1", *([None] * 14), (10, 0, 0, 0, 0, 0, 1000))
+    panel = c.CapabilityPanel("capability-0", "shipyard", c.Context("town", "town-1", "overview"), False, None, None, (),
+                              (choice,))
+    assert panel.choices == (choice,)
+    with pytest.raises(ValueError):  # a boat shows its price
+        c.CapabilityChoice("capability-1", "build_boat", "town-1", *([None] * 15))
+    with pytest.raises(ValueError):  # a shipyard sells nothing else
+        c.CapabilityPanel("capability-0", "shipyard", c.Context("town", "town-1", "overview"), False, None, None, (),
+                          (c.CapabilityChoice("capability-1", "buy_artifact", "town-1", None, 4, *([None] * 12),
+                                              (0, 0, 0, 0, 0, 0, 500)),))
+
+
+def test_a_heros_remote_shipyards_name_the_shipyard_of_each_boat():
+    price = (10, 0, 0, 0, 0, 0, 1000)
+    remote = c.CapabilityChoice("capability-1", "build_boat", "hero-1", "object-7", *([None] * 13), price)
+    panel = c.CapabilityPanel("capability-0", "shipyards", c.Context("hero", "hero-1"), False, None, None, (),
+                              (remote,))
+    assert panel.choices[0].destination == "object-7"
+    town = c.CapabilityChoice("capability-1", "build_boat", "hero-1", *([None] * 14), price)
+    with pytest.raises(ValueError):  # each remote boat names its shipyard
+        c.CapabilityPanel("capability-0", "shipyards", c.Context("hero", "hero-1"), False, None, None, (), (town,))
+    with pytest.raises(ValueError):  # a shipyard's own window builds there and names none
+        c.CapabilityPanel("capability-0", "shipyard", c.Context("town", "town-1", "overview"), False, None, None, (), (remote,))
+
+
+def test_a_map_shipyards_window_is_delivered_by_its_visit_and_may_be_closed():
+    assert c.Context("capability", "hero-1", "shipyard", "capability-0").selection == "capability-0"
+    choice = c.CapabilityChoice("capability-1", "build_boat", "hero-1", *([None] * 14), (10, 0, 0, 0, 0, 0, 1000))
+    panel = c.CapabilityPanel("capability-0", "shipyard", c.Context(), False, None, None, (), (choice,))
+    event = c.VisibleEvent("capability_requested", subject="hero-1", capability=panel)
+    assert event.capability.kind == "shipyard"
+    with pytest.raises(ValueError):  # other windows remain mandatory queries or spell windows only
+        c.VisibleEvent("capability_requested", subject="hero-1",
+                capability=c.CapabilityPanel("capability-0", "purchases", c.Context(), False, None, None, (), ()))

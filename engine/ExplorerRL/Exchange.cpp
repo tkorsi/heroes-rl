@@ -79,6 +79,7 @@ void ExplorerRL::installOwnHeroExchange()
 	}
 	exchange.installed = true;
 	contextState.context = "exchange";
+	contextState.otherLevel = false; // a context change shows each hero's own level
 	contextState.subject = contextState.handle(exchange.first);
 	contextState.selection = contextState.handle(exchange.second);
 	contextState.panel.clear();
@@ -123,6 +124,7 @@ bool ExplorerRL::executeExchangeClose(const JsonNode & action, int64_t decision)
 		// Closing hides both army panels before the query reply resumes any
 		// parent movement callbacks. The query itself is answered explicitly.
 		contextState.context = "map";
+		contextState.otherLevel = false; // a context change shows each hero's own level
 		contextState.subject.clear();
 		contextState.panel.clear();
 		contextState.selection.clear();

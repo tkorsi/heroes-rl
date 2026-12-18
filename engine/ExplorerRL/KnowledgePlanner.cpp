@@ -3,6 +3,7 @@
 #include "VisibleWorld.h"
 
 #include "../../lib/CPlayerState.h"
+#include "../../lib/IGameSettings.h"
 #include "../../lib/callback/CCallback.h"
 #include "../../lib/mapObjects/CGHeroInstance.h"
 #include "../../lib/mapObjects/ObjectTemplate.h"
@@ -55,8 +56,8 @@ uint8_t visitDirections(const CGObjectInstance & object)
 class KnowledgeMap final : public IGameInfoCallback
 {
 public:
-	KnowledgeMap(const CCallback & player, PlayerColor color, bool check)
-		: player(player), color(color), sight(player, check), size(player.getMapSize()), grid(size.x, size.y, size.z), tiles(size),
+	KnowledgeMap(const CCallback & player, PlayerColor color, bool check, bool teleports = false)
+		: player(player), color(color), teleports(teleports), sight(player, check), size(player.getMapSize()), grid(size.x, size.y, size.z), tiles(size),
 		guards(size)
 	{
 		// Rock is impassable land: an unknown tile is never a neighbour, never
@@ -217,14 +218,45 @@ public:
 	}
 
 	void getAllTiles(FowTilesType &, std::optional<PlayerColor>, int, const std::function<bool(const TerrainTile *)> &) const override { outsideKnowledge("getAllTiles"); }
-	std::vector<ObjectInstanceID> getVisibleTeleportObjects(std::vector<ObjectInstanceID>, PlayerColor) const override { outsideKnowledge("getVisibleTeleportObjects"); }
-	std::vector<ObjectInstanceID> getTeleportChannelEntrances(TeleportChannelID, PlayerColor) const override { outsideKnowledge("getTeleportChannelEntrances"); }
-	// Teleports are outside the travel modes: no channel has exits or passes.
-	std::vector<ObjectInstanceID> getTeleportChannelExits(TeleportChannelID, PlayerColor) const override { return {}; }
-	bool isTeleportChannelImpassable(TeleportChannelID, PlayerColor) const override { outsideKnowledge("isTeleportChannelImpassable"); }
-	bool isTeleportChannelBidirectional(TeleportChannelID, PlayerColor) const override { return false; }
-	bool isTeleportChannelUnidirectional(TeleportChannelID, PlayerColor) const override { return false; }
-	bool isTeleportEntrancePassable(const CGTeleport *, PlayerColor) const override { return false; }
+	// Without teleports they are outside the travel modes: no channel has exits or passes. With them (native
+	// commands) the player's own callback answers, which lists only the channel's objects the player sees
+	// (CGameInfoCallback::getVisibleTeleportObjects), as the native client's pathfinder asks it.
+	std::vector<ObjectInstanceID> getVisibleTeleportObjects(std::vector<ObjectInstanceID> ids, PlayerColor other) const override
+	{
+		if(!teleports || other != color) outsideKnowledge("getVisibleTeleportObjects");
+		return player.getVisibleTeleportObjects(ids, color);
+	}
+	std::vector<ObjectInstanceID> getTeleportChannelEntrances(TeleportChannelID channel, PlayerColor other) const override
+	{
+		if(!teleports || other != color) outsideKnowledge("getTeleportChannelEntrances");
+		return player.getTeleportChannelEntrances(channel, color);
+	}
+	std::vector<ObjectInstanceID> getTeleportChannelExits(TeleportChannelID channel, PlayerColor other) const override
+	{
+		if(!teleports) return {};
+		if(other != color) outsideKnowledge("getTeleportChannelExits for another player");
+		return player.getTeleportChannelExits(channel, color);
+	}
+	bool isTeleportChannelImpassable(TeleportChannelID channel, PlayerColor other) const override
+	{
+		if(!teleports || other != color) outsideKnowledge("isTeleportChannelImpassable");
+		return player.isTeleportChannelImpassable(channel, color);
+	}
+	bool isTeleportChannelBidirectional(TeleportChannelID channel, PlayerColor other) const override
+	{
+		if(teleports && other != color) outsideKnowledge("isTeleportChannelBidirectional for another player");
+		return teleports && player.isTeleportChannelBidirectional(channel, color);
+	}
+	bool isTeleportChannelUnidirectional(TeleportChannelID channel, PlayerColor other) const override
+	{
+		if(teleports && other != color) outsideKnowledge("isTeleportChannelUnidirectional for another player");
+		return teleports && player.isTeleportChannelUnidirectional(channel, color);
+	}
+	bool isTeleportEntrancePassable(const CGTeleport * entrance, PlayerColor other) const override
+	{
+		if(teleports && other != color) outsideKnowledge("isTeleportEntrancePassable for another player");
+		return teleports && player.isTeleportEntrancePassable(entrance, color);
+	}
 #if SCRIPTING_ENABLED
 	scripting::Pool * getGlobalContextPool() const override { outsideKnowledge("getGlobalContextPool"); }
 #endif
@@ -232,6 +264,7 @@ public:
 private:
 	const CCallback & player;
 	PlayerColor color;
+	bool teleports;
 	PlayerSight sight; ///< the callback's answers about tiles and objects, read directly
 	int3 size;
 	KnowledgeGrid grid;
@@ -292,8 +325,8 @@ private:
 class KnowledgeNodeStorage final : public NodeStorage
 {
 public:
-	KnowledgeNodeStorage(CPathsInfo & paths, const CGHeroInstance * hero, const KnowledgeMap & knowledge)
-		: NodeStorage(paths, hero), knowledge(knowledge), hero(hero)
+	KnowledgeNodeStorage(CPathsInfo & paths, const CGHeroInstance * hero, const KnowledgeMap & knowledge, bool boats)
+		: NodeStorage(paths, hero), knowledge(knowledge), hero(hero), boats(boats)
 	{
 	}
 
@@ -308,6 +341,10 @@ public:
 				{
 					const int3 position(x, y, z);
 					const auto & tile = *knowledge.getTile(position, false);
+					// NodeStorage::initialize: sailing nodes on every water tile, over the same filtered tiles.
+					if(boats && tile.isWater())
+						getNode(position, EPathfindingLayer::SAIL)->update(position, EPathfindingLayer::SAIL,
+							PathfinderUtil::evaluateAccessibility<EPathfindingLayer::SAIL>(position, tile, fog, owner, knowledge));
 					if(tile.isLand())
 						getNode(position, EPathfindingLayer::LAND)->update(position, EPathfindingLayer::LAND, knowledge.landAccessibility(position));
 					if(options.useFlying && (tile.isLand() || tile.isWater()))
@@ -319,14 +356,18 @@ public:
 				}
 	}
 
-	std::vector<CGPathNode *> calculateTeleportations(const PathNodeInfo &, const PathfinderConfig *, const CPathfinderHelper *) override
+	std::vector<CGPathNode *> calculateTeleportations(const PathNodeInfo & source, const PathfinderConfig * config,
+		const CPathfinderHelper * helper) override
 	{
-		return {};
+		if(!boats)
+			return {};
+		return NodeStorage::calculateTeleportations(source, config, helper); // over the knowledge map's channels
 	}
 
 private:
 	const KnowledgeMap & knowledge;
 	const CGHeroInstance * hero;
+	bool boats;
 };
 
 /// Refuses sailing before any rule can commit it. Embark options alone do not
@@ -346,15 +387,24 @@ public:
 class KnowledgeDestinationActionRule final : public IPathfindingRule
 {
 public:
-	void process(const PathNodeInfo &, CDestinationNodeInfo & destination, const PathfinderConfig *, CPathfinderHelper * helper) const override
+	explicit KnowledgeDestinationActionRule(bool boats) : boats(boats) {}
+
+	void process(const PathNodeInfo & source, CDestinationNodeInfo & destination, const PathfinderConfig *, CPathfinderHelper * helper) const override
 	{
 		if(destination.action != EPathNodeAction::UNKNOWN)
 			return;
 		// Match DestinationActionRule: special layers transit without visits or
-		// battles, even above a visible guard. Landing follows the land rules.
-		if(destination.node->layer != EPathfindingLayer::LAND)
+		// battles, even above a visible guard. Landing follows the land rules,
+		// and with boats so does sailing, as natively; leaving a boat disembarks.
+		const auto layer = destination.node->layer;
+		if(layer != EPathfindingLayer::LAND && !(boats && layer == EPathfindingLayer::SAIL))
 		{
 			destination.action = EPathNodeAction::NORMAL;
+			return;
+		}
+		if(boats && layer == EPathfindingLayer::LAND && source.node->layer == EPathfindingLayer::SAIL)
+		{
+			destination.action = EPathNodeAction::DISEMBARK;
 			return;
 		}
 		auto action = EPathNodeAction::NORMAL;
@@ -364,7 +414,10 @@ public:
 			const bool enemy = destination.objectRelations == PlayerRelations::ENEMIES;
 			if(object->ID == Obj::BOAT)
 			{
-				destination.blocked = true; // embarking is outside the travel modes
+				if(boats)
+					destination.action = EPathNodeAction::EMBARK;
+				else
+					destination.blocked = true; // embarking is outside the base travel modes
 				return;
 			}
 			if(destination.nodeHero)
@@ -396,17 +449,26 @@ public:
 			action = EPathNodeAction::BATTLE;
 		destination.action = action;
 	}
+
+private:
+	bool boats;
 };
 
 /// One hero's native movement configuration over a knowledge map.
 class KnowledgeConfig final : public PathfinderConfig
 {
 public:
-	KnowledgeConfig(std::shared_ptr<INodeStorage> storage, const KnowledgeMap & knowledge, const CGHeroInstance * hero)
-		: PathfinderConfig(std::move(storage), knowledge, {
+	KnowledgeConfig(std::shared_ptr<INodeStorage> storage, const KnowledgeMap & knowledge, const CGHeroInstance * hero,
+		bool boats)
+		: PathfinderConfig(std::move(storage), knowledge, boats ? std::vector<std::shared_ptr<IPathfindingRule>>{
+			std::make_shared<LayerTransitionRule>(),
+			std::make_shared<KnowledgeDestinationActionRule>(true),
+			std::make_shared<MovementToDestinationRule>(),
+			std::make_shared<MovementCostRule>(),
+			std::make_shared<MovementAfterDestinationRule>()} : std::vector<std::shared_ptr<IPathfindingRule>>{
 			std::make_shared<SupportedLayerRule>(),
 			std::make_shared<LayerTransitionRule>(),
-			std::make_shared<KnowledgeDestinationActionRule>(),
+			std::make_shared<KnowledgeDestinationActionRule>(false),
 			std::make_shared<MovementToDestinationRule>(),
 			std::make_shared<MovementCostRule>(),
 			std::make_shared<MovementAfterDestinationRule>()})
@@ -416,11 +478,14 @@ public:
 		options.useFlying = turn->hasFlyingMovement();
 		options.useWaterWalking = turn->hasWaterWalking();
 		options.ignoreGuards = false;
-		options.useEmbarkAndDisembark = false;
-		options.useTeleportTwoWay = false;
-		options.useTeleportOneWay = false;
-		options.useTeleportOneWayRandom = false;
-		options.useTeleportWhirlpool = false;
+		// With native commands the client's own settings decide whether a path may use boats and which teleports
+		// (PathfinderOptions).
+		const auto & settings = knowledge.getSettings();
+		options.useEmbarkAndDisembark = boats && settings.getBoolean(EGameSettings::PATHFINDER_USE_BOAT);
+		options.useTeleportTwoWay = boats && settings.getBoolean(EGameSettings::PATHFINDER_USE_MONOLITH_TWO_WAY);
+		options.useTeleportOneWay = boats && settings.getBoolean(EGameSettings::PATHFINDER_USE_MONOLITH_ONE_WAY_UNIQUE);
+		options.useTeleportOneWayRandom = boats && settings.getBoolean(EGameSettings::PATHFINDER_USE_MONOLITH_ONE_WAY_RANDOM);
+		options.useTeleportWhirlpool = boats && settings.getBoolean(EGameSettings::PATHFINDER_USE_WHIRLPOOL);
 		options.forceUseTeleportWhirlpool = false;
 		options.useCastleGate = false;
 		options.lightweightFlyingMode = false;
@@ -448,36 +513,79 @@ private:
 };
 }
 
-RoutePlan planRoute(const CCallback & player, const CGHeroInstance & hero, const int3 & destination, bool check)
+struct RouteMap::Paths
 {
+	std::unique_ptr<CPathsInfo> info; ///< null when the hero's travel mode is outside the plan (sailing without native)
+	bool boats = false;
+};
+
+RouteMap::RouteMap(const CCallback & player, const CGHeroInstance & hero, bool check, bool native)
+	: paths(std::make_unique<Paths>())
+	, origin(hero.visitablePos())
+{
+	const bool boats = native;
+	paths->boats = boats;
 	if(!player.getPlayerID() || *player.getPlayerID() != hero.getOwner())
 		throw std::logic_error("Knowledge routing requires the owned hero's player callback");
-	RoutePlan plan;
-	if(hero.inBoat())
-		return plan; // sailing is outside the travel modes
-	const KnowledgeMap knowledge(player, hero.getOwner(), check);
-	if(!knowledge.isInTheMap(destination) || destination == hero.visitablePos())
-		throw std::logic_error("Plan only a different destination inside the map");
-	// Fresh paths, storage and configuration per plan: reused nodes keep stale costs.
-	CPathsInfo paths(knowledge.getMapSize(), &hero);
-	auto storage = std::make_shared<KnowledgeNodeStorage>(paths, &hero, knowledge);
-	auto config = std::make_shared<KnowledgeConfig>(storage, knowledge, &hero);
+	const KnowledgeMap knowledge(player, hero.getOwner(), check, native);
+	size = knowledge.getMapSize();
+	if(hero.inBoat() && !boats)
+		return; // sailing is outside the base travel modes
+	// Fresh paths, storage and configuration per map: reused nodes keep stale costs.
+	paths->info = std::make_unique<CPathsInfo>(knowledge.getMapSize(), &hero);
+	auto storage = std::make_shared<KnowledgeNodeStorage>(*paths->info, &hero, knowledge, boats);
+	auto config = std::make_shared<KnowledgeConfig>(storage, knowledge, &hero, boats);
 	CPathfinder(knowledge, config).calculatePaths();
+}
+
+RouteMap::~RouteMap() = default;
+
+std::vector<int3> RouteMap::reachableNow() const
+{
+	std::vector<int3> result;
+	if(!paths->info)
+		return result;
+	for(int z = 0; z < size.z; ++z) for(int y = 0; y < size.y; ++y) for(int x = 0; x < size.x; ++x)
+	{
+		const int3 tile(x, y, z);
+		if(tile == origin)
+			continue;
+		const auto * node = paths->info->getNode(tile);
+		if(node && node->theNodeBefore && node->reachable() && node->turns == 0)
+			result.push_back(tile);
+	}
+	return result;
+}
+
+RoutePlan RouteMap::plan(const int3 & destination) const
+{
+	const bool boats = paths->boats;
+	RoutePlan plan;
+	if(destination.x < 0 || destination.y < 0 || destination.z < 0 || destination.x >= size.x || destination.y >= size.y
+		|| destination.z >= size.z || destination == origin)
+		throw std::logic_error("Plan only a different destination inside the map");
+	if(!paths->info)
+		return plan;
+	const auto & info = *paths->info;
 	CGPath path;
-	if(!paths.getPath(path, destination))
+	if(!info.getPath(path, destination))
 		return plan;
 	for(size_t i = 0; i < path.nodes.size(); ++i)
 	{
 		const auto & node = path.nodes[i];
 		const bool origin = i + 1 == path.nodes.size();
 		const bool supported = node.action == EPathNodeAction::NORMAL || node.action == EPathNodeAction::VISIT
-			|| node.action == EPathNodeAction::BLOCKING_VISIT || node.action == EPathNodeAction::BATTLE;
+			|| node.action == EPathNodeAction::BLOCKING_VISIT || node.action == EPathNodeAction::BATTLE
+			|| (boats && (node.action == EPathNodeAction::EMBARK || node.action == EPathNodeAction::DISEMBARK
+				|| node.isTeleportAction()));
 		const bool supportedLayer = node.layer == EPathfindingLayer::LAND || node.layer == EPathfindingLayer::AIR
-			|| node.layer == EPathfindingLayer::WATER;
+			|| node.layer == EPathfindingLayer::WATER || (boats && node.layer == EPathfindingLayer::SAIL);
 		if(!supportedLayer || !(origin || supported))
 			throw std::logic_error("The knowledge planner produced an unsupported movement step");
 	}
 	plan.known = true;
+	if(path.nodes.size() >= 2 && path.nodes[path.nodes.size() - 2].isTeleportAction())
+		plan.nextTeleport = path.nodes[path.nodes.size() - 2].coord;
 	size_t landedPrefix = 0;
 	for(size_t i = path.nodes.size() - 1; i-- > 0;)
 	{
@@ -485,7 +593,7 @@ RoutePlan planRoute(const CCallback & player, const CGHeroInstance & hero, const
 		if(node.turns != 0)
 			break;
 		const bool transit = node.layer == EPathfindingLayer::AIR || node.layer == EPathfindingLayer::WATER;
-		plan.steps.push_back({node.coord, transit});
+		plan.steps.push_back({node.coord, transit, node.isTeleportAction()});
 		if(!transit)
 			landedPrefix = plan.steps.size();
 	}
@@ -495,5 +603,12 @@ RoutePlan planRoute(const CCallback & player, const CGHeroInstance & hero, const
 	plan.steps.resize(landedPrefix);
 	plan.complete = plan.steps.size() + 1 == path.nodes.size();
 	return plan;
+}
+
+RoutePlan planRoute(const CCallback & player, const CGHeroInstance & hero, const int3 & destination, bool check, bool native)
+{
+	if(destination == hero.visitablePos())
+		throw std::logic_error("Plan only a different destination inside the map");
+	return RouteMap(player, hero, check, native).plan(destination);
 }
 }

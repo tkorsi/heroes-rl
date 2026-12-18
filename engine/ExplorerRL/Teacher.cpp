@@ -152,6 +152,7 @@ JsonNode ExplorerRL::teacherRecord(const CPackForServer & request)
 			contextState.view.mirrorX = true;
 		}
 		contextState.context = "town";
+		contextState.otherLevel = false; // a context change shows each hero's own level
 		contextState.subject = contextState.handle(town.id.getNum());
 		contextState.panel = "overview";
 		contextState.selection.clear();
