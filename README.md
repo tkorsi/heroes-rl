@@ -9,11 +9,13 @@ client is reserved for a future transfer study. The research interface keeps
 player observations, actions and compact replay data independent of the UI.
 
 The first milestone is 100 verified natural completions in one hour on one
-Apple M4 Max. The active workload is two King Nullkiller2 players with
-BattleAI on fresh Ring layouts (108×108, surface only, water required).
+Apple M4 Max. The active workload is eight independent King Nullkiller2
+players with BattleAI on fresh Ring layouts (108×108, surface only, water
+required). A game needs seven eliminations and one winner in any seat.
 The optional mobile plan changes AI decisions. Report its results separately
 from default planning and from the earlier two-level mixed-template runs.
-Keep both players' decision streams for later reconstruction. Reserve the
+Record all eight players and identify the winner for a possible future
+imitation dataset. Winner identity is a selection label only. Reserve the
 standard Brave New World scenario for evaluation only. The longer-term
 target is 1,000 games per hour.
 

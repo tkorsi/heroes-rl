@@ -31660,3 +31660,50 @@ levels and with three players both rejected the invalid options. Kept a
 byte-checked private copy of the standard Brave New World scenario, header
 title verified, in evaluation-only. Its pinned identity and use restrictions
 are in the roadmap. No evaluation games or training on this scenario.
+
+## 2026-12-26 — Eight independent players (16:44 Kyiv)
+
+User changed the active workload to eight independent players with one winner.
+Stopped ring1 at 16:44:06 after ~1,058 s: 305 starts, 289 verified natural
+outcomes on different layouts (142 red wins, 147 blue wins), 16 interrupted,
+no recorded failures. The 100th completion took ~339 s. This is a partial
+two-player run only. All first three strict AI-free replay checks verified
+(11011, 11006, 11013). No training. Retain all eight perspectives, associate
+the winner with each recording, and reserve any winner-only learning for a
+separate decision after demonstration checks.
+
+Hypothesis: an eight-seat match needs all 16 zones with the 8-player links,
+eight distinct teams and a completion check independent of Red's elimination.
+Use the existing server terminals and require all eight callbacks, exactly one
+victory, all eight controllers, streams, map, resources and visibility checks.
+First generate and play 12001 with mobile planning. Check replay and observed
+throughput before accepting data. Generation time remains inside measured runs.
+
+Built vcmimapgen and vcmiclient on the bbcb3be7 tree plus the eight-seat
+adapter and 0059. Root recipe check passed. Seed 12001 (smoke.sha) has
+eight independent teams and eight mobile King players. Red lost first and
+play continued. While that independent check finishes, start a new cold
+3,600 s window (ffa1) at seed 13001 on 16 workers. No carryover. Use
+HEROES_NK2_FFA=1 and HEROES_NK2_STRATEGY=mobile with private ffa.py,
+--threads 4 --serial-ai --fast-paths 1 --compress --water normal
+--require-water --window 3600, default system allocator. The runner selects
+--players 8 and requires all eight terminal results, one winner, eight
+input streams, initial teams, resources, AI and fog. Check compressed
+recordings and deduplicate by map content. Validate a strict AI-free replay
+of the first three finishes, plus 12001 if completed. Include failures,
+rejected maps and recording time in wall time. Count no cutoffs. Preserve
+runtime and runner identities in ffa1.sha in the same private run directory.
+
+Smoke 12001 reached day 221 after 90.23 s of client wall time, 95.90 CPU
+seconds. The generated surface contained 1,896 water tiles. Red was first
+out. Tan (seat 2) won. All eight controllers and teams passed. The strict
+vcmireplay check (binary SHA-256 prefix f3b2e3c3ccb7, no prefix or tolerance)
+reproduced 32,493 inputs, 280 battle-end boundaries, seven game-end
+boundaries and all eight results in order (smoke/check-12001/report.json).
+Of those inputs 10,017 were attributed to Tan. These are raw commands,
+including delegated combat. No admission to learning. The old contextual
+learner is still two-player. The local contract and guard tests passed
+(39 tests) and prepare_vcmi.py --check matched the pinned source.
+FFA1 began at 16:48:09 Kyiv. Client d082fde5628d, generator d54e553b9fb0,
+library 3f33462c5f3e, BattleAI a0f7cf3b5e7f, Nullkiller2 78c9b6f36f55
+and private runner c9e065a3684b (SHA-256 prefixes).

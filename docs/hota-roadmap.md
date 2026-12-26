@@ -60,25 +60,35 @@ possible. Include the cost of writing required records in throughput.
 | --- | --- | --- |
 | 1 | Load the port in VCMI | Pin engine, patches, dependencies and mod versions. Verify the enabled modules in each worker profile and identify port-specific content in the running engine. Record any differences from original HotA. |
 | 2 | Validate full L support | Confirm 108×108 on each level. Check distinct surface and underground tiles with the same x and y, transitions between levels, fog of war, water, spells, artifacts, factions and map options. Verify that early experiment restrictions are inactive. |
-| 3 | Complete A on a fresh map | Verify Nullkiller controls both colors at King (difficulty 4 in this checkout). Record effective difficulty, visibility, resource bonuses, tactical controller, map identity, days, battle count, outcome and elapsed time. |
-| 4 | Verify both sides' demonstrations | Save the initial state or reproducible configuration, seeds, versions, ordered actions, controller, outcome and hashes. Replay without either AI. Pair each decision with its player's view immediately before acting, recorded directly or reconstructed deterministically. Check fog and legal choices. Quantify usable and missing labels by side, with BattleAI and other delegated actions separate. |
+| 3 | Complete A on a fresh map | Verify Nullkiller2 controls all eight players at King (difficulty 4 in this checkout). Record effective difficulty, visibility, resource bonuses, tactical controller, map identity, days, battle count, outcome and elapsed time. |
+| 4 | Verify demonstrations | Save the initial state or reproducible configuration, seeds, versions, ordered actions, controller, outcome and hashes. Replay without the AIs. Pair each decision with its player's view immediately before acting, recorded directly or reconstructed deterministically. Check fog and legal choices. Quantify usable and missing labels by player, with BattleAI and other delegated actions separate. |
 | 5 | Profile and optimize A | Separate generation, initialization, Nullkiller2 decisions, transitions, battles and recording. Compare performance on matched workloads while preserving AI strength and full game rules. |
 | 6 | Verify A | Repeat one-hour measurements on fresh maps with recording enabled. Verify results and report demonstration coverage separately. Report readiness to the user and wait for training authorization. |
-| 7 | Learn from the recorded games, deferred | Only after explicit authorization, train a new policy on validated decisions from both sides. Record the dataset, training run and checkpoint identity. Reserve unseen maps for evaluation. |
+| 7 | Learn from the recorded games, deferred | Only after explicit authorization, train a new policy on validated decisions. The first candidate subset is each game's sole winner. Record the dataset, training run and checkpoint identity. Reserve unseen maps for evaluation. |
 | 8 | Measure B, deferred | Only after step 7, verify the new checkpoint controls both sides with real inference. Check visibility, legal actions, battle ownership and a full replay before repeated hour-long measurements. Report BattleAI and other delegated actions separately. |
 
 ## Active workload and evaluation split (26 December 2026)
 
-The user switched generation to Ring only. Each game starts with two
-players, a fresh 108×108 surface layout, normal water checked on the
+The user selected eight independent players on Ring only. Each match
+starts with a fresh 108×108 surface layout, normal water checked on the
 terrain, random factions and monsters. Use the explicit template
-`--template heroes:Ring --size 108 --levels 1 --players 2 --faction random
---water normal --monsters random` with vcmimapgen. This selects the 1v1
-subgraph of VCMI's supplied Ring definition. The installed port does not
+`--template heroes:Ring --size 108 --levels 1 --players 8 --faction random
+--water normal --monsters random` with vcmimapgen. This selects the 16 zones
+and 24 links for eight players in VCMI's Ring. The installed port does not
 register Ring in its ordinary pool. No change to that pool is required.
 This is a VCMI adaptation. Original HotA generator parity is untested.
-Continue to verify both King players, BattleAI, fog, the active port,
-distinct layouts, both input streams and natural outcomes.
+Set `HEROES_NK2_FFA=1` on the headless test-map client to keep playing
+after Red loses. Verify eight distinct teams, eight King players, BattleAI,
+fog, the active port, distinct layouts, eight input streams and a natural
+result for every seat. Match the winner in the client log to the sole
+victory across **all** terminal events in the recording. An elimination
+can also produce a game-end boundary during play.
+
+Retain all commands for replay. Select the winner's validated adventure
+decisions by player ID only after replaying the complete match. Separate
+combat, automatic responses and unsupported commands. Never give the
+policy the result or hidden information. Track coverage by seat and
+faction because a favorable start can influence which player wins.
 
 **Permanent evaluation holdout.** Keep `Brave New World.h3m` (standard
 scenario, excluding Allies) only in private storage under
@@ -136,7 +146,7 @@ private traces and weights out of version control.
 
 Patch 0057 enables a separate strategy for King Nullkiller2 with
 `HEROES_NK2_STRATEGY=mobile` in an experiment profile. Unset it for default
-planning. Check both `Experiment AI strategy` lines at runtime. The mobile
+planning. Check each player's `Experiment AI strategy` line at runtime. The mobile
 plan aims to concentrate recruitment on two roaming heroes, favors exploring
 over repeated pickups and can pursue enemy towns beyond the current week.
 It searches three turns for main heroes and one for scouts, retaining the

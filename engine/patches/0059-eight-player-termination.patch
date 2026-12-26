@@ -1,0 +1,73 @@
+--- a/client/Client.h
++++ b/client/Client.h
+@@ -179,6 +179,7 @@
+ 	std::set<PlayerColor> configuredExplorerPlayers() const;
+ 	bool recordExplorerTerminal(PlayerColor player, bool won);
+ 	bool recordBuiltinNativeTerminal(PlayerColor player, bool won);
++	bool recordFreeForAllTerminal(PlayerColor player, bool won);
+ 	std::string aiNameForPlayer(const PlayerSettings & ps, bool battleAI, bool alliedToHuman) const; //empty means no AI -> human
+ 	std::string aiNameForPlayer(bool battleAI, bool alliedToHuman) const;
+ 	void installNewPlayerInterface(std::shared_ptr<CGameInterface> gameInterface, PlayerColor color, bool battlecb = false);
+--- a/client/Client.cpp
++++ b/client/Client.cpp
+@@ -422,6 +422,31 @@
+ 	explorerTerminalOutcomes.emplace(player, won);
+ 	logAi->info("Experiment player %d %s. Terminal received.", player.getNum(), won ? "won" : "lost");
+ 	return explorerTerminalsReceived.size() == expected.size();
++}
++
++bool CClient::recordFreeForAllTerminal(PlayerColor player, bool won)
++{
++	const auto & seats = gameState().getStartInfo()->playerInfos;
++	if(seats.size() != 8 || !seats.contains(player) || !builtinNativeTerminalOutcomes.emplace(player, won).second)
++		throw std::runtime_error("Unexpected or repeated free-for-all terminal");
++
++	logAi->info("Experiment FFA terminal: player=%d victory=%d", player.getNum(), won);
++	if(builtinNativeTerminalOutcomes.size() != seats.size())
++		return false;
++
++	std::optional<PlayerColor> winner;
++	for(const auto & [color, victory] : builtinNativeTerminalOutcomes)
++	{
++		if(!victory)
++			continue;
++		if(winner)
++			throw std::runtime_error("Multiple free-for-all winners");
++		winner = color;
++	}
++	if(!winner)
++		throw std::runtime_error("No free-for-all winner");
++	logAi->info("Experiment FFA winner: player=%d", winner->getNum());
++	return true;
+ }
+ 
+ bool CClient::recordBuiltinNativeTerminal(PlayerColor player, bool won)
+--- a/client/NetPacksClient.cpp
++++ b/client/NetPacksClient.cpp
+@@ -433,6 +433,8 @@
+ 	// natural terminal pack and synchronous gameOver callback have arrived.
+ 	const auto explorerPlayers = cl.configuredExplorerPlayers();
+ 	const bool selfPlay = explorerPlayers.size() > 1;
++	const char * ffa = std::getenv("HEROES_NK2_FFA");
++	const bool freeForAll = !ENGINE && explorerPlayers.empty() && ffa && std::string(ffa) == "1";
+ 	bool experimentComplete = false;
+ 	if(!settings["session"]["testmap"].isNull())
+ 	{
+@@ -440,6 +442,8 @@
+ 			experimentComplete = cl.recordBuiltinNativeTerminal(pack.player, pack.victoryLossCheckResult.victory());
+ 		else if(selfPlay && (pack.victoryLossCheckResult.victory() || pack.victoryLossCheckResult.loss()))
+ 			experimentComplete = cl.recordExplorerTerminal(pack.player, pack.victoryLossCheckResult.victory());
++		else if(freeForAll)
++			experimentComplete = cl.recordFreeForAllTerminal(pack.player, pack.victoryLossCheckResult.victory());
+ 		else if(!selfPlay)
+ 			experimentComplete = pack.player == cl.configuredExplorerPlayer().value_or(PlayerColor(0));
+ 	}
+@@ -449,6 +453,8 @@
+ 			logAi->info("Experiment built-in evaluation complete. Ending game.");
+ 		else if(selfPlay)
+ 			logAi->info("Experiment self-play complete. Ending game.");
++		else if(freeForAll)
++			logAi->info("Experiment FFA complete. Ending game.");
+ 		else if(pack.player == PlayerColor(0))
+ 			logAi->info("Red player %s. Ending game.", pack.victoryLossCheckResult.victory() ? "won" : "lost");
+ 		else

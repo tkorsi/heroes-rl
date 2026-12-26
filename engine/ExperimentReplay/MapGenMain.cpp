@@ -56,26 +56,31 @@ const CRmgTemplate * findTemplate(const std::string & name)
 	return nullptr;
 }
 
-// VCMI ships Ring outside the default template pool. Its file combines
-// all eight start slots. Ring for two players only uses the first pair
-// of start zones and their two shared treasure zones.
-std::unique_ptr<CRmgTemplate> ringDuel()
+// VCMI ships Ring outside the default pool with all player counts combined.
+// Restrict the closing edge as in HotA's Default Random Map template.
+std::unique_ptr<CRmgTemplate> ringTemplate(int players)
 {
 	const JsonNode definitions(JsonPath::builtin("config/rmg/heroes3unused/ring.json"));
 	JsonNode data = definitions["Ring"];
 	auto & zones = data["zones"].Struct();
 	auto & connections = data["connections"].Vector();
-	std::erase_if(zones, [](const auto & zone) { return std::stoi(zone.first) > 4; });
+	if(players == 2)
+		std::erase_if(zones, [](const auto & zone) { return std::stoi(zone.first) > 4; });
 	std::erase_if(connections, [&](const JsonNode & link)
 	{
-		return !zones.count(link["a"].String()) || !zones.count(link["b"].String());
+		const auto & a = link["a"].String();
+		const auto & b = link["b"].String();
+		// These five closures are exclusive to 3, 4, 5, 6 and 7 players.
+		if(players == 8 && a == "1")
+			return b == "5" || b == "6" || b == "9" || b == "10" || b == "13";
+		return !zones.count(a) || !zones.count(b);
 	});
-	if(zones.size() != 4 || connections.size() != 5)
-		throw std::runtime_error("Unexpected two-player Ring topology");
+	if(zones.size() != (players == 2 ? 4 : 16) || connections.size() != (players == 2 ? 5 : 24))
+		throw std::runtime_error("Unexpected Ring topology for " + std::to_string(players) + " players");
 
 	data["minSize"].String() = "l";
 	data["maxSize"].String() = "l";
-	data["players"].String() = "2";
+	data["players"].String() = std::to_string(players);
 	data.setModScope("vcmi");
 	auto result = std::make_unique<CRmgTemplate>();
 	JsonDeserializer reader(nullptr, data);
@@ -233,9 +238,9 @@ int main(int argc, const char * argv[])
 		std::unique_ptr<CRmgTemplate> ring;
 		if(options.count("template") && options.at("template") == "heroes:Ring")
 		{
-			if(size != 108 || levels != 1 || players != 2)
-				throw std::runtime_error("heroes:Ring requires --size 108 --levels 1 --players 2");
-			ring = ringDuel();
+			if(size != 108 || levels != 1 || (players != 2 && players != 8))
+				throw std::runtime_error("heroes:Ring requires --size 108 --levels 1 and --players 2 or 8");
+			ring = ringTemplate(players);
 		}
 		CMapGenOptions mapOptions;
 		mapOptions.setWidth(size);
@@ -251,6 +256,11 @@ int main(int argc, const char * argv[])
 			if(!chosen)
 				throw std::runtime_error("No template " + options.at("template"));
 			mapOptions.setMapTemplate(chosen);
+			if(ring && players == 8)
+			{
+				mapOptions.setTeamCount(0);
+				mapOptions.setCompOnlyTeamCount(0);
+			}
 			if(mapOptions.getWidth() != size || mapOptions.getHeight() != size || mapOptions.getLevels() != levels
 				|| mapOptions.getHumanOrCpuPlayerCount() != players || mapOptions.getCompOnlyPlayerCount() != 0)
 				throw std::runtime_error("Template " + options.at("template") + " does not allow these options");
@@ -290,6 +300,8 @@ int main(int argc, const char * argv[])
 			const_cast<CMapGenerator::Config &>(generator.getConfig()).singleThread = true;
 			auto map = generator.generate();
 			callback.setMap(map.get());
+			if(ring && players == 8 && map->howManyTeams != players)
+				throw std::runtime_error("Ring requires eight independent players");
 			CMapService().saveMap(map, options.at("out"));
 
 			JsonNode report;
@@ -314,6 +326,7 @@ int main(int argc, const char * argv[])
 					continue;
 				JsonNode player;
 				player["color"].Integer() = static_cast<si64>(index);
+				player["team_index"].Integer() = info.team.getNum();
 				player["has_main_town"].Bool() = info.hasMainTown;
 				player["main_town"] = position(info.posOfMainTown);
 				player["can_human_play"].Bool() = info.canHumanPlay;
