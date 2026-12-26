@@ -31707,3 +31707,38 @@ learner is still two-player. The local contract and guard tests passed
 FFA1 began at 16:48:09 Kyiv. Client d082fde5628d, generator d54e553b9fb0,
 library 3f33462c5f3e, BattleAI a0f7cf3b5e7f, Nullkiller2 78c9b6f36f55
 and private runner c9e065a3684b (SHA-256 prefixes).
+
+## 2026-12-26 — Elimination during EndTurn (16:53 Kyiv)
+
+Stopped ffa1 after about 294 s. Of 26 starts, ten reached verified
+natural results on unique layouts and 16 were interrupted. On 13010
+Orange ended its day 146 turn at 16:49:51.633953, with its loss logged
+648 microseconds later. Replay sequence 31239 emitted the loss. Immediately
+afterward 31240 and 31242 were rejected EndTurn requests from Orange
+while Teal played. There were over 100,000 rejections. Patch 0058 protects
+against later turn numbers but elimination can prevent a positive EndTurn
+acknowledgment. Clear the player's own turn on gameOver and check current
+turn ownership when retrying. Do not change server legality checks.
+
+Run the saved 13010 layout again with 0060. Check for progress past day
+146 and repeated EndTurn after any elimination. Timing and moves can vary.
+Separately start a fresh 16-worker 3,600 s window ffa2 at 14001 with
+the same settings as ffa1, now with a 1,200 s individual wall limit to
+bound stalled or unusually long games. Report timeouts separately and
+include their time. Timeouts can bias the completed sample towards
+shorter matches. Require a hundred different surfaces and full outcomes.
+Verify first three finishes by strict replay and audit all counted games
+for complete input/result pairs, terminal events and winner ID.
+
+The first three finishes of ffa1 (13014, 13006, 13001) passed strict
+replay with 29,294, 36,921 and 39,324 inputs. All ten completions passed
+the private recording audit (405,205 raw inputs, 119,119 from winners,
+six of the latter rejected or blocked). None count towards ffa2.
+
+Rebuilt Nullkiller2 (SHA-256 prefix 0f8475492d2b). Other hashes unchanged,
+see ffa2.sha. Recipe check passed and 39 contract/guard tests passed.
+Saved 13010 started at 16:53:27 with its own 600 s limit. The map file
+matched byte for byte. Orange remained active past day 146 this time.
+FFA2 started at 16:53:30 Kyiv with no map carried over. In the first
+122 seconds 43 of 81 losses were logged between the player's end-turn
+call and its return. No rejected EndTurn messages observed in that sample.

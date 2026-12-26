@@ -1,0 +1,21 @@
+--- a/AI/Nullkiller2/AIGateway.cpp
++++ b/AI/Nullkiller2/AIGateway.cpp
+@@ -176,6 +176,9 @@
+ 			logAi->debug("AIGateway: Player %d (%s) lost. It's me. What a disappointment! :(", player, player.toString());
+ 		}
+ 
++		// A loss during EndTurn can precede its acknowledgment. No retry
++		// is legal once this player has been eliminated.
++		status.madeTurn();
+ 		nullkiller->makingTurnInterruption.interruptThread();
+ 	}
+ }
+@@ -1337,7 +1340,7 @@
+ 	// A rejected request may be retried, but an accepted request can return
+ 	// after the other player has finished and our next turn has started.
+ 	const auto turn = status.currentTurn();
+-	while(status.stillPlaying(turn))
++	while(status.stillPlaying(turn) && cc->isPlayerMakingTurn(playerID))
+ 		cc->endTurn();
+ 
+ 	logGlobal->info("Player %d (%s) ended turn", playerID, playerID.toString());
