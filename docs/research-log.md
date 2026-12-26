@@ -31624,3 +31624,39 @@ Before mobile2, run the two saved maps for 45 s in parallel with 0058. Gate on p
 message. Both were diagnostic cutoffs, not wins. New mixed window mobile2
 started about 16:22:18 Kyiv with Nullkiller2 SHA-256 78c9b6f36f55
 (prefix), others as in mobile.sha. No carryover.
+
+## 2026-12-26 — Scope change to Ring and evaluation holdout (16:25 Kyiv)
+
+At the user's Ring-only instruction, stopped mixed mobile2 after about 163 s
+(22 starts, six verified natural games, 16 interrupted, no hourly claim).
+User selected fresh Ring layouts and separately reserved the standard Brave
+New World scenario for held-out evaluation. Check compatibility of installed
+Ring with 1v1, 108x108, surface/underground and water before generating. Keep
+the campaign and evaluation inputs disjoint.
+
+The installed HotA port has no active Ring template on either level count
+(list-1.txt, list-2.txt). The installed HotA Default Random Map.h3t Ring
+entry has size 9 (L surface), zones 1–4 and five connections for 1v1.
+VCMI ships its Ring definition under heroes3unused. It includes all eight
+possible starts regardless of player count. Enable just its two-player
+subgraph on explicit request. Keep normal water requested and verified.
+This is a VCMI adaptation, not a claim of original game generator parity.
+First try fresh Ring seed 10101, then a 16-worker 3,600 s Ring window
+from 11001 if the map is valid. Use default Nullkiller2 planning first if
+the estimated workload permits it. Keep both streams and all other checks.
+
+10101 generated a 108x108 surface map with 775 water tiles, 2,394 objects,
+two players and two main towns, including Bulwark. The first measured hour
+uses mobile because the four-map default planning diagnostic showed little
+CPU reduction. Fresh seeds from 11001, run ring1, same switches as mobile2,
+private ring.py chooses only --template heroes:Ring --levels 1 and checks
+the Ring ID, actual level, water and player count. No map reuse. Reserve
+the first three completed maps in finish order for strict replay after timing.
+
+Ring1 began near 16:26:26 Kyiv, vcmimapgen SHA-256 prefix 2d8f9bf838e2,
+other binaries unchanged from mobile2. The first 16 map reports identify
+heroes:Ring. Both mobile seats logged in all 16. Negative checks with two
+levels and with three players both rejected the invalid options. Kept a
+byte-checked private copy of the standard Brave New World scenario, header
+title verified, in evaluation-only. Its pinned identity and use restrictions
+are in the roadmap. No evaluation games or training on this scenario.

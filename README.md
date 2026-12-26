@@ -9,11 +9,13 @@ client is reserved for a future transfer study. The research interface keeps
 player observations, actions and compact replay data independent of the UI.
 
 The first milestone is 100 verified natural completions in one hour on one
-Apple M4 Max, drawing fresh maps from the entire eligible template pool.
-The longer-term target is 1,000 games per hour. Both players use King difficulty on full random L maps with
-underground and water. Preserve both players' decisions and what each
-could see before acting. Verify that these examples can be recovered
-from the records for later training.
+Apple M4 Max. The active workload is two King Nullkiller2 players with
+BattleAI on fresh Ring layouts (108×108, surface only, water required).
+The optional mobile plan changes AI decisions. Report its results separately
+from default planning and from the earlier two-level mixed-template runs.
+Keep both players' decision streams for later reconstruction. Reserve the
+standard Brave New World scenario for evaluation only. The longer-term
+target is 1,000 games per hour.
 
 Measurements and optimization of the old neural policies are paused.
 Training requires separate authorization. Only after a new policy has

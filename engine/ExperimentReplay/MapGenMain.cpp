@@ -28,6 +28,7 @@
 #include "../lib/VCMIDirs.h"
 #include "../lib/callback/EditorCallback.h"
 #include "../lib/json/JsonNode.h"
+#include "../lib/filesystem/ResourcePath.h"
 #include "../lib/logging/CBasicLogConfigurator.h"
 #include "../lib/entities/faction/CFaction.h"
 #include "../lib/mapObjects/CGTownInstance.h"
@@ -53,6 +54,37 @@ const CRmgTemplate * findTemplate(const std::string & name)
 		if(candidate->getId() == name || candidate->getName() == name)
 			return candidate;
 	return nullptr;
+}
+
+// VCMI ships Ring outside the default template pool. Its file combines
+// all eight start slots. Ring for two players only uses the first pair
+// of start zones and their two shared treasure zones.
+std::unique_ptr<CRmgTemplate> ringDuel()
+{
+	const JsonNode definitions(JsonPath::builtin("config/rmg/heroes3unused/ring.json"));
+	JsonNode data = definitions["Ring"];
+	auto & zones = data["zones"].Struct();
+	auto & connections = data["connections"].Vector();
+	std::erase_if(zones, [](const auto & zone) { return std::stoi(zone.first) > 4; });
+	std::erase_if(connections, [&](const JsonNode & link)
+	{
+		return !zones.count(link["a"].String()) || !zones.count(link["b"].String());
+	});
+	if(zones.size() != 4 || connections.size() != 5)
+		throw std::runtime_error("Unexpected two-player Ring topology");
+
+	data["minSize"].String() = "l";
+	data["maxSize"].String() = "l";
+	data["players"].String() = "2";
+	data.setModScope("vcmi");
+	auto result = std::make_unique<CRmgTemplate>();
+	JsonDeserializer reader(nullptr, data);
+	result->setId("heroes:Ring");
+	result->serializeJson(reader);
+	result->setName("Ring");
+	result->validate();
+	result->afterLoad();
+	return result;
 }
 
 EWaterContent::EWaterContent water(const std::string & value)
@@ -198,6 +230,13 @@ int main(int argc, const char * argv[])
 		if(!randomFaction && !faction)
 			throw std::runtime_error("Unknown --faction " + options.at("faction"));
 
+		std::unique_ptr<CRmgTemplate> ring;
+		if(options.count("template") && options.at("template") == "heroes:Ring")
+		{
+			if(size != 108 || levels != 1 || players != 2)
+				throw std::runtime_error("heroes:Ring requires --size 108 --levels 1 --players 2");
+			ring = ringDuel();
+		}
 		CMapGenOptions mapOptions;
 		mapOptions.setWidth(size);
 		mapOptions.setHeight(size);
@@ -208,7 +247,7 @@ int main(int argc, const char * argv[])
 		mapOptions.setMonsterStrength(monsters(options.at("monsters")));
 		if(options.count("template"))
 		{
-			const auto * chosen = findTemplate(options.at("template"));
+			const auto * chosen = ring ? ring.get() : findTemplate(options.at("template"));
 			if(!chosen)
 				throw std::runtime_error("No template " + options.at("template"));
 			mapOptions.setMapTemplate(chosen);

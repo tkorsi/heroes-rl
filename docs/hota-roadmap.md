@@ -67,7 +67,29 @@ possible. Include the cost of writing required records in throughput.
 | 7 | Learn from the recorded games, deferred | Only after explicit authorization, train a new policy on validated decisions from both sides. Record the dataset, training run and checkpoint identity. Reserve unseen maps for evaluation. |
 | 8 | Measure B, deferred | Only after step 7, verify the new checkpoint controls both sides with real inference. Check visibility, legal actions, battle ownership and a full replay before repeated hour-long measurements. Report BattleAI and other delegated actions separately. |
 
-## Match conditions
+## Active workload and evaluation split (26 December 2026)
+
+The user switched generation to Ring only. Each game starts with two
+players, a fresh 108×108 surface layout, normal water checked on the
+terrain, random factions and monsters. Use the explicit template
+`--template heroes:Ring --size 108 --levels 1 --players 2 --faction random
+--water normal --monsters random` with vcmimapgen. This selects the 1v1
+subgraph of VCMI's supplied Ring definition. The installed port does not
+register Ring in its ordinary pool. No change to that pool is required.
+This is a VCMI adaptation. Original HotA generator parity is untested.
+Continue to verify both King players, BattleAI, fog, the active port,
+distinct layouts, both input streams and natural outcomes.
+
+**Permanent evaluation holdout.** Keep `Brave New World.h3m` (standard
+scenario, excluding Allies) only in private storage under
+`vcmi-hota/evaluation-only/`. Require SHA-256
+`26cf53fc3f63def74f31136658ffb05864c31b1a09e54f49050bc8c4867dac97`.
+Exclude this scenario, its variants and derived records from demonstration
+generation, training, parameter selection and throughput measurements.
+Use it for a separate evaluation of frozen AI versions. Preserve the
+scenario's own start slots and report outcomes by seat.
+
+## Earlier mixed-map match conditions
 
 Target random maps, 1v1, L (108 by 108 on each of two levels),
 with underground, water, all factions available, artifacts, spells, full
