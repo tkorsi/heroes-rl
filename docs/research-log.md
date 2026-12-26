@@ -31842,3 +31842,116 @@ This meets the 100-game milestone for mobile on Ring in one observed
 hour. Strength vs default and repeatability remain unmeasured. The
 mixed-template 1v1 run is a different workload. No training, external
 compute or evaluation on the private holdout.
+
+## 2026-12-26 — Replay determinism and winner validation (18:01 Kyiv)
+
+User authorized the checks and publication of the fixes and findings.
+No training, checkpoint changes, paid resources or holdout games.
+Baseline 2486967c, private evidence in codex-100-20261226/replay-fix.
+Keep original captures and all earlier reports unchanged. Target strict
+reproduction of all 180 ffa2 games on a single build with matching
+packets, state digests, inputs and eight terminal results. First reproduce
+14028 and 14032 three times each on the original binary, in separate
+processes with separate profiles. Also test the native-commands-v1 label
+export on 14016 to measure runtime and inspect its output schema. Validate
+winner attribution and accepted player-visible adventure commands, keeping
+combat, automatic, refused, unresolved and incomplete evidence separate.
+No prefix, tolerated state, replaced games or selection by successful retry.
+
+Baseline binary SHA-256 f3b2e3c3ccb7: all three attempts on 14032
+stopped at applied 45305, the same type 134 mismatch. All three on
+14028 stopped at 61238 with two new order-dependent type 151 digests.
+The 14016 label pilot completed in 69.1 s. Inspect local stack initiative
+and the packet order for multi-obstacle removal with temporary local
+instrumentation, leaving all verification checks and archives intact.
+
+Trace (private trace/14028 and trace/14032) reproduced both discrepancies.
+14028 removes ten obstacles in pointer order after mass Dispel. Neither
+ascending nor descending ID order matches the legacy removal packet.
+14032 showed the Jotunn speed penalty lingering on defender 9 after a
+clone disappeared. unpropagateBonus can reuse the last version before
+detaching, leaving caches stale on the other side. Test a fresh node
+version on removal (0061) and deterministic removal ordering (0062).
+Restore the normal binary without the probe. Check player and request
+against the decoded pack and the paired applied sequence before exposing
+a command as a demonstration. Rebuild, run both failures unchanged and
+check all 180 archived recordings. Keep historical compatibility distinct
+from fresh recordings.
+
+The corrected engine matches 14032 through the final digest. On 14028
+the sorted order produces 151:b59f201b059603d3 at 61238. The recording
+has a different order. Preserve that direct failure. Run all 180 originals
+once with --demonstrations --labels, native-commands-v1, isolated profiles,
+15 workers. Longest by input count first after the two outliers. Require
+strict replay, terminal and input checks before counting winner labels.
+See fix1.sha (vcmireplay 9b76aadc7eb2, libvcmi 583efe5ad2c9), seeds and
+audit/SEED/ in the private directory. If the legacy order can be recovered,
+report that separately and do not edit or replace the original game.
+
+Legacy ordering diagnostic for 14028. V1 retains the server's packet
+checksums and rolling chain but omits the allocator's order. Enumerate
+all 10! valid ID orders of the ten simultaneous removals with VCMI's
+own encoder, changing no items or fields. Require a unique order matching
+the recorded individual packet, then separately check the entire original
+including the rolling chain and subsequent states. The diagnostic only
+reports orders. It never changes a sent packet or a verification result.
+
+Exactly one valid removal order matched out of 3,628,800 (wire/14028/out).
+Keep the order privately in legacy-14028.jsonl tied to start digest and
+outgoing packet position. Add an explicit backward-compatibility reader
+limited to ordering existing simultaneous removals. Reject substitutions,
+duplicates, wrong starts and unused entries. It does not read expected
+checksums to choose an order. Keep every normal comparison. Test the
+original with that file, negative controls for duplicate IDs and reversed
+order, and replay the full archive on the final reader. Retain the
+original capture, order-free failure, and separate compatibility reports.
+
+Compatibility binary SHA-256 9907b3f7d222 verified the untouched 14028
+through its final state in 39.25 s including all packets and eight results.
+A reversed order diverged at the original packet, and a duplicate ID was
+rejected on load. The compatibility file contains only the starting digest,
+packet position and ten IDs. No comparison bypass. Run the label export
+for 14028 with this order file in compat-labels. Test the two original
+maps in new eight-player games with the same mobile plan and recording.
+Keep these new captures outside the 180. Check them by strict plain replay
+three times each without extra metadata. Their trajectories may differ.
+
+Review found two inherited evidence gaps. Previously, matching rolling
+chains caused individual packet comparisons to be skipped. Also a JSON
+number coerced to an integer could mask a malformed sequence. Verify each
+packet and the rolling chain independently, check integer metadata and
+join labels only on decoded sender, type, request and paired sequence.
+Link the final reader separately while earlier exports are in progress.
+Test malformed copies (sequence, player, request, packet digest, rolling
+chain and order metadata), both positive cases and the full set of 180
+unchanged logs. Compare strict reports and terminal lists with each label
+pass. All earlier failures remain in the record.
+
+Final strict reader (release.sha prefix 112b1998706d) passed both
+outliers with packet and chain comparisons in 41.99 and 40.85 seconds.
+Use this reader in strict/ for a full second pass of all 180 games on
+the original logs. Only 14028 uses --legacy-removals. Five workers
+while the label pass progresses. Check all archived uncompressed inputs
+against the initial compressed recordings and prior identity manifest.
+
+Winner gate before analysis. Require both strict and labelled replay through
+all eight terminals, byte equality to the original compressed input after
+unpacking, consistent seat, type, sequence and outcome on every input and
+a reconstructed pre-action view for the winner. Use the portable expanded
+interface with native commands. Count exact adventure commands separately
+from conservative route coverage, reject refused/blocked and unseen targets.
+For a narrower candidate list set aside all ambiguous or multi-step routes,
+route continuations, teleport answers and paired visits, window closures and
+non-exact commands. Combat and technical commands are separate. Keep only
+sequence references as candidate indices, never supply outcome, diagnostics
+or future route information to a model. No complete state tensors inferred.
+Apply incrementally as both reports arrive, cross-check at completion.
+
+Local negative checks on a four-line fragment of 14016: the unchanged
+control verified through the fragment, all ten altered cases failed.
+Those cases changed sender, request, input sequence (missing/fractional),
+paired sequence, packet digest alone, chain alone, or order metadata
+(wrong start, early or unused entry). A fragment is never counted as
+a complete game. 77 tests passed in test_contract, test_guard,
+test_check_replay and test_experiment_reports, and the engine recipe
+matched. The label and final strict passes remain in progress.

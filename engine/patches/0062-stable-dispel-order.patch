@@ -1,0 +1,15 @@
+--- a/lib/spells/effects/RemoveObstacle.cpp
++++ b/lib/spells/effects/RemoveObstacle.cpp
+@@ -53,6 +53,12 @@
+ 		serializable->toInfo(pack.changes.back(), BattleChanges::EOperation::REMOVE);
+ 	}
+ 
++	// The target set is pointer-ordered. Emit simultaneous removals in
++	// the same order across processes regardless of allocation addresses.
++	std::sort(pack.changes.begin(), pack.changes.end(), [](const ObstacleChanges & left, const ObstacleChanges & right)
++	{
++		return left.id < right.id;
++	});
+ 	if(!pack.changes.empty())
+ 		server->apply(pack);
+ }

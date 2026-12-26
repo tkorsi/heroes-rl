@@ -1,0 +1,13 @@
+--- a/lib/bonuses/CBonusSystemNode.cpp
++++ b/lib/bonuses/CBonusSystemNode.cpp
+@@ -398,7 +398,9 @@
+ 				logBonus->warn("Attempt to remove bonus (type=%d, val=%d), which is not propagated to %s", static_cast<int>(b->type), b->val, nodeName());
+ 		}
+ 
+-		invalidateChildrenNodes(globalCounter);
++		// Detaching a stack can remove a battle-wide bonus before the
++		// parent changes version. Invalidate both armies with a new version.
++		nodeHasChanged();
+ 	}
+ 
+ 	TNodes lchildren;

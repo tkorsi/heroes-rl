@@ -49,6 +49,7 @@
 #include "../lib/mapObjects/CGObjectInstance.h"
 #include "../lib/mapping/CMap.h"
 #include "../lib/networkPacks/NetPacksBase.h"
+#include "../lib/networkPacks/PacksForClientBattle.h"
 #include "../lib/networkPacks/PacksForServer.h"
 #include "../lib/mapObjects/CGHeroInstance.h"
 #include "../lib/mapping/TerrainTile.h"
@@ -142,21 +143,24 @@ void expectEqual(const std::string & stage, const std::string & field, const std
 		throw Divergence(stage, field, expected, actual);
 }
 
-/// The sent-pack chain, naming the first pack that differs when it does not match.
+/// Check both the individual packet evidence and the rolling chain.
 void expectChain(const std::string & stage, const JsonNode & record, const Outgoing & outgoing)
 {
-	if(record["chain"].String() == digestHex(outgoing.chain))
-		return;
+	if(!record["sent"].isVector() || !record["chain"].isString())
+		throw std::runtime_error("Missing packet evidence at " + stage);
 	const auto & recorded = record["sent"].Vector();
 	for(size_t index = 0; index < std::max(recorded.size(), outgoing.sent.size()); ++index)
 	{
+		if(index < recorded.size() && (!recorded[index].isVector() || recorded[index].Vector().size() != 2
+			|| recorded[index][0].getType() != JsonNode::JsonType::DATA_INTEGER || !recorded[index][1].isString()))
+			throw std::runtime_error("Malformed packet evidence at " + stage);
 		const std::string expected = index < recorded.size()
 			? std::to_string(recorded[index][0].Integer()) + ":" + recorded[index][1].String() : "none";
 		const std::string actual = index < outgoing.sent.size()
 			? std::to_string(outgoing.sent[index].first) + ":" + digestHex(outgoing.sent[index].second) : "none";
 		expectEqual(stage, "sent pack " + std::to_string(index) + " (type:digest)", expected, actual);
 	}
-	throw Divergence(stage, "chain", record["chain"].String(), digestHex(outgoing.chain));
+	expectEqual(stage, "chain", record["chain"].String(), digestHex(outgoing.chain));
 }
 
 /// The names of the recorded digest parts that the replayed state does not match.
@@ -288,6 +292,7 @@ class ReplayServer final : public IGameServer
 public:
 	CGameHandler * gameHandler = nullptr;
 	Outgoing outgoing;
+	std::map<uint64_t, std::vector<uint32_t>> legacyRemovals;
 	int clientConnection = -1;
 	std::map<int, std::set<int>> connections;
 	std::set<int> hosts;
@@ -317,6 +322,27 @@ public:
 
 	void applyPack(CPackForClient & pack) override
 	{
+		// Before 0062, simultaneous removals followed allocator order. A
+		// legacy recording may supply that order, never replacement changes.
+		if(auto order = legacyRemovals.find(outgoing.count); order != legacyRemovals.end())
+		{
+			auto * removal = dynamic_cast<BattleObstaclesChanged *>(&pack);
+			if(!removal || removal->changes.size() != order->second.size())
+				throw std::runtime_error("Legacy order does not match an obstacle removal packet");
+			auto next = removal->changes.begin();
+			for(const auto id : order->second)
+			{
+				auto match = std::find_if(next, removal->changes.end(), [id](const ObstacleChanges & change)
+				{
+					return change.operation == BattleChanges::EOperation::REMOVE && change.id == id;
+				});
+				if(match == removal->changes.end())
+					throw std::runtime_error("Legacy order is not a permutation of the removed obstacles");
+				std::iter_swap(next, match);
+				++next;
+			}
+			legacyRemovals.erase(order);
+		}
 		// As CVCMIServer::applyPack: noted, sent, then applied to the server's state.
 		const auto before = outgoing.clientCount;
 		outgoing.note(pack, -1, clientConnection);
@@ -2257,6 +2283,30 @@ public:
 
 	void checkLabels() { labels = true; }
 
+	void loadLegacyRemovals(const std::string & path, const JsonNode & start)
+	{
+		for(const auto & entry : readLines(path))
+		{
+			if(!entry.isStruct() || !entry["start"].isString() || entry["start"].String() != start["digest"].String()
+				|| entry["out"].getType() != JsonNode::JsonType::DATA_INTEGER || entry["out"].Integer() < 0
+				|| !entry["ids"].isVector() || entry["ids"].Vector().size() < 2)
+				throw std::runtime_error("Invalid legacy removal order or wrong recording");
+			std::vector<uint32_t> ids;
+			for(const auto & id : entry["ids"].Vector())
+			{
+				if(id.getType() != JsonNode::JsonType::DATA_INTEGER || id.Integer() < 0
+					|| id.Integer() > std::numeric_limits<uint32_t>::max()
+					|| vstd::contains(ids, static_cast<uint32_t>(id.Integer())))
+					throw std::runtime_error("Invalid legacy obstacle ID");
+				ids.push_back(static_cast<uint32_t>(id.Integer()));
+			}
+			if(!server.legacyRemovals.emplace(static_cast<uint64_t>(entry["out"].Integer()), std::move(ids)).second)
+				throw std::runtime_error("Duplicate legacy removal packet");
+		}
+		if(server.legacyRemovals.empty())
+			throw std::runtime_error("No legacy removal orders");
+	}
+
 	/// Diagnostic only: keep replaying past a boundary whose state digest differs, to find whether and where the
 	/// difference becomes visible in what the server sends. Every other check still stops the replay, and a replay
 	/// with any noted mismatch never verifies.
@@ -2355,6 +2405,11 @@ public:
 			if(input["kind"].String() != "input" || index + 1 >= records.size() || records[index + 1]["kind"].String() != "applied")
 				throw std::runtime_error("Replay log must alternate input and applied records");
 			const auto & applied = records[index + 1];
+			for(const auto * field : {"seq", "type", "player", "request", "connection"})
+				if(input[field].getType() != JsonNode::JsonType::DATA_INTEGER)
+					throw std::runtime_error(std::string("Invalid replay input field: ") + field);
+			if(applied["seq"].getType() != JsonNode::JsonType::DATA_INTEGER)
+				throw std::runtime_error("Invalid applied sequence number");
 			const auto sequence = input["seq"].Integer();
 			const std::string stage = "input " + std::to_string(sequence);
 			expectEqual(stage, "seq", std::to_string(inputs), std::to_string(sequence));
@@ -2374,6 +2429,10 @@ public:
 			if(!pack)
 				throw Divergence(stage, "pack", "a pack for the server", "another pack type");
 			expectEqual(stage, "type", text(input["type"]), std::to_string(CTypeList::getInstance().getTypeID(pack)));
+			// The demonstration's viewpoint must belong to the decoded sender.
+			expectEqual(stage, "player", text(input["player"]), std::to_string(pack->player.getNum()));
+			expectEqual(stage, "request", text(input["request"]), std::to_string(pack->requestID));
+			expectEqual(stage, "applied.seq", text(applied["seq"]), std::to_string(sequence));
 			replayIndex = index;
 			writeDemonstration(input, *pack);
 #ifdef HEROES_CONTEXTUAL_REPLAY
@@ -2469,6 +2528,8 @@ public:
 			writeTrace(sequence, boundary);
 		}
 
+		if(!server.legacyRemovals.empty())
+			throw std::runtime_error("Unused legacy removal order");
 		const auto unreached = observations.upper_bound(server.outgoing.clientCount);
 		if(unreached != observations.end() && !prefix)
 			throw Divergence("observation p" + std::to_string(unreached->second.player) + " " + unreached->second.kind + " "
@@ -2540,6 +2601,7 @@ int replayMain(int argc, const char * argv[])
 	std::string reportPath;
 	std::string tracePath;
 	std::string demonstrationsPath;
+	std::string legacyRemovalsPath;
 	std::string contextualPath;
 	bool allowPlatformMismatch = false;
 	bool prefix = false;
@@ -2564,6 +2626,8 @@ int replayMain(int argc, const char * argv[])
 			tracePath = value();
 		else if(argument == "--demonstrations")
 			demonstrationsPath = value();
+		else if(argument == "--legacy-removals")
+			legacyRemovalsPath = value();
 		else if(argument == "--contextual")
 			contextualPath = value();
 		else if(argument == "--allow-platform-mismatch")
@@ -2583,7 +2647,7 @@ int replayMain(int argc, const char * argv[])
 	if(logPath.empty() || reportPath.empty())
 	{
 		std::cerr << "Usage: vcmireplay --log replay.jsonl --report report.json [--observations dir] [--trace trace.jsonl]"
-			" [--demonstrations demonstrations.jsonl [--labels]] [--prefix] [--tolerate-state]\n";
+			" [--demonstrations demonstrations.jsonl [--labels]] [--legacy-removals orders.jsonl] [--prefix] [--tolerate-state]\n";
 		return 2;
 	}
 
@@ -2603,6 +2667,11 @@ int replayMain(int argc, const char * argv[])
 		// Malformed evidence fails before the game library loads.
 		std::vector<JsonNode> records;
 		{ PhaseTimer timer(timings["read_server_log"]); records = readLines(logPath); }
+		if(!legacyRemovalsPath.empty())
+		{
+			report["legacy_removals"].String() = legacyRemovalsPath;
+			replay.loadLegacyRemovals(legacyRemovalsPath, records.at(1));
+		}
 		std::vector<JsonNode> contextualTape;
 #ifdef HEROES_CONTEXTUAL_REPLAY
 		ContextualReplay contextual;
