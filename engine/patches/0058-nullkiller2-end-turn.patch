@@ -1,0 +1,64 @@
+--- a/AI/Nullkiller2/AIGateway.h
++++ b/AI/Nullkiller2/AIGateway.h
+@@ -42,6 +42,7 @@
+ 	bool ongoingChannelProbing; // true if AI currently explore bidirectional teleport channel exits
+ 
+ 	bool havingTurn;
++	uint64_t turnSequence = 0;
+ 
+ public:
+ 	AIStatus(AIGateway * aiGw);
+@@ -58,6 +59,8 @@
+ 	void madeTurn();
+ 	void waitTillFree();
+ 	bool haveTurn();
++	uint64_t currentTurn();
++	bool stillPlaying(uint64_t turn);
+ 	void attemptedAnsweringQuery(QueryID queryID, int answerRequestID);
+ 	void receivedAnswerConfirmation(int answerRequestID, int result);
+ 	void heroVisit(const CGObjectInstance * obj, bool started);
+--- a/AI/Nullkiller2/AIGateway.cpp
++++ b/AI/Nullkiller2/AIGateway.cpp
+@@ -1334,11 +1334,11 @@
+ 		return;
+ 	}
+ 
+-	do
+-	{
++	// A rejected request may be retried, but an accepted request can return
++	// after the other player has finished and our next turn has started.
++	const auto turn = status.currentTurn();
++	while(status.stillPlaying(turn))
+ 		cc->endTurn();
+-	}
+-	while(status.haveTurn()); //for some reasons, our request may fail -> stop requesting end of turn only after we've received a confirmation that it's over
+ 
+ 	logGlobal->info("Player %d (%s) ended turn", playerID, playerID.toString());
+ }
+@@ -1499,6 +1499,7 @@
+ void AIStatus::startedTurn()
+ {
+ 	std::unique_lock<std::mutex> lock(mx);
++	++turnSequence;
+ 	havingTurn = true;
+ 	cv.notify_all();
+ }
+@@ -1524,6 +1525,18 @@
+ {
+ 	std::unique_lock<std::mutex> lock(mx);
+ 	return havingTurn;
++}
++
++uint64_t AIStatus::currentTurn()
++{
++	std::lock_guard<std::mutex> lock(mx);
++	return turnSequence;
++}
++
++bool AIStatus::stillPlaying(uint64_t turn)
++{
++	std::lock_guard<std::mutex> lock(mx);
++	return havingTurn && turnSequence == turn;
+ }
+ 
+ void AIStatus::attemptedAnsweringQuery(QueryID queryID, int answerRequestID)

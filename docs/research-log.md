@@ -31602,3 +31602,25 @@ The mobile window started at 16:19:42 Kyiv, seeds from 8101, local
 Runtime hashes in mobile.sha (Nullkiller2 27e4a9c30283, BattleAI a0f7cf3b5e7f,
 client 4806da94ec1c). All 32 initial seat markers report mobile. Other CPU
 workloads are present. Results pending.
+
+## 2026-12-26 — Mobile pilot interrupted, turn retry isolation
+
+Stopped the trial at 16:21:12 after about 90 s. Of 17 starts one finished
+(8115), two stalled (8106 day 33, 8109 day 14) and 14 other clients were
+interrupted. No hourly claim. Blue submitted EndTurn after a new turn
+had begun, then had its pending MoveHero refused (replay inputs 2655–2656
+and 814–815). Consistent with the previous Nullkiller race in 0036.
+0058 increments the Nullkiller2 turn identifier under the existing status
+lock and retries only while the original turn remains active. This keeps
+the normal acknowledgment and retry path. Test a fresh 3,600 s window,
+same command as mobile with run name mobile2 and seed 9101. Check both
+strategy markers, terminations, rejected moves, cutoff accounting, and
+duplicates. Inspect the two previously stalled maps separately as a
+regression check. Preserve evidence for unsuccessful attempts.
+Before mobile2, run the two saved maps for 45 s in parallel with 0058. Gate on progress beyond the two previously stalled days and no client failure.
+
+0058: verified the root recipe, compiled the plugin, and observed days 90 and
+127 on the respective saved maps at 45 s. Neither log had a disallowed-player
+message. Both were diagnostic cutoffs, not wins. New mixed window mobile2
+started about 16:22:18 Kyiv with Nullkiller2 SHA-256 78c9b6f36f55
+(prefix), others as in mobile.sha. No carryover.
