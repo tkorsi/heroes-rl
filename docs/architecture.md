@@ -115,11 +115,14 @@ with the frames:
   The final bootstrap value is zero in both cases.
 - A technical cutoff ends at the last action whose following decision the policy
   saw. That decision's value stands in for the rest of the game.
+- PPO charges −0.000001 on each trained decision that voluntarily opens a hero,
+  town, panel, building, stack or capability window once the engine confirms it
+  opened. Closing a window and receiving a mandatory dialog are free.
 - The actor marks repeated empty visits in each seat's confirmed action history.
   A visit begins with a voluntary open and ends with an immediate close. Two
   consecutive visits on the same day must show the same window for the same
   target and return to the same parent view and visible game state. The final
-  close confirms the repeat. PPO assigns −0.0001 to the second opening. Each
+  close confirms the repeat. PPO adds −0.0001 to the second opening. Each
   seat can be charged for its first 2,000 repeats per game. Both PPO backends
   use these per-decision rewards in the advantage and value targets.
 

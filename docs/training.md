@@ -67,7 +67,7 @@ The default MLX update makes one pass over the batch with ten trajectories per o
 
 ## Read a training result
 
-A verified win scores +1 and a loss scores −1. When neither side wins within 365 days, both seats score −1 and the game counts once as a cutoff. Crashes and inconsistent endings are replaced. Opening and immediately closing the same unchanged window twice in succession costs the trained seat 0.0001 on the second opening, capped at 0.2 per game. Opening a town to recruit or build is free.
+A verified win scores +1 and a loss scores −1. When neither side wins within 365 days, both seats score −1 and the game counts once as a cutoff. Crashes and inconsistent endings are replaced. Every voluntary window opening accepted by the engine costs the trained seat 0.000001, including visits to recruit or build. Closing, forced windows and rejected opens are free. Opening and immediately closing the same unchanged window twice in succession adds 0.0001 to the cost of the second opening. This extra penalty is capped at 0.2 per seat per game. The base fee applies to every accepted voluntary opening.
 
 Measure collection time and PPO time separately. Game length and the number of decisions can vary by checkpoint and seed. [Performance tools](../tools/perf/README.md) · [Research journal](research-log.md)
 

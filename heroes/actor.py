@@ -14,7 +14,7 @@ import time
 import torch
 
 from .engine.env import COLORS, TRAINING_DAY_LIMIT, Request
-from .game.window_repeats import RepeatedOpens, repeated_empty_opens
+from .game.window_repeats import RepeatedOpens
 from .learner.ppo import Trajectory
 from .model import fast
 from .model.policy import ContextualEncoder, Recording
@@ -28,6 +28,7 @@ class Job:
     policy_seeds: tuple  # sampling seed of each seat
     game_map: str | None = None  # this game alone begins from another map file: a start position (``heroes.starts``)
     max_days: int | None = None  # this game alone is stopped after another day than the run's limit
+    charge_window_opens: bool = True  # the trainer stamps its reward rule on jobs sent to actors
 
 
 @dataclass
@@ -55,7 +56,7 @@ class Game:
 class Seat:
     """One player's policy during a game: encoder, recurrent state and sampling."""
 
-    def __init__(self, model, seed, *, guard, record=False):
+    def __init__(self, model, seed, *, guard, record=False, charge_window_opens=True):
         self.model = model
         # What the seat plays with: the frozen model's arithmetic in C where that can be had (heroes.model.fast),
         # else the model itself. The recorder below reads the model only for what no weight enters.
@@ -69,11 +70,12 @@ class Seat:
         self.observed = 0  # frames the policy has read
         self.recorder = None  # compiles the seat's recipe while it plays
         self.repeats = None  # finds the repeated empty window visits while it plays, when frames are forgotten
+        self.charge_window_opens = charge_window_opens
         if record:
             from .learner.recipes import Recorder
             self.recorder = Recorder(model, small_maps=record == "arrays")
             if record == "arrays":
-                self.repeats = RepeatedOpens()
+                self.repeats = RepeatedOpens(track_opens=charge_window_opens)
 
     def forget(self, env, player):
         """Let the environment drop what the seat's earlier frames showed, once nothing reads it again.
@@ -220,7 +222,9 @@ def build_trajectory(frames, seat, *, natural, outcome, guard, day_limit_draw=Fa
     if any(decision not in seat.choices for decision in decisions):
         raise Unusable("an action in the history was not sampled by this policy")
     found = getattr(seat, "repeats", None)  # while playing, when the frames no longer hold their observations
-    repeat_opens = set(repeated_empty_opens(frames) if found is None else found.finish(frames))
+    if found is None:
+        found = RepeatedOpens(track_opens=getattr(seat, "charge_window_opens", True))
+    repeat_opens = set(found.finish(frames))
     return Trajectory(
         decisions=decisions,
         log_probs=tuple(seat.choices[decision][1] for decision in decisions),
@@ -228,7 +232,9 @@ def build_trajectory(frames, seat, *, natural, outcome, guard, day_limit_draw=Fa
         reward=reward, bootstrap=0.0 if reward else seat.values[samples[-1][1]],
         actions=tuple(seat.choices[decision][0] for decision in decisions),
         frames=tuple(frames), guard=guard,
-        window_repeat_indices=tuple(i for i, seq in enumerate(decisions) if seq in repeat_opens))
+        window_repeat_indices=tuple(i for i, seq in enumerate(decisions) if seq in repeat_opens),
+        window_open_indices=(tuple(i for i, seq in enumerate(decisions) if seq in found.accepted_opens)
+                             if found.accepted_opens else ()))
 
 
 def compile_recipe(model, trajectory):
@@ -298,7 +304,10 @@ def _play(env, model, job, directory, *, guard, on_progress=None, both_seats=Fal
     """
     started = time.monotonic()
     models = tuple(model) if isinstance(model, (tuple, list)) else (model, model)
-    seats = [Seat(models[player], seed, guard=guard, record=record) for player, seed in enumerate(job.policy_seeds)]
+    # A running trainer can spawn a new actor. Its old pickled jobs have no opening-fee field.
+    charge_window_opens = job.learner is not None and vars(job).get("charge_window_opens", False)
+    seats = [Seat(models[player], seed, guard=guard, record=record, charge_window_opens=charge_window_opens)
+             for player, seed in enumerate(job.policy_seeds)]
     def ahead():
         # While the engine works on an action, both seats read what they have received of it.
         for player, seat in enumerate(seats):
@@ -363,9 +372,10 @@ def _play(env, model, job, directory, *, guard, on_progress=None, both_seats=Fal
 class _Played:
     """What ``build_trajectory`` reads of a seat, for a native seat's results."""
 
-    def __init__(self, choices, values, repeats):
+    def __init__(self, choices, values, repeats, opens):
         self.choices, self.values, self._repeats = choices, values, repeats
         self.repeats = self
+        self.accepted_opens = opens
 
     def finish(self, frames):
         return self._repeats
@@ -434,7 +444,12 @@ def _play_native(env, model, job, directory, *, guard, on_progress=None, both_se
             try:
                 producer, seat = env.producer(player), seats[player]
                 frames = [native.SampleFrame(*item) for item in module.sample_frames(producer)]
-                played = _Played(*seat.results(), module.repeated_empty_opens(producer))
+                if vars(job).get("charge_window_opens", False):
+                    repeats, opens = module.window_open_counts(producer)
+                    opens = set(opens)
+                else:
+                    repeats, opens = module.repeated_empty_opens(producer), ()
+                played = _Played(*seat.results(), repeats, opens)
                 trajectory = build_trajectory(frames, played, natural=status == "completed",
                                               outcome=state.outcomes[player] if state.outcomes else None, guard=guard,
                                               day_limit_draw=day_limit_draw)

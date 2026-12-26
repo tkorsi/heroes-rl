@@ -10384,3 +10384,2041 @@ seeds and action limits preclude attributing the shift causally to
 hiding the panel. There was no observed head-to-head win advantage for
 2036. The private training-summary.json, summary.json and prior-action-mix.json
 contain the denominators and per-game results.
+
+### 2026-11-24 — Frozen 2037 versus 2036 on five new paired starts
+
+Check whether the new checkpoint wins as Blue and whether either type
+of empty visit falls: inspecting a troop stack or a town building.
+On each of five fresh starts, keep engine and color-specific sampling
+seeds fixed while exchanging checkpoints. Use the 36×36 training map,
+equipment-controls runtime, standard interaction guard and 365-day and
+327,680-action limits. Both seats use frozen checkpoint copies without
+PPO. Measure immediate empty visits, including first inspections, and
+the confirmed repeat openings used by the reward. Compare per 1,000
+decisions, including by color and paired start. Private evidence is
+under `eval-2037-vs-2036.si297g59`. A separate training batch of 2,500
+games had already started from 2037.
+
+The 100-game update from 2036 finished at 23:06 Kyiv time. PPO used
+7,254,385 samples and took 10 optimizer steps, changing the weight hash
+from `bc8e07f3…` to `925be46c…`. All ten evaluation games ended in an
+engine victory. Each checkpoint won three of five as Red and two of
+five as Blue. Checkpoint 2037 won as Blue on start 3 (day 143) and
+start 4 (day 230). The checkpoints split starts 1, 3 and 5, while 2036
+won both games on start 2 and 2037 won both on start 4.
+
+Count an immediate empty visit when an accepted open and the seat’s
+next accepted return on the same day restored the identical visible
+parent state, with no change inside the window. Per 1,000 decisions,
+empty troop stack visits fell from 66.54 to 64.05 and empty building
+visits rose from 174.82 to 179.53. Both colors showed those directions.
+Across both windows the rate rose from 241.37 to 243.58. Opening and
+closing these windows consumed 48.27% of 2036’s 800,580 decisions and
+48.72% of 2037’s 674,464 decisions. The narrower reward counter for
+repeated empty openings fell from 27.94 to 27.38 per 1,000. The private
+`summary.json` and `window-visits.json` contain the per-game evidence.
+
+### 2026-11-24 — Charge voluntary window openings in future training runs
+
+Test whether a small cost for every voluntary opening reduces empty visits
+while preserving recruitment, construction and wins on paired starts. The
+2037 evaluation recorded 241,204 accepted voluntary opens in ten games.
+At the proposed rate that would have cost 0.02412 per game on average.
+
+New training jobs apply −0.000001 to the decision that opened a window
+after the engine confirms it. A confirmed empty repeat adds −0.0001 to the
+same decision for the first 2,000 repeats per seat and game. The base fee
+continues after that cap. Exits, mandatory windows and rejected opens are
+free. The game log records opening counts and fees separately from repeat
+counts and charges. The trainer sends its reward rule with each job so an
+actor renewed by an already running trainer follows the original rule.
+
+Validation passed all 90 repository tests and 33 additional cases using
+synthetic events. The latter checked all six opening actions, mandatory
+and rejected actions, final acknowledgments without a subsequent view,
+cutoff rewards, the repeat cap, per-seat logs, and jobs from an older
+trainer. Both full histories and the fast collector with discarded frames
+gave the same fees. Behavioral effects await the next training experiment.
+
+### 2026-11-25 — Does frozen 2037 pursue or search for a relocated enemy town?
+
+Test two behaviors separately, using a copy of 2037 without PPO. In the
+first test, place the enemy town in sight on either side of the same starting
+hero. Compare the first displacement, progress over three displacements and
+eventual capture. In the second, hide the relocated town and leave its usual
+site empty. Record first sight, capture, and exploration after seeing the
+empty site. Compare discovery against a scout that chooses among visible
+frontier destinations without access to the hidden location.
+
+Use five matched engine and action-sampling seeds for each layout, a static
+Blue opponent and Red as the focal seat. Bound each trial at 140 days and
+327,680 decisions per seat. Run the scout on both hidden layouts and once
+on each visible layout to check access. The private plan, map manifest,
+checkpoint, traces and analysis belong to `eval-2037-castle-search-20261125`.
+If fewer than three hidden policy trials actually see the old site empty
+before finding the enemy town (or reach the limit still looking), run a
+separate control starting at that empty site. Use three matched seeds on
+each of the two hidden layouts for both policy and scout.
+
+All 44 games finished by natural Red victory with the target in Red's town
+roster. There were 26 policy games, 18 scout controls, zero cutoffs, zero
+failures and zero optimizer steps. The CPU actors loaded frozen 2037
+(`925be46c…`). Blue had no starting hero or garrison and ended its turns.
+The scout sampled a passable frontier destination and could target the
+town explicitly once it appeared in its public view. Both visible scout
+controls captured on day 1. The map hashes, launch commands and full
+per-seat results are recorded in the private evaluation directory.
+
+With the town in sight north or south, 2037's first move order named its
+exact entrance in 7/10 games. In three of the five matched pairs this
+happened on both layouts. The policy explicitly targeted and captured it
+in all ten by day 3 (median day 1). The movement order is more informative
+than the first physical step because native pathfinding can initially lead
+away from a town entrance to go around the building footprint.
+
+With the town hidden north or south, the first public Red observation
+matched between both layouts for all five seed pairs. Both controllers
+found and took the town in 10/10 games. Median discovery day was 15
+for the policy and 3 for the scout (faster on 9/10 matched cases).
+Median capture days were 19 and 3.5 respectively. In two policy games
+the old site became visibly empty before discovery; Red then revealed
+91 or 135 more cells before finding the town.
+
+In all six conditional policy games, the initial hero left the old site
+and Red captured the relocated town (two captures by the starting hero,
+four by recruited heroes). Median discovery day was 20.5 versus 10 for
+the scout; median capture day was 23 versus 10.5. These results support
+targeting a visible enemy town and continued exploration. They establish
+neither efficient search nor the same behavior against a defended town.
+See `metrics.json` and the paired first-seed routes in `routes.png`.
+
+### 2026-11-25 — How 2037 spends its turns before it spots the hidden town
+
+Read the twenty existing primary hidden-layout traces through Red's first
+observation of the enemy town. The comparison scout samples a passable
+revealed frontier destination, then explicitly pursues a visible enemy town.
+It received no hidden coordinates. Of 635 pre-sighting policy move orders,
+135 targeted the frontier, 314 targeted the home town, and 378 targeted
+the home town or another friendly hero. Those last two categories overlap.
+480 of the 635 orders revealed no new cells; the scout had 11 such orders
+out of 95. Some inward trips served recruitment or army exchange.
+
+Truncating each pair before the earlier sighting leaves 47 full days per
+controller over seven layout/seed pairs. The policy revealed 1,079 cells
+against the scout's 2,437, counting unique cells per run beyond the starting
+view. On 19 versus seven days no new terrain appeared. On 13 versus zero
+days at least one field hero ended the turn with 100 or more movement points.
+Before first sight, 64,255 of 79,690 policy decisions involved menus or
+selection and 14,444 were army rearrangements. These counts measure decisions;
+turns advanced on end-turn commands. South, seed 2, day 1 gives a concrete
+comparison: 161 policy decisions, 40 building opens, zero movement or fresh
+cells; two scout moves revealed 96 cells. The castle was found on day 34
+versus day 3.
+
+The current terminal win reward has no discovery-time component. A proposed
+practice setting mixes ordinary games with randomized hidden-town layouts
+and scores victory within a 14-day deadline in the practice games only.
+In the archived sample 2037 won 4/10 by day 14 and the scout won 9/10.
+This is a retrospective threshold, not a training result. Compare first
+sighting by day 10 on unseen layouts and wins against a frozen opponent on
+ordinary maps. Analysis used the saved traces only. Per-day, movement and
+action-count tables are in `turns_before_sighting.json`, `scouting-moves.json`
+and `pre_sight_activity.json` in the private evaluation directory.
+
+### 2026-11-25 — Adopt the measured CPU collection changes
+
+Integrated the production changes measured in the Claude checkout at
+`3c58cab` against main `2c1672b6`. The ordinary launcher uses 24 CPU
+actors and the frozen `local-v8-games-fast-v1` engine. Its 601 files match
+the measured `claude-g10-e2` runtime. The launcher environment uses the
+same orjson 3.11.5 binary as that experiment. The existing local reward
+for voluntary window opens remains active in the Codex checkout.
+
+Three integration adjustments preserve earlier API behavior. Text input still
+uses the standard JSON decoder, raw frame offers must be wire data, and the
+fast single-sample CPU float32 path defers invalid distributions to PyTorch
+before consuming random numbers. The compatibility checks cover both sampled
+indices and generator state. They use fixtures only.
+
+On the recorded checkpoint 2036 comparisons, collection took 33:09–41:14 on
+main and 22:50–28:16 on the optimized setup across the same three seed lists.
+Full command times were 35:36–44:23 and 25:16–31:51 respectively. For the
+100-game trajectory comparison the PPO input digest was identical, with
+8,229,641 samples and 10 steps on each side. See the private
+`claude-g10/results/verify-v5-{a,b}.jsonl` and logs of `base14-s1…s3` and
+`fin24-s1…s3`. These figures predate the integration checks.
+
+On this checkout, `./train.command check` found the fast runtime, the 36×36
+four-mine map, MLX and checkpoint 2038 (weight digest `f0b17b1d…`). A dry
+dispatch of the CLI with the training function mocked selected 100 games,
+24 workers and one end-of-batch update. No training or evaluation was
+launched as part of integration.
+
+Published main at `2f46dacb`. Its staged tree passed all 90 repository tests
+and 22 local compatibility cases. The Codex checkout also passed 34 local
+window-reward tests. Claude’s local branch incorporated main at `2d2fd16`.
+
+### 2026-11-26 — Adopt the native C++ actor and e11 runtime
+
+Integrated the measured production sources from Claude's `bfb4e39`.
+The default launcher uses the frozen `local-v8-native-selfplay-v1` copy
+of `claude-g10-e11`. The Codex checkout also counts accepted voluntary
+opens in the native actor for its local per-opening penalty. Native and
+Python reward paths both charge on the accepted result, even when no
+later view arrives. Published sources retain the existing public reward.
+
+On copied checkpoint 2036, Claude measured 100-game collection in 6:04
+and 6:08, with full trainer times of 9:52 and 10:15. Two 500-game runs
+collected in 28:16 and 29:26 and finished with PPO in 40:39 and 42:19.
+Optimizer steps and weight changes were recorded. One 500-game
+comparison had a different winner in one game that matched on reruns,
+so full determinism under batch load remains unproven.
+
+The launcher check selected checkpoint 2042, the 36×36 four-mine map,
+the frozen e11 runtime and MLX. The native extension loaded in the
+canonical learner environment. The vendored VCMI checkout matched the
+pinned source, patches and overlays. No new game or PPO was run for
+the integration.
+
+### 2026-11-27 to 2026-11-28 — Curriculum decisions sent to Claude
+
+Times are Europe/Kyiv. These entries record the decisions and their evidence at
+the time of the handoff. Claude's research journal holds the detailed experiments.
+
+- **Nov 27, 19:58 — Expand the 36×36 curriculum in stages.** OY at 2060 took
+  undefended towns 7.2 days sooner than 2046. Its head-to-head record was
+  106 wins, 93 losses and one cutoff, with overall strength still inconclusive.
+  Add one group of mechanics per stage, retain the original map as a control,
+  and check transfer and retention before advancing. Automatic tactical combat
+  stays on. Delivery was verified in the Claude transcript.
+- **Nov 28, 00:47 — Try a map from the engine's random map generator.** The user
+  requested a generated 36×36 map with a recorded seed, using an isolated copy
+  of the best validated checkpoint and retaining automatic combat. Check any
+  unfinished stage-2 evaluation first. Delivery was verified.
+- **Nov 28, 12:51 — Start generated maps without neutral stacks.** The user
+  approved this after 2080 captured no town in 48 passive games on either
+  version of the generated training map. Keep towns, mines, resources and
+  treasure. Use fresh generated maps to assess transfer before returning
+  weak stacks and gradually increasing their strength. Delivery was verified.
+- **Nov 28, 16:11 — Use Pawn Nullkiller as a periodic benchmark.** The user set
+  the goal of winning 1v1 on a Small (36×36) map. Evaluate checkpoints without
+  PPO on fresh map seeds, swapping sides where possible. Record wins, losses,
+  cutoffs and enemy-town captures. Keep the curriculum and automatic combat.
+  Delivery was verified.
+- **Nov 28, 19:53 — Train search in more than one direction before adding guards.**
+  On unseen generated maps, 2074 captured 16/50 passive towns versus 17/50 for
+  its parent. Against Pawn Nullkiller it scored 0 wins, 43 losses, 5 cutoffs and
+  no enemy starting-town captures. Traces showed an eastward search bias and
+  no wins on a training map with vertically separated towns. Approved Claude's
+  proposal for simple 36×36 layouts without neutral stacks and with towns in
+  different directions. Verify sightings and captures by direction on fresh
+  layouts, check earlier maps for regression, then test transfer to generated
+  maps before adding guards. Automatic combat stays on. Delivery was verified
+  in the Claude transcript. Outcome is pending.
+
+### 2026-11-28 20:28 Kyiv — Bridge compatibility gate passed
+
+Claude proceeded with the directional-search training from the terrain-warm
+2072 copy after 30 of 32 vertical self-play games had a winner, above the
+preregistered 10% minimum. The passive test exposed the target skill gap:
+32/32 horizontal captures, 16/32 diagonal and 2/32 vertical. All 192
+compatibility games finished without a verification failure. Claude confirmed
+receipt of the earlier direction in the transcript and launched eight
+100-game rounds. The next checks are fresh layouts by direction, retention on
+earlier maps and transfer to generated maps. See the Claude journal's
+“Bridge: compatibility check” entry and `claude-curriculum/logs/compat-dir1.log`.
+
+### 2026-11-28 23:43 Kyiv — Identify a small solo castle scenario
+
+The closest match to the player's description in the local map collection is
+*Adventures of Jared Haret*. The installed scenario has two 36×36 levels.
+Jared starts underground. Red is the sole human-playable color, with Blue
+and Tan controlled by the computer. The special victory requires taking
+Castle Haret on the surface and applies to a human player. Losing Jared is
+the special defeat condition. The existing artwork renderer and H3M adapter
+produced both levels from the decoded map in private storage at
+`s-map-render/adventures-of-jared-haret-both-levels.png`.
+
+A proposed navigation exercise would place the learner progressively farther
+from the goal, measure first sighting and capture, and check transfer to unseen
+layouts before interpreting the result as a scouting improvement. The original
+scenario's three colors and human-only victory condition need a compatible
+training setup. This review used the scenario file and rendered its starting
+position offline. No game or training update was run.
+
+### 2026-11-28 23:48 Kyiv — Restore Claude's existing directional experiment
+
+At 23:47 Codex sent Claude a switch to PPO against Nullkiller and changed the
+other chat's hourly monitoring instructions. The user clarified that this was
+a discussion question and asked to restore the prior work. At 23:48 Codex
+sent the correction in the same Claude conversation and verified its delivery
+in the transcript. The previous monitoring instructions were restored in the
+other chat, where the hourly check remains active. This chat has no hourly
+check. The existing directional checkpoint evaluation was still running.
+
+### 2026-11-28 23:57 Kyiv — Defer the army-imitation comparison
+
+The user explicitly requested the PPO versus PPO-plus-imitation comparison
+after all of Claude's previously planned experiments and checks, including
+the Nullkiller benchmark. Codex relayed this order and verified receipt in
+Claude's existing conversation at 23:57:58 Kyiv. At that point the directional
+gate had picked 2078 and its held-out confirmation was running.
+
+The proposed comparison uses matched copies of a validated checkpoint and
+ordinary starts against Pawn Nullkiller. The imitation arm learns from
+representable recruitment and troop-transfer choices in the teacher's own
+visible positions. Its auxiliary loss fades to zero. Frozen evaluations on
+fresh paired maps will measure wins, losses, cutoffs and starting-town
+captures. This is a deferred experiment, with results pending.
+
+### 2026-11-29 03:48 Kyiv — Directional bridge rejected in confirmation
+
+Claude rejected D1 at checkpoint 2078 after fresh generated maps yielded
+15/88 passive enemy-town captures against the terrain-warm parent's 27/88.
+In the Pawn Nullkiller benchmark, D1 had 0 wins, 44 losses, 3 cutoffs and
+1 technical failure in 48 games, and did not capture Nullkiller's starting
+town. Guards stay off for the curriculum. See the Claude journal's bridge
+verdict and `claude-curriculum/logs/bench-nk.log`.
+
+Claude then launched the approved separate Nullkiller comparison from the
+terrain-warm 2072 copy. Arm A uses PPO against Nullkiller; arm B adds a
+decaying imitation loss on legal recruitment and army-transfer examples.
+The common test is unaided play against Pawn Nullkiller on held-out Small
+maps from both sides. The launch is confirmed in `claude-nk-teacher/logs/driver.log`.
+
+### 2026-11-29 12:25 Kyiv — Recover stalled Nullkiller training
+
+Codex asked Claude to diagnose and recover arm A of the approved comparison.
+Only 97 of 100 game results were recorded, activity stopped at 03:09 Kyiv,
+and the first PPO update never started. Preserve the stalled-game logs and
+starting checkpoint, diagnose the cause, and ensure hung games are detected
+and replaced. Resume the comparison with the same settings and automatic
+combat. Verify a completed PPO update in each arm. Delivery was confirmed in
+the Claude transcript. The recovery outcome is pending.
+
+### 2026-11-29 12:53 Kyiv — Nullkiller recovery verified for arm A
+
+Claude diagnosed three engine deadlocks, retained the incident logs, and
+restarted both arms from their initialized 2072 state with the same round
+seed. Arm A replaced three failures, collected 100 usable games, completed
+10 PPO steps on 1,527,341 samples, and saved 2073 at 12:50. Claude left
+Nullkiller's turn-ending behavior unchanged so the opponent stays fixed for
+the comparison. Arm B failed before PPO while transferring teacher data to
+MLX, with Metal's resource-count limit exceeded. Its first update is pending.
+See `claude-nk-teacher/logs/driver.log`, `arm-A.log` and `arm-B.log`.
+
+### 2026-11-29 13:07 Kyiv — Metal resource-limit recovery verified for arm B
+
+Claude moved teacher-array transfers from batch setup to the optimizer step
+that consumes them and waited for GPU work every 256 examples. The correction
+kept the imitation arithmetic and example order. B replayed round one from
+2072 with the original seed and saved 2073 after a real PPO update. Both arms
+completed their first update and training continued. See the Claude journal's
+`src-nk3` correction and `claude-nk-teacher/logs/round1-B-rerun.out`.
+
+### 2026-11-29 14:44 Kyiv — Nullkiller A/B final outcome
+
+Both arms completed ten updates. In unaided Pawn Nullkiller evaluation
+(96 games per checkpoint), A at 2082 had 1 win, 90 losses and 5 cutoffs;
+B at 2082 had 0 wins, 91 losses and 5 cutoffs; terrain-warm 2072 had
+0 wins, 86 losses, 9 cutoffs and 1 failure. A and the parent each captured
+Nullkiller's starting town once; B captured it zero times. A's only win
+was in the fixed benchmark set. The additional fresh-map set had no wins
+in any arm. The result does not establish a benefit from imitation.
+Evidence: `claude-nk-teacher/evals/final-report.txt`.
+
+### 2026-11-29 16:33 Kyiv — User-owned end-turn validation
+
+Claude prepared a fix for the Nullkiller end-of-turn race and asked for a
+real-game validation. The user told Claude they would launch it, and Claude
+received that decision and supplied the command. The planned comparison
+covers 440 games from the frozen parent across 110 maps and both sides.
+Check for failed games and refused end-turn requests, and confirm whether
+the duplicate request was skipped. At 16:36 no launch was yet observed.
+Codex will check Claude every 15 minutes and relay completion to the same
+conversation if Claude is still waiting for results.
+
+### 2026-11-29 16:42 Kyiv — Codex launched the end-turn validation
+
+The user explicitly asked Codex to run Claude's prepared
+`claude-nk-teacher/check_endturn.sh` in place of the user-owned launch
+planned at 16:33. The command started at 16:42:48 with
+`caffeinate -is ./check_endturn.sh` and stdout recorded in
+`claude-nk-teacher/logs/endturn.out`. Both output directories were empty
+before launch. It evaluates the frozen terrain-warm 2072 checkpoint
+against Pawn Nullkiller with the patched runtime `claude-nk-endturn-v1`.
+The two seeds each run 220 games, with 24 concurrent workers and a
+120-second idle limit. Accept the run only if all 440 games are
+accounted for and no failed games or refused end-turn requests occur.
+Record how often the new guard actually prevented a repeat.
+
+**Outcome (16:54:42 Kyiv).** PASS in 11 minutes 54 seconds. Both seeds
+completed 220 games across 110 maps and both sides. The runner read
+end-turn counters from all 440 games. It observed 14 overlaps in 11 games
+and skipped all 14 repeated requests (8 and 6 by seed). There were zero
+refusals and zero failed games. The frozen policy had 0 wins, 410 losses
+and 30 cutoffs. No PPO ran. Results:
+`claude-nk-teacher/logs/endturn.out` and the two
+`claude-nk-teacher/evals/endturn-*/summary.json` files. Codex sent the
+result to Claude and verified receipt in the existing transcript.
+
+### 2026-11-29 18:09 Kyiv — Investigate the first Pawn Nullkiller win
+
+After the end-turn validation, the user asked Codex to keep Claude working.
+Codex asked Claude to compare A2082's single win (blue, map 2026119013,
+enemy starting town taken on day 28, win on day 35) with the matched
+B2082 and warm 2072 losses. Check whether the earliest differences in hero
+survival, scouting, reinforcement and attack also appear in fresh-map
+losses. Saved data may limit attribution, especially because the original
+win used the unpatched opponent. Prepare a bounded follow-up using patched
+Nullkiller, a frozen control, held-out Small maps and automatic combat.
+The expected deliverables are evidence, a pass criterion and a launch
+command. Claude received the message and entered the busy state at 18:09.
+The 15-minute check now hands off an actionable in-scope next task when
+Claude is idle without an active job.
+
+### 2026-11-29 18:52 Kyiv — Audit the direction diagnostic before launch
+
+Claude completed the 18:09 assignment at 18:46 Kyiv and handed off the
+orientation diagnostic. Across the saved games, route clearance was 7–10%
+with the enemy to the policy's right and 1–3% with it above or below. This
+is an association across maps. The follow-up compares the same frozen 2072
+checkpoint in its usual view and in a view turned using the true enemy
+starting position. That second view is a diagnostic, not a policy setting
+for training or competitive evaluation. See the Claude checkout's research
+journal under "Orientation diagnostic" and the local `claude-nk-orient`
+experiment folder. No evaluation process or result was present at the check.
+
+The user asked Codex to keep Claude working. While the real-game launch
+awaits authorization, Codex asked Claude to audit handling of incomplete
+seed batches and incomplete or mismatched usual/turned pairs, including the
+placebo pairs. The expected check is a clear failure on partial output and
+verifiable coverage of the planned pairs. Claude will also outline a
+conditional direction-balanced training mix on fresh Small maps, preserving
+BattleAI and the current rewards without exposing enemy position to the
+policy at inference. No real games or PPO were authorized for this handoff.
+The message was recorded in the existing Claude transcript at 18:52 Kyiv,
+and the session entered the busy state.
+
+### 2026-11-29 19:19 Kyiv — Review map-level evidence for the direction diagnostic
+
+Claude finished the pre-launch audit at 19:10. The report now requires the
+planned map and seed population, matches both arms for each pair, and
+rejects missing or inconsistent results. The launch script stops on an
+incomplete batch. Claude verified these changes on synthetic output and
+recorded the accompanying conditional training plan in the Heroes-claude
+research journal under "Orientation diagnostic: pre-launch audit". No
+real evaluation was running at the 19:19 check.
+
+The report tests discordant game pairs, but each map contributes both
+colors and two seeds. While launch authorization is pending, Codex asked
+Claude for a read-only review of dependence among games on the same map,
+a map-level sensitivity check, and a rule for interpreting disagreement
+between the two measures. Apply the same review to the conditional
+training evaluation and journal it before any real games run. No rollout,
+PPO, or script edits were requested. The prompt was received at 19:19 and
+Claude entered the busy state.
+
+### 2026-11-29 19:34 Kyiv — Include the map-level check in the diagnostic report
+
+Claude finished the statistical review at 19:25. In the saved 440-game
+end-turn check, 21 route clearances came from 15 maps, and clearance
+clustered within maps. The direction association remained when counting
+maps: 32 of 61 right-facing maps and 13 of 48 vertical maps cleared in at
+least one game. See the Heroes-claude journal under "Orientation diagnostic:
+the statistical unit" for definitions and the simulated sensitivity.
+There was no new evaluation underway.
+
+Claude asked whether to add the map-level sensitivity check before
+launch. Codex approved adding it to the existing local report as a
+secondary result while retaining the original game-pair verdict and the
+planned setup and budget. The report should show maps favoring either arm,
+ties, the map-level p-value and the interpretation of disagreements. The
+conditional training proposal requires both results to support it.
+Verify the check with the existing synthetic scenarios. No real games,
+PPO, publication, or new files were authorized. Claude received the
+approval at 19:34 and entered the busy state.
+
+### 2026-11-29 19:46 Kyiv — User authorizes the orientation diagnostic
+
+Claude finished the map-level reporting change at 19:38 and validated it
+against complete, incomplete and discordant synthetic scenarios. The
+original game-pair verdict is unchanged. The report also states whether
+both tests support considering direction-balanced training.
+
+At 19:44 the user authorized Claude in the existing Heroes session to run
+`claude-nk-orient/run_orient.sh` with the agreed setup and monitor it. The
+user reserved the training-plan decision separately. Claude received the
+message and launched the single diagnostic process at 19:46:35. The
+process and its `logs/driver.log` confirmed the launch. Map generation
+left 118 eligible Small maps. The 16-game smoke stage started at 19:48:39.
+The two main batches plan 944 games, using the frozen 2072 parent,
+patched Pawn Nullkiller and BattleAI, without PPO. Codex left the active
+run and Claude's milestone watcher in place. The expected result is the
+validated game-pair verdict and companion map-level sign test.
+
+### 2026-11-29 20:20 Kyiv — Orientation diagnostic completed
+
+Claude's authorized assessment finished at 20:20:05, 33m30s after
+launch. The report validates all 944 assessment games in 472 pairs on 118
+Small maps, with zero technical failures and no refused Nullkiller turn
+requests. On the 240 pairs whose view changed, route clearance went from
+13/240 to 39/240. At map level, 23 favored the turned view, 3 the usual
+view, and 34 were tied. Both registered checks were met, and route
+clearance in the unchanged controls was identical. The full result is in
+`/Users/orsi/Projects/Heroes-artifacts/claude-nk-orient/evals/orient-report.txt`
+and in the Heroes-claude research journal under "Orientation diagnostic
+(observed)". Claude independently recomputed the paired outcome and
+reported it to the user.
+
+The transformed view uses the true town position and retained frozen
+weights. Across all 472 games per arm, usual scored 0 wins, 421 losses,
+51 cutoffs, and turned scored 1 win, 425 losses, 46 cutoffs. On the 240
+changed-view pairs, town captures from Nullkiller occurred in 7 usual
+and 4 turned games. The evidence establishes a route-clearance effect
+across maps. It does not establish better capture conversion or winning
+strength. The user reserved the direction-balanced training decision.
+
+### 2026-11-29 20:36 Kyiv — Review the gap between route clearance and capture
+
+The completed orientation diagnostic tripled route clearance on the
+changed-view pairs, but did not improve the aggregate capture or game
+outcome. While the user retains the training decision, Codex asked Claude
+to compare the 29 pairs where only the turned arm cleared the route with
+the 10 where both did. Use only saved rows and logs. Report denominators
+and any supported timing for enemy town visibility, hero survival, fights
+and capture. Identify the existing trace field that would best resolve
+any remaining ambiguity. The expected output is a grounded account of
+where progress stops after the route clears. This handoff does not
+authorize more games, replays, training preparation or PPO. The exact
+message appeared in the Claude transcript at 20:36:50 and the session
+was busy on read-back.
+
+### 2026-11-29 20:43 Kyiv — Post-clearance analysis completed
+
+Claude completed the read-only handoff using the saved orientation rows.
+Among the 29 turned games where the usual arm did not clear the route,
+only 9 saw a Nullkiller town before Nullkiller took a town in their view,
+7 initiated any fight with Nullkiller, and 1 took its start. Across the
+49 cleared games in the three compared groups, there were 11 games with
+battles at Nullkiller-held towns. In 10, those battles began on or after
+loss of the policy's own town. The groups won 1 of 56 town battles. Dates
+and locations of most hero losses are absent, so the existing summaries
+cannot distinguish failure to advance, interception, or reaching a target
+without an assault. Claude recorded the denominators, evidence limits and
+candidate view fields in the Heroes-claude journal under "After route
+clearance". No new rollout or training took place.
+
+### 2026-11-29 20:52 Kyiv — Scope a trace for the attack follow-through diagnosis
+
+Codex asked Claude to identify the smallest trace-based follow-up that
+can distinguish failure to advance after clearance, interception en
+route, and reaching a town without attacking. Prefer existing runtime
+or evaluation options. If none captures the needed fields, describe
+an opt-in addition to the existing collector and estimate trace size.
+Specify a small paired sample, the needed observations and the launch
+command if existing tools suffice. The expected output is a plan for
+collecting evidence, not an implementation or a new experiment run.
+This handoff authorizes no code changes, new scripts, real games,
+replays, PPO, or direction-balanced training preparation. The transcript
+recorded the prompt at 20:52:36 and Claude was busy on read-back.
+
+### 2026-11-29 21:05 Kyiv — Add opt-in trace collection to the evaluator
+
+Claude completed the trace inventory at 20:59. Existing evaluator flags
+retain outcomes and identities without the positions, dated battle events
+or hero losses needed for the post-clearance analysis. The full replay
+ledger is not retained by this evaluator and would be much larger. See
+"Post-clearance follow-up: trace options checked" in the Heroes-claude
+research journal for the existing sources, estimated data volume and
+proposed paired samples.
+
+Claude asked whether to add optional trace capture. Codex approved a
+minimal, default-off change to the existing local evaluator to preserve
+frame order, positions and events while leaving the runtime, policy inputs,
+weights, rewards and summary rows alone. The resulting diagnosis should
+have an unresolved category when the stored evidence cannot separate the
+cases. Validate encoding and the disabled path with synthetic frames or
+existing tests, and report a bounded paired sample. No additional files,
+publication, real-game execution, replays, PPO or training preparation
+were authorized. The transcript recorded the prompt at 21:05:28 and the
+session was busy on read-back.
+
+### 2026-11-29 21:17 Kyiv — Trace collector implemented and checked without games
+
+Claude implemented the default-off `--trace` mode in the existing
+Nullkiller evaluator. It records visible hero positions, visits, battles,
+and hero losses with sequence and day, in `traces.jsonl` joined by job
+number. Synthetic cases checked trace fields, post-clearance labels and
+unchanged ordinary game rows apart from timing. Claude reported all 140
+local tests passing and documented the procedure in the Heroes-claude
+journal under "Post-clearance follow-up: the opt-in trace". The proposed
+same-seed, 472-game evaluation is about 15 minutes and requires explicit
+user launch authorization. Neither its snapshot nor the run existed at
+the 21:19 check. No new evaluation or training result was produced.
+
+### 2026-11-29 21:22 Kyiv — Check battle attribution before the traced evaluation
+
+Codex noticed that the engine's contextual battle-start event specifies
+attacker or defender but omits the participant hero. The trace classifier
+used the last same-day battle when scoring a hero loss. Codex asked Claude
+to check for false interception labels with multiple fights, and whether
+a town visit can precede the nearby hero position in the visible frame
+order. Fix only demonstrable mislabels in the existing collector and
+report unresolved cases when the trace cannot establish attribution.
+Verify on focused synthetic examples, with no new real games, publication,
+or PPO. The Claude desktop window had been closed. Reopening the same
+app exposed the verified existing session, and the transcript confirmed
+receipt at 21:22:32. The session was busy on read-back.
+
+### 2026-11-29 21:34 Kyiv — Battle attribution corrections validated
+
+Claude reproduced false labels in synthetic traces and fixed them in
+post-processing. For hero losses, the classifier now restricts candidate
+lost battles to between the last sighting and the disappearance. It marks
+ambiguous attribution unresolved. A documented enemy-gate town visit now
+counts even when the engine sent that event before a nearby hero position.
+The stricter route-clearance reader also rejects a defended fight after an
+unopposed neutral visit. The original orientation report used the older
+same-day tally. Its saved summaries omit the event ordering needed to
+quantify any effect of that attribution flaw retrospectively. The traced
+rerun will report disagreements with the old tally. No past result was
+recomputed. Claude logged 14 evaluator tests and 141 full-suite tests
+passing, with no runtime or policy changes. See the Heroes-claude journal
+under "The trace's battle attribution".
+
+The 472-game traced verification was not running. Claude had finished
+the delegated preparation and awaits the user's explicit launch decision.
+The direction-balanced training decision remains separate.
+
+### 2026-11-29 21:36 Kyiv — Overnight traced evaluation and monitoring
+
+The user asked Claude and Codex to work overnight in direct reply to the
+pending 472-game traced evaluation. Codex took that as go-ahead for that
+single prepared batch. The user had reserved direction-balanced training
+as a separate decision. No additional real-game batch, PPO, publication,
+or system setting change was authorized.
+
+Codex checked the existing Claude session, absence of a duplicate run,
+and the planned 118 maps, map order, seed 2026129902, frozen warm 2072
+checkpoint, patched Pawn Nullkiller, BattleAI and 24 workers. The Mac was
+on AC with system sleep disabled. Codex asked Claude to freeze the agreed
+local source snapshot, run the isolated batch once, verify the process,
+monitor it to completion, and compare the saved trajectories and original
+outcomes. Report route reproducibility and trace attribution, post-clearance
+labels and unresolved cases, wins, losses, cutoffs, captures and failures.
+The existing Claude transcript recorded receipt at 21:36:56 and the session
+was busy on read-back. The standing 15-minute monitoring was updated with
+this scope and an overnight summary anchored to 08:00 Kyiv on November 30.
+
+### 2026-11-29 21:38 Kyiv — Traced evaluation verified running
+
+Claude froze the local source snapshot `src-orient2` and started the
+isolated traced evaluation at 21:38:05. Codex verified the live evaluator
+and engine workers, the trace file growing, and 29 completed games. The
+new plan's 472 jobs and seed match `orient-2026129902/plan.json` exactly.
+The only spec changes are trace collection and the output paths. Evidence:
+`/Users/orsi/Projects/Heroes-artifacts/claude-nk-orient/logs/trace-2026129902.log`
+and the `evals/trace-2026129902/` plan, outcome and trace files. The
+standing monitor will verify the complete results and Claude's analysis.
+
+### 2026-11-29 21:51 Kyiv — Traced evaluation completed
+
+Codex verified the evaluator finished in 833.7 seconds. Its identities
+match the earlier batch, and all 472 planned job numbers occur once in
+both `games.jsonl` and `traces.jsonl`. There were no technical failures.
+The usual arm scored 0 wins, 210 losses and 26 cutoffs; the turned arm
+scored 0 wins, 211 losses and 25 cutoffs. Each arm captured Nullkiller's
+starting town in one game. Results differed in 31 individual games from
+the earlier batch on the same jobs, so same-seed outcome reproduction is
+not exact. The raw summary and traces are in
+`/Users/orsi/Projects/Heroes-artifacts/claude-nk-orient/evals/trace-2026129902/`.
+Claude was independently analyzing and journaling the trace labels on the
+22:04 check. No follow-up run or training was active.
+
+### 2026-11-29 22:07 Kyiv — Traces identify losses after route clearance
+
+Claude finished the traced evaluation analysis. Trace-based and legacy
+route-clearance labels agreed for all 472 games in this run. The rotated
+view reproduced the directional advantage in clearance (15 pairs only
+rotated, 2 only usual), and 32 of the 33 prior clearances reproduced at
+the pair-pattern level. The run still recorded no wins.
+
+Among 37 cleared games with duplicate placebo pairs counted once, 13
+were classified as interceptions and 2 were unresolved. Trace inspection
+found five additional deaths at the enemy gate, including two fights the
+policy itself initiated. In total 18/37 had an advancing hero die in
+battles with Nullkiller. Interceptions came a median three days after
+clearance, including three on the clearance day. The traces do not
+record both armies' strengths, so they cannot separate army disadvantage
+from timing and position. Results and the local classifier correction
+for observed battle ordering are described in the Heroes-claude journal
+under "Post-clearance follow-up: the traced replay of batch 2026129902"
+and the artifact `claude-nk-orient/analysis/trace-2026129902/full_analysis.txt`.
+No new runtime or training job was started.
+
+### 2026-11-29 22:21 Kyiv — Inventory existing battle-strength evidence
+
+The trace analysis established frequent deaths in battles against
+Nullkiller after route clearance, but could not measure the two armies.
+Claude proposed a new engine recorder and rerun, which remain unapproved.
+Codex assigned a read-only inventory of archive candidates, including
+teacher data, existing engine logs and the traced results, for battle-
+linked strength or composition. The deliverable is coverage and exact
+joinability, or the smallest set of fields needed if coverage is zero.
+The review should state what the engine army value can establish and
+reuse the existing threat analysis. No code edits, scripts, builds,
+publishing, real games, replays, or PPO were authorized. Claude received
+the message at 22:21:34 and the session was busy on read-back.
+
+### 2026-11-29 22:38 Kyiv — Scope a matched army-strength pilot
+
+Claude completed the archive inventory at 22:28. Neither army can be
+measured at any of the 18 fatal post-clearance encounters from existing
+artifacts. Teacher data describe other games and different decisions.
+The detailed result is in the Heroes-claude journal under "Army strength
+at the fatal post-clearance battles". A new battle record would need its
+job and battle identity, participants and composition, position, result,
+and enough context to interpret the engine's nominal strength value.
+
+Codex then joined those 18 incidents to the traced plan and found 16
+map-color pairs across 15 maps, with preserved engine and policy seeds.
+The recommended mechanism pilot, if authorized, is 60 games: all four
+original jobs on each of those 15 maps. The indices in the original
+sorted plan are 0, 4, 8, 20, 22, 26, 28, 41, 50, 53, 73, 92, 101, 103,
+and 104. Select after assigning the original seed and job identities,
+so that filtering the maps does not change the random generator's draw
+positions. If the existing CLI is used without a job filter, its first
+59 original maps preserve the original assignments for 236 games and
+contain 12 historical incidents. The selected pilot can diagnose
+a mechanism, not estimate its frequency across fresh maps. Require
+complete, uniquely joined battle records and report how many relevant
+incidents recur; the previous repeat matched only 200 of 472 games in
+all compared fields. If the pilot produces too few independent cases,
+report the uncertainty. A fresh outcome-unselected sample is a separate
+choice if population estimates are needed.
+
+Claude's desktop had no accessible window after reopening the app, and
+its verified interactive process had no registered detached session ID.
+Codex completed the read-only sample design without sending a new prompt
+or changing engine code. The engine recorder, isolated runtime build and
+any game launch remain for the user's decision. No new job was running.
+
+### 2026-11-30 00:37 Kyiv — Accept the pending desktop preparation prompt
+
+The user pointed out a pending button in Claude. Codex verified the
+existing Heroes-claude session in the actual Desktop UI. Its Suggested
+next actions card asked whether to prepare the amended battle record for
+review and offered "Yes, prepare it". That card did not appear in the
+saved transcript, and earlier idle checks missed it when the Desktop UI
+had no accessible window. It was a preparation choice, within the user's
+delegation. Codex pressed the button, and the transcript recorded "Yes,
+prepare it" at 00:36:57 with Claude busy on read-back.
+
+Codex updated the existing 15-minute monitor to inspect Desktop-only
+question cards and suggested actions whenever Claude is idle without a
+job, and to surface an unverified card state if the UI cannot be loaded.
+The expected deliverable is the amended battle record for review. An
+additional real-game evaluation and PPO remain separate user decisions.
+
+### 2026-11-30 01:20 Kyiv — Retain one plan seed for the battle recorder review
+
+Claude finished the accepted preparation at 01:19. The opt-in recorder,
+local `claude-nk-battle-v1` runtime and frozen `src-battle1` are ready.
+Claude reported a clean plugin build and 148 passing local tests. Its
+proposal is 16 smoke games and up to 472 matched games. The real C++ path
+has not been exercised in a game. See the Heroes-claude journal under
+"Army strength at the fatal post-clearance battles: the battle record".
+A static review confirmed the feature is gated and separate from policy
+observations. If reusing outputs after any future interruption, verify
+full plan and runtime identities in addition to completed job numbers.
+
+The verified Desktop card offered to add another plan seed and double
+the sample. Codex chose "Keep one seed" to retain the existing bounded
+proposal pending real validation and the user's choice of launch budget.
+The transcript recorded this reply at 01:20:16 and Claude resumed. This
+is a preparation decision and does not authorize the smoke stage, the
+472-game proposal, Codex's 60-game pilot option, or PPO. No batch was
+active on verification.
+
+### 2026-11-30 01:37 Kyiv — Launch the approved battle-record evaluation
+
+The user explicitly approved the whole prepared run after seeing that it
+contains 16 smoke games followed automatically by 472 games if the record
+passes. The user delegated routine decisions and requested no repeat
+permission checks. Codex verified no matching process or output, checked
+that the script SHA-256 was `9a1e956e4e79cce2f62b7caf4f95a0a2bf4824eed1c1e92ee3eaaeb5cf705689`,
+and launched `/bin/bash /Users/orsi/Projects/Heroes-artifacts/claude-nk-orient/run_battle.sh`
+at 01:37:19 as PID 51668 in its own session. Its output is
+`/Users/orsi/Projects/Heroes-artifacts/claude-nk-orient/logs/battle.out`.
+The launcher verified frozen source `src-battle1`. Its smoke plan shows
+16 jobs on four maps, seed 2026129900, Pawn Nullkiller, BattleAI, trace
+and battle record enabled, and the existing 365-day and 327680-decision
+limits. The main plan is 472 jobs, seed 2026129902. No PPO is part of the
+approved experiment. Codex is monitoring the smoke gate, exact main job
+identities and final report. Routine recovery, if needed, must preserve
+this experimental setup and its evidence.
+
+### 2026-11-30 01:40 Kyiv — Battle-record smoke gate passed
+
+At 01:40:27 the existing gate confirmed all 16 real games completed
+without failures or refused Nullkiller requests. Eight used the turned
+view. All traces contained a battle record and no joins failed. The
+report matched 228 battles, including 226 with both players' totals when
+both had a town. The same process continued to the approved 472-game
+main batch on 118 maps, seed 2026129902. The smoke gate and transition
+are recorded in `claude-nk-orient/logs/battle-driver.log`.
+
+### 2026-11-30 01:53 Kyiv — Battle-record evaluation completed
+
+The approved launch finished at 01:53:00, 15m41s after launch. The main
+batch took 751.9s and contained exactly all 472 planned unique game and
+trace IDs. The game jobs, seed, checkpoint and map manifests matched
+`trace-2026129902`. Among the seven runtime files hashed by the plan only
+the ExplorerRL plugin had changed. There were zero failures, refused
+Nullkiller requests or trace-join exclusions. Both arms scored zero wins:
+usual 216 losses and 20 cutoffs with 3 starting-town captures; turned
+210 losses and 26 cutoffs with 2 starting-town captures. Across the
+arms, 21 games had a visible first takeover of a town, without previous
+recorded policy ownership of that town. All results are from a frozen
+policy without PPO. See `claude-nk-orient/evals/battle-2026129902/summary.json`
+and `claude-nk-orient/evals/battle-report.txt`.
+
+The registered reading is army growth before advancing: in 154 of 176
+qualifying fatal field-battle episodes over 23 games and 18 maps, the
+Nullkiller hero's estimated strength equaled or exceeded the bot's
+whole army. In 22 episodes Nullkiller's hero outmatched the local force
+but not the whole army. As a read-only sensitivity check, requiring
+exact guard coordinates before the loss retained 164 episodes across
+20 games and 15 maps, of which 144 had the same overall disadvantage.
+Only 30 of 472 games' clearances were confirmed by exact coordinates,
+compared with 44 by creature type alone. Counting only the first
+qualifying loss in each of those 20 games gives 12 with an overall
+disadvantage. The all-episode percentage is enlarged by repeated,
+often much later losses. This observational result does not establish
+that the model learned or that any specific buildup would win.
+
+### 2026-11-30 01:54 Kyiv — Analyze army strength at the first fatal advance
+
+Codex sent the verified completed run and coordinate sensitivity to
+Claude. The next read-only check is when the strength gap opened at the
+first fatal advance: already at exact route clearance, later while the
+bot still held its starting town, or after that town fell. Report
+matched counts and unknowns and a metric for a later training change.
+The existing Claude transcript recorded receipt at 01:54:15 and the
+session was busy on read-back. This handoff starts no new experiment.
+
+### 2026-11-30 02:23 Kyiv — Prepare opt-in fixed-day army totals
+
+Claude completed the saved battle-record analysis. Of 20 games with a
+first qualifying fatal advance after exact-tile clearance, 14 were
+already trailing in total army strength at clearance, 2 fell behind
+later while holding the starting town, and 4 still led overall but lost
+a weaker isolated hero. None of those first losses followed own-town
+capture. In the usual arm, Nullkiller led at the first battle on or after
+day 7 in 155 of 200 games with that observation. Battle timestamps vary,
+so this is not a fixed-day baseline. See the Heroes-claude research log
+under "The battle record in games (observed)" and the private analysis
+folder `claude-nk-orient/analysis/battle-2026129902`.
+
+The actual Desktop card asked whether to prepare a daily parity record.
+Codex accepted the routine preparation in one scoped reply: extend the
+existing opt-in evidence and evaluator, use a defined start-of-day point
+for both armies on days 7, 14 and 28, preserve terminal outcomes and
+missing measurements distinctly, and keep the record out of policy
+observations. Existing tests or synthetic checks can validate it. No
+separate tool, publication, frozen runtime, game launch, or PPO was
+requested. The verified transcript recorded the reply at 02:22:50 and
+Claude was busy on read-back.
+
+### 2026-11-30 02:49 Kyiv — Freeze the daily army measurement for review
+
+Claude completed the local opt-in day record at 02:36. It takes army
+snapshots for both sides on days 7, 14, and 28 before the first action
+and keeps early outcomes and unavailable measurements distinct. The
+plugin compiled and 151 local tests passed. The actual Desktop card
+asked whether to freeze a runtime and source for review. Codex approved
+an isolated snapshot, exact smoke command and preservation checks; no
+new runner or launch was part of that reply. Claude received it at
+02:49:49 and began preparation.
+
+### 2026-11-30 02:51 Kyiv — User delegates the local campaign to Claude
+
+The user instructed Codex to tell Claude to make project decisions and
+carry them through without asking for routine approvals. Codex sent an
+English directive in the verified existing Claude Desktop session and
+saw the message in that chat while the earlier task was running. The
+user delegates choosing, launching, monitoring and recovering local
+Heroes RL work, including evaluation, self-play and PPO. This supersedes
+the earlier per-run restriction within Claude's local campaign. The
+directive retains automated battles, held-out Small-map validation,
+existing reward constraints, isolated state and local evidence. Spending,
+permission changes, destructive changes and publishing are outside the
+routine delegation. Codex updated the standing monitor for this scope.
+
+### 2026-11-30 02:57 Kyiv — Claude exercised the fixed-day record in real games
+
+The autonomy directive was included in Claude's request after its queue
+entry was consumed at 02:51:37. Claude froze `claude-nk-parity-v1` and
+`src-parity1` and independently launched the planned real smoke stage.
+All 16 games finished in 197.0s with zero failures or refused requests.
+The gate matched 203 battles and all 34 expected day records: 15 on day
+7, 10 on day 14, and 9 on day 28. No record was missing or irregular.
+The smoke game outcomes were 13 losses and 3 cutoffs, diagnostic only.
+See `claude-nk-orient/evals/parity-smoke/` and `logs/parity-smoke.log`.
+
+At the 03:05 check, Claude was preparing a training-only bounded bonus
+for own army strength at those days and validating the integration.
+The option is off by default. No training game or PPO update was observed
+yet. Codex let the delegated task advance without a new handoff.
+
+### 2026-11-30 03:09 Kyiv — Claude launches the early-army comparison
+
+Under the user's campaign delegation, Claude started `parity1` detached
+at 03:09:22 from separately copied warm checkpoint 2072. The experiment
+interleaves six 100-game PPO rounds per arm with matched starting maps
+and seeds. C retains the existing reward. P adds only a capped bonus for
+the policy's own army at days 7, 14 and 28, weight 0.2 with reference
+strengths 4400, 5100 and 15500. Both use the opt-in parity record and
+BattleAI. The new signal does not depend on town ownership or expose
+hidden data to the policy. A later 708-game held-out Pawn Nullkiller
+evaluation will compare the frozen parent, C and P without PPO. Day-14
+parity is the primary diagnostic; capture and win outcomes judge strength.
+
+At 03:20, the first 100 C self-play games were recorded: 22 Red wins,
+22 Blue wins, 56 cutoffs and zero failures. The trainer was still active
+and the updated checkpoint was not yet observed. The choice, source and
+runtime identities are in the Heroes-claude journal under "Early army
+parity". Execution evidence is `claude-curriculum/logs/parity1-train.out`
+and `claude-curriculum/stages/parity1/arms/C/log.jsonl`. Codex left the
+active training in place.
+
+### 2026-11-30 03:34 Kyiv — Verify the first paired PPO updates
+
+C and P finished round 1 at 03:22 and 03:34. Both started with the same
+`159094f8e3d5…` weights. All 100 game numbers, engine and policy seeds,
+outcomes and game lengths match across the arms. Each update admitted
+200 trajectories and 14,922,955 samples and took 20 optimizer steps.
+Weights changed to `e4ac05acf9ae…` for C and `acf0e24a4f56…` for P, both
+stored independently as update 2073. Collection took 430.9s and 435.3s;
+PPO took 324.8s and 320.6s. This establishes that the reward difference
+changed the trained weights. The paired playing-strength evaluation is
+still pending. Round 2 C had started and was making progress at 03:37.
+Evidence is in the two arm logs under `claude-curriculum/stages/parity1/arms/`.
+
+### 2026-11-30 06:02 Kyiv — Early-army training completed and held-out evaluation started
+
+Both parity1 variants completed six 100-game rounds without a failed
+training game. Each logged 120 optimizer steps and six distinct trained
+weight hashes. C admitted 100,825,861 samples, collecting for 3,222.6s
+and updating for 2,270.6s. P admitted 96,355,161 samples, collecting for
+2,860.8s and updating for 1,976.2s. The common starting weights were
+`159094f8e3d5…`; frozen update 2078 weights are C `9a7179d2b3e4…` and P
+`832b8569e980…`. Training ran from 03:09:22 to 06:01:57. The two final
+models and unchanged parent then entered the 708-job Pawn Nullkiller
+evaluation on both colors of 118 held-out Small maps, seed 2026130201,
+without PPO. At the first check, 217 results had been logged and the
+single evaluator was active. Analysis and results are under
+`claude-curriculum/stages/parity1/evals/nk-2026130201` and
+`claude-curriculum/logs/parity1-eval.log`. No interpretation of partial
+playing-strength data was made. Claude set up and monitored the launch.
+
+### 2026-11-30 06:21 Kyiv — Held-out early-army evaluation completed
+
+The parity1 evaluator completed all 708 planned matches in 1,153.9s.
+Each named policy had 236 matching map-color jobs and no technical
+failure or refused EndTurn request. Parent/C/P results respectively were
+0/0/0 wins, 212/211/213 losses and 24/25/23 cutoffs. Counts of games
+with Nullkiller's starting town taken were 2/0/0. In visible town
+ownership, 11/3/4 games had a first capture of a previously opponent-held
+town without earlier recorded policy ownership. The broader town-taken
+counter including retakes is 28/4/13.
+
+At the start of day 14, 32 parent, 36 C and 44 P games reached parity or
+better out of 236 each, with early losses counted as failures. P alone
+passed in 24 matched map-sides and C alone in 16 (two-sided paired sign
+test p=0.268). No day outcome was unavailable. The bonus gave no
+clear improvement on the primary comparison, and none of the models
+won. The parent took the enemy start twice while the trained arms
+never did. Codex verified outcomes and trace coverage from
+`claude-curriculum/stages/parity1/evals/nk-2026130201/`. Claude was
+working on its interpretation; no new experiment was active at 06:21.
+
+### 2026-11-30 06:25 Kyiv — Claude tests a higher army-reward weight
+
+Claude interpreted the completed held-out test under the delegated
+campaign. Day-14 parity was inconclusive and all policies had zero wins.
+The logged attack events at towns held by Nullkiller fell from 135 for
+the parent to 5 for C and 34 for P. The broader town-taken outcome
+(including retakes) likewise fell from 28/236 to 4/236 and 13/236.
+
+Claude decided on one new dose, P5: weight 0.5 instead of 0.2, same
+army references and starting warm 2072 weights, same six round seeds,
+map mix, runtime, frozen source and PPO settings. It started detached at
+06:25:32. It will be evaluated without PPO on the same 236 held-out
+map-color jobs for comparison with parent, C and P. Check day-14 parity
+and retention of town-taking, and report wins, losses, cutoffs and
+failures. At 06:35 the first 100 self-play games had finished with 22
+wins per color, 56 cutoffs and zero failures, and the first update had
+not been observed. See `claude-curriculum/logs/parity1-P5-train.out` and
+the Heroes-claude journal under "Early army parity: a stronger dose".
+Codex left the authorized active training in place.
+
+### 2026-11-30 07:46 Kyiv — Higher army-reward evaluation completed
+
+The P5 arm of the early-army experiment finished training at 07:40.
+From warm 2072, it collected 600 usable self-play games in six rounds
+of 100 and ran 120 PPO optimizer steps with no failed games. The final
+checkpoint was P5's `update-002078.pt`, separate from C and P.
+
+The 07:46 evaluation reused all 236 map, color, engine-seed and policy-seed
+combinations and the same VCMI runtime as the earlier comparison. P5
+finished at 0 wins, 214 losses, 22 day cutoffs, and 0 technical failures
+against Nullkiller on Pawn. It took no enemy starting towns. The town
+capture counter was 7/236, including one own-town retake, versus 28/236
+for the parent, 4/236 for C, and 13/236 for P. P5 reached army parity on
+day 14 in 32/236 games, compared with 32/236 for the parent, 36/236 for C,
+and 44/236 for P. The stronger bonus did not improve the measured result.
+See `claude-curriculum/stages/parity1/evals/nk-2026130201-P5/summary.json`
+and `claude-curriculum/stages/parity1/evals/nk-2026130201-P5-report.txt`.
+Claude was already analyzing early losses across the 944 matched games
+at 07:51, so Codex verified the result and left the work in progress.
+
+### 2026-11-30 08:04 Kyiv — Overnight recap and visible neutral stack sizes
+
+The morning check verified three completed arms from warm 2072: C
+(control), P (army-bonus weight 0.2), and P5 (0.5). Together they ran
+1,800 self-play games and 18 PPO updates. The held-out matrix used 118
+fresh engine-generated Small maps on both sides for the parent and
+three trained arms. It yielded 0 wins, 850 losses, 94 day cutoffs and
+0 technical failures in 944 games against Nullkiller on Pawn. The
+parent alone took two enemy starting castles. Neither dose improved
+day-14 army parity convincingly. The morning report was issued on
+this check; the standing connection monitor continues.
+
+Claude decided to implement an opt-in coarse neutral stack-size band
+instead of repeating the army-bonus sweep. In the parent's recorded
+games, neutral stacks the policy attacked accounted for 97 of 117 hero
+losses before day 7. Before day 14 it started 74 neutral battles
+against stacks at least four times its strength and won none. The
+policy saw the creature type but lacked the size range available in a
+human player's hover text. Claude is wiring that visible range through
+engine, Python/native policy and training/evaluation, and preparing
+backward-compatible warm-start verification. No result from this
+feature has been measured. The next relevant checks are observation
+visibility, compatibility, early neutral-battle losses and retention
+of town-taking on the matched Nullkiller jobs. Claude had already
+started this delegated work; no reply or reconnect was needed.
+
+See Heroes-claude `docs/research-log.md`, "Early army parity: the
+stronger dose (observed)", and `claude-curriculum/stages/parity1/analysis/early_losses.txt`.
+
+### 2026-11-30 08:12 Kyiv — Claude launches the neutral stack-size comparison
+
+Under the user's delegated local campaign, Claude froze the stack-band
+runtime and source, reported 163 passing local tests, and started B5 at
+08:12:38. This is six rounds of 100 self-play games from a derivative of
+warm 2072 whose new input weights start at zero. It keeps the P5 bonus,
+seeds, map mix, and PPO settings. The visible size range is the new
+observation. The planned held-out evaluation uses the same 118 Small
+maps, both colors, Nullkiller on Pawn, and automatic tactical combat.
+
+At 08:22, all first-round games had finished with 22 Red wins, 22 Blue
+wins, 56 day cutoffs and zero failures. The trainer was still in the
+first PPO update. Running Claude's read-only `round1_identity.py` over
+the 100 matched game records found one difference: Blue took 29,821
+choices versus 29,820 in engine seed 336250482. All other fields in
+that check agreed. The stated exact match criterion therefore needs
+review before using P5 as the sole control. Claude had already queued
+a background first-round check. Codex left the active run in place,
+with no reconnect or reply needed. See `claude-curriculum/logs/bands1-B5.log`
+and the Heroes-claude journal section "Neutral stack sizes shown to the
+policy".
+
+### 2026-11-30 08:27 Kyiv — Claude adds a same-runtime control
+
+B5's first update saved at 08:25, after 100 usable games and 20
+optimizer steps. The weights changed (`8aba980e4eab` to `747b1456f6ab`)
+and all 144 weights connected to the size ranges moved from zero.
+The one-decision difference in the first round failed the experiment's
+predefined exact replay check, despite matching outcomes and telemetry.
+
+Claude queued one 100-game N5 control round after B5's training and
+held-out evaluation. N5 uses the same frozen runtime and parent as B5
+with the size observation off. Claude will compare game records and
+updated weights and optimizer moments outside those input columns with
+P5. If they match exactly, P5 can serve as the full control. Otherwise,
+Claude will finish and evaluate N5 separately. The current B5 run was
+left in place. Its second 100 games completed with zero failures by
+08:34 and the second PPO update was underway. No new Nullkiller
+outcome or connection action yet. See `bands1-chain.out`, `bands1-B5.log`,
+and "Neutral stack sizes shown to the policy" in the Heroes-claude journal.
+
+### 2026-11-30 09:31 Kyiv — Neutral stack-size training completed
+
+B5 finished all six rounds at 09:31:40, with 600 usable self-play games,
+zero failures, and 120 optimizer steps. The last update changed weights
+from `86aacb033029` to `9d34fadae7ab` and saved B5's `update-002078.pt`.
+At 09:32 Claude's detached chain started the 236-game held-out evaluation
+against Pawn Nullkiller. The plan names that checkpoint, 118 Small maps,
+both colors and BattleAI. It was in progress when checked at 09:34. The
+N5 control is still queued. No new verdict on playing strength yet.
+See `claude-curriculum/logs/bands1-B5.log`, `bands1-eval-B5.log`, and
+`stages/bands1/evals/nk-2026130201-B5/plan.json`.
+
+### 2026-11-30 09:38 Kyiv — Neutral stack-size evaluation completed
+
+B5 at 2078 completed all 236 map-color jobs on the same 118 held-out
+maps and the same engine and policy seeds as P5. Against Nullkiller on
+Pawn with BattleAI, B5 recorded 0 wins, 208 losses, 28 day cutoffs, and
+0 technical failures. It took a Nullkiller-held town in 13 games,
+including 4 own-town retakes and 9 other towns. No enemy starting town
+fell. For P5 the corresponding counts are 0 wins, 214 losses, 22 day
+cutoffs, 0 failures, and 7 captures including 1 retake.
+
+By day 14, army parity was reached in 45 B5 games versus 32 P5 games
+(30 B5-only and 17 P5-only map-sides, p=0.079). B5 started 131 neutral
+battles before day 14 against at least twice its own strength, versus
+163 for P5. Those were in 108 versus 121 games (paired p=0.187). The
+direction is promising; the predefined parity threshold was missed,
+and the comparison depends on checking the N5 control. At 09:49 N5
+had played its first 100 games without failures and its PPO update
+was in progress. Claude was analyzing and prepared continuation;
+Codex left the work in place, with no reconnect needed. See
+`stages/bands1/evals/nk-2026130201-B5/summary.json` and
+`stages/bands1/analysis/eval_compare_B5.txt` under `claude-curriculum`.
+
+### 2026-11-30 09:52 Kyiv — Claude proceeds with the full same-runtime control
+
+N5's first 100 games and 20 PPO steps completed at 09:51 without
+failures. Three games differed from P5 by one seat decision each, with
+matched outcomes and armies, and non-band weights and Adam moments
+changed differently. The band columns in N5 remained zero. Similar
+one-decision differences occur among the earlier arms even with the
+same gameplay settings. The exact replay shortcut failed. Claude
+started N5 rounds 2–6 in the same runtime with the size bands off,
+followed by its 236 matched held-out games. Claude made and scheduled
+the decision before Codex checked. See `bands1-chain.out` and the
+Heroes-claude journal section on B5's held-out evaluation.
+
+### 2026-11-30 10:03 Kyiv — Claude queues a penalty for lost neutral battles
+
+Claude chose a separate six-round arm from the original band-ready
+parent, keeping B5's size ranges, bonus, seeds, map mix, and PPO
+settings. The addition charges a seat 0.25 when it starts and loses a
+neutral battle; wins and defensive battles are excluded. The first
+four such losses per seat-game are charged, for a maximum of 1. Claude
+added the cap before launch because repeating late battles could make
+an uncapped penalty outweigh the final outcome. The frozen experiment
+is queued after N5 training and evaluation. Compare early dangerous
+attacks, day-14 army parity, and preserved route clearance and town
+capture on the same held-out plan. At 10:05 N5's second PPO was underway
+and D5 had yet to start. Claude was active, so no delivery or reconnect
+was needed. See `stages/defeat1/chain.status` under `claude-curriculum`
+and the Heroes-claude journal section "A penalty for neutral battles lost".
+
+### 2026-11-30 11:04 Kyiv — Same-runtime control finished and defeat-penalty training started
+
+N5 completed 600 self-play games with zero failures and six changed
+checkpoints, 20 optimizer steps per update. Its 236 evaluation jobs
+matched B5's maps, colors, engine and policy seeds, and runtime. N5
+recorded 0 wins, 212 losses, 24 day cutoffs and 0 failures against
+Pawn Nullkiller. It took a Nullkiller-held town in 21 games, including
+8 own-town retakes, and took the enemy start in one game. In B5 the
+same numbers were 0 wins, 208 losses, 28 day cutoffs, 0 failures, 13
+captures including 4 own-town retakes, and no enemy start. Day-14
+parity was reached in 37 N5 games and 45 B5 games (21 N5-only and 29
+B5-only map-sides, p=0.322). The matched comparison did not confirm
+an improvement against Nullkiller from showing neutral stack sizes.
+See `stages/bands1/analysis/eval_compare_N5.txt` and both summaries.
+
+The previously queued D5 start was observed at 11:04:33. Its start
+record confirms warm weights `8aba980e4eab`, stack bands on, and
+`defeat_penalty=0.25`. The first of six 100-game self-play rounds was
+running, with no outcome yet. Claude was reading and analyzing the
+completed control; no reply or reconnect was needed. See
+`claude-curriculum/logs/defeat1-train.out`.
+
+### 2026-11-30 11:08 Kyiv — Claude accounts for run-to-run variation
+
+For the same training settings with size inputs off, N5 and P5 took a
+Nullkiller-held town on 20 and 6 exclusive map-sides respectively of
+236 matched jobs (paired sign test p=0.009). In common they took one.
+That spread exceeds the B5–N5 difference attributed tentatively to
+the intervention. Small game differences and differing PPO weights
+were observed before the final evaluation, so one run per setting
+cannot isolate a reliable training effect. Claude amended the D5
+reading before its first update: judge differences against the
+replicate spread and prefer another training replicate or checkpoints
+at several intervals if the evidence stays within that spread. See
+Heroes-claude `docs/research-log.md`, "A penalty for neutral battles
+lost: how D5 will be read, given the replicate noise".
+
+At 11:17 the first of six D5 updates saved 2073 after 100 usable games
+and 20 optimizer steps. The weight hash changed from `8aba980e4eab` to
+`259755e14903`. Codex checked 200 seat-game penalty records: 138 were
+charged, 62 exceeded four eligible losses, and every record matched
+0.25 per charged loss and the four-loss cap. Round two was collecting
+at 11:20. Claude had already arranged the continuation; no reconnect
+or message was needed. Source: `stages/defeat1/arms/D5/log.jsonl` under
+`claude-curriculum`.
+
+### 2026-11-30 12:33 Kyiv — Defeat-penalty evaluation completed
+
+D5 finished six rounds at 12:24:58. All 600 games were admitted with
+zero failures, all six updates changed weights, and each took 20
+optimizer steps. Final D5 2078 weights were `47c8ac3ce260`.
+
+The 236 matched held-out jobs against Nullkiller on Pawn finished at
+12:32:59: 0 wins, 213 losses, 23 day cutoffs, 0 failures. D5 took a
+Nullkiller-held town in 25 games versus 13 for B5, including 11 versus
+4 retakes of its own start and 2 versus 0 enemy starting towns. The
+paired town margin (23 D5-only versus 11 B5-only, p=0.058) did not
+exceed the same-settings P5–N5 margin of 14. Day-14 army parity was
+36/236 versus 45/236, so the primary objective was not met.
+
+From day 28 onward, neutral attacks against at least twice the hero's
+side strength fell from 59.3 to 17.0 per 1,000 game-days, a larger
+absolute difference than the P5–N5 rate spread of 21.9. Before day 14,
+such attacks occurred in 91 games versus 108 (paired p=0.082).
+Training's early neutral defeats did not reliably fall under the
+predefined rule. The descriptive late-game behavior change did not
+produce a win. Claude was evaluating the results against the recorded
+criteria at 12:36. Codex left it working, with no reconnect needed.
+See `stages/defeat1/evals/nk-2026130201-D5/summary.json` and the paired
+analysis logs under `stages/defeat1/analysis`.
+
+### 2026-11-30 12:42 Kyiv — Claude starts longer paired training
+
+After the six-round defeat-penalty comparison missed the day-14 and
+fight-selection criteria, Claude chose the previously specified longer
+comparison. At 12:41:59 the detached long1 chain started from isolated
+copies of both 2078 checkpoints: D5L keeps the penalty, B5L is its
+no-penalty control. Both keep the same runtime, size bands, army bonus,
+map mix and PPO settings. Each arm is scheduled for 18 more rounds of
+100 games, on the same 18 round seeds. The checkpoint evaluations are
+at 2084, 2090 and 2096, 236 held-out games per arm at each checkpoint,
+against Pawn Nullkiller with automatic battles and PPO off. The first
+block's evaluations are estimated around 15:40 Kyiv, the last around
+21:40. Intermediate results are descriptive. Check for sustained gains
+in day-14 army parity and fight selection, keeping town-taking and
+wins as separate outcomes. The two arms share one pair of training
+runs, so checkpoints are correlated.
+
+At 12:50 D5L was collecting the first 100 games. Claude had already
+launched and scheduled monitoring for the plan. Codex did not send a
+message or reconnect. See `claude-curriculum/stages/long1/chain.status`
+and Heroes-claude `docs/research-log.md`, "Longer training of the
+penalty arm and its control".
+
+### 2026-11-30 15:42 Kyiv — Claude resumes the longer-run evaluation after a validation stop
+
+Both arms finished six more PPO updates and 600 games each by
+15:39:56. The chain's validation stopped because one control game
+ended before Blue made a decision. That game was admitted, and 199
+seat trajectories were valid for the affected update. Claude updated
+the local check to require the expected recorded exception for a
+zero-action seat, reverified all 12 updates and resumed the chain at
+2084 without rerunning games. The logs verify all 1,200 games admitted,
+zero game failures, 20 optimizer steps per update and changed weights.
+See `stages/long1/analysis/verify_2084.txt` under `claude-curriculum` and
+Heroes-claude's journal section on block 1's validation stop.
+
+### 2026-11-30 15:49 Kyiv — The penalty arm wins one game against Pawn Nullkiller
+
+D5-2084 ended its held-out evaluation at 15:49:54: 1 win, 212 losses,
+23 day cutoffs and 0 technical failures in 236 games. It took a
+Nullkiller-held town in 20 games and the opponent's starting town in
+one game. The winning job was 9000074, Blue, on
+`rmg-2SM2c-36-normal-s2026129740-supported.vmap`. The engine recorded
+a natural win on day 227. The first capture of the enemy start
+was day 172 and the seventh was day 227. The plan names frozen
+D5L 2084, Pawn difficulty and BattleAI. See
+`stages/long1/evals/nk-2026130201-D5-2084/summary.json` and
+`games.jsonl` in that directory. The control evaluation had
+started by 15:50. This is a first observed win in this series,
+with no conclusion about the penalty's effect or reliable win
+rate. Claude's chain is advancing; no reconnect or reply was needed.
+
+### 2026-11-30 15:57 Kyiv — Both 2084 evaluations complete
+
+B5-2084 finished the control evaluation at 15:57:24: 0 wins, 208
+losses, 28 day cutoffs and 0 failures. It took a Nullkiller-held town
+in 14 games, of which two were own-town retakes, and did not take an
+enemy starting town. D5-2084 and B5-2084 played the same 236 map, color,
+engine-seed and policy-seed combinations. The penalty model had the
+block's sole win and 20 capture games, including 11 own-town retakes.
+The paired game-result comparison was 8 map-sides better for the penalty
+arm and 11 better for the control (p=0.648). The block provides one win
+and no overall superiority conclusion. The chain went on to block 2
+(2085–2090) as planned. Claude was analyzing prior evaluations, with no
+message or reconnect needed. See `stages/long1/analysis/eval_compare_2084.txt`
+and the two evaluation summaries under `claude-curriculum`.
+
+### 2026-11-30 16:20 Kyiv — Claude prepares practice starts without a hero
+
+Claude explored the saved early-game traces after the 2084 evaluation.
+In the two 2084 arms, 97 games started day 7 with no hero; only nine
+of those had a hero again at day 14. The generated starts' towns
+contained a fort with no tavern or creature dwelling. In the recent
+control's generated self-play starts, 60 of the 66 seat-games that
+never attempted recruitment had lost their original hero to a
+neutral fight, and none of the 66 built a tavern or hired a hero.
+The data support a recovery hypothesis, with causality still open.
+
+Claude prepared a separate 12-round comparison after long1. The
+experimental mix has 30% starts with one side holding a town and no
+hero, the control retains the current mix, and both use the same
+parent, settings, and automatic combat. It will check recovery and
+day-14 army parity, then town-taking and wins in the normal-start
+held-out Nullkiller plan. Claude chose B5L 2096 as the common parent
+unless the prewritten long1 verdict favors D5L on day-14 parity.
+The 124 training-map copies and local tests were prepared. A four-game
+engine smoke test is planned before the new training. At this check
+only long1 was running; D5L had finished round 7 and B5L was updating.
+No message or reconnect was needed. See the two "Recovery after losing
+the last hero" sections in the Heroes-claude journal.
+
+### 2026-11-30 19:02 Kyiv — Both 2090 evaluations complete
+
+Long1 block 2 admitted 600 additional self-play games per arm. All
+updates chained to checkpoint 2090, the jobs matched, and penalties
+were logged only in D5L. Evaluation used the same 236 map, color,
+engine-seed and policy-seed combinations as at 2084.
+
+Against Pawn Nullkiller, D5-2090 recorded 2 wins, 208 losses, 26 day
+cutoffs and zero failures. It took at least one opponent-held town in
+23 games and the opponent's starting castle in three. Both wins were
+Blue game-engine natural terminals. Job 9000074 won again on day 173
+(previously day 227 at 2084). Job 9000044, a cutoff at 2084, won on
+day 40 after taking the enemy start on day 33. B5-2090 recorded 0
+wins, 213 losses, 23 day cutoffs, zero failures, 11 games with a capture
+and no enemy starting castle taken. The paired game-result comparison
+was 15 map-sides better for D5-2090 and 9 for B5-2090 (p=0.307).
+Day-14 army parity was 43/236 and 46/236, respectively. Progress in
+observed wins remains intermediate, pending the comparative check at
+2096. Claude was analyzing block 2 and the chain had begun block 3,
+with no message or reconnect needed. See
+`stages/long1/analysis/eval_compare_2090.txt` and the two 2090 evaluation
+directories under `claude-curriculum`.
+
+### 2026-11-30 19:10 Kyiv — Claude defines the replicate margin for the 2096 verdict
+
+After reviewing 2090 and before the 2096 evaluation, Claude specified
+that the final difference must exceed the N5–P5 same-settings gap
+both in absolute discordant map-side count and in its share of the
+discordant cases (equal shares qualify). This resolves a borderline
+town result at 2090 and is an amendment after intermediate data,
+before the final checkpoint. The dry run reproduces the intermediate
+counts. The final comparison uses the existing plan and threshold
+checks. At 19:21, the penalty arm had saved 2091 and the control's
+first hundred games of block 3 were running. Claude had already
+implemented the reading rule, with no dispatch or reconnect needed.
+See `stages/long1/analysis/verdict.py` under `claude-curriculum` and
+Heroes-claude's journal amendment on the 2096 verdict.
+
+### 2026-11-30 19:38 Kyiv — User sets the long1 completion and stop point
+
+The user asked Claude to finish the current stage regardless of how
+many hours remain, run the necessary checks, document the result and
+stop. Codex confirmed that long1 was in its final block and that
+heroless1 had only been prepared. Codex sent the instruction to the
+existing Heroes-claude conversation; the transcript records delivery
+at 19:38:33. Complete both arms through 2096, the planned matched
+Nullkiller evaluations, and verification. Save evidence and exact
+checkpoint references in the local journal. Hold the prepared
+heroless1 stage, its smoke games, and performance work pending the
+user's next instruction. The standing 15-minute monitor was updated
+to support only the active closeout and to remain read-only afterward.
+
+At 19:39 Claude acknowledged the stop point in its plan and recorded
+heroless1 as parked in the Heroes-claude research log. The closeout
+plan includes verification, a hash manifest, the final journal entry
+and waiting for the user.
+
+### 2026-11-30 22:03 Kyiv — Long1 training reached 2096
+
+Both arms finished all 18 additional updates by 22:03:19, with 1,800
+admitted self-play games, 360 optimizer steps, and zero failed
+games per arm. Each update changed weights. The final D5L and B5L
+weight digests begin `ee8bfbe243e1` and `e425a5d5770e`, respectively.
+The long1 checker verified the matched jobs, checkpoint chains and
+penalty application. The final Pawn Nullkiller evaluation started
+with D5-2096; B5-2096 follows. The closeout and journal handoff remain
+pending. `stages/long1/chain.status` and each arm's `log.jsonl` record
+the milestones. No reconnect or change to the active jobs was needed.
+
+### 2026-11-30 22:20 Kyiv — Final Long1 game results are in
+
+The chain completed both 2096 evaluations and exited at 22:20:06.
+The plans match all 236 map, color, engine-seed and policy-seed jobs
+and name checkpoint 2096 for their respective arms, Pawn Nullkiller,
+and BattleAI. D5-2096 recorded 0 wins, 217 losses, 19 day cutoffs,
+zero failures, and 16 games taking a Nullkiller-held town (two took
+its start). B5-2096 recorded 0 wins, 212 losses, 24 day cutoffs,
+zero failures, and 16 games taking a Nullkiller-held town (one took
+its start). The two wins observed at 2090 did not repeat at 2096.
+The summary files are in `stages/long1/evals/nk-2026130201-D5-2096`
+and `nk-2026130201-B5-2096` under `claude-curriculum`. Claude's
+existing watcher was alive at 22:20; the final analysis and handoff
+were pending. No later stage was running. No reconnect was needed.
+
+## 2026-12-16 14:21–14:25 Kyiv — Switch from VCMI to installed HotA
+
+The user cancelled the VCMI 10× campaign and requested a research engine
+using the installed Horn of the Abyss. The old hourly check was removed.
+Comparison 14 was stopped during its seventh run. Six of 16 entries had
+exited successfully in the private file
+`~/Projects/Heroes-artifacts/games-10x/results/batch-reg14.log`. The
+comparison is incomplete. No remaining comparison worker was observed.
+Previous code, checkpoints and artifacts were retained.
+
+Codex checkout `7e51f66f94ee` had pre-existing local changes. The ignored
+`HotA/Game` link resolves to `~/Desktop/HotA.app/Contents/Resources/Game`,
+the same directory as the existing Wine game link. The app metadata reports
+HotA 1.8.1 and Wine Crossover 23.7.1-1. Read-only identification with
+`plutil`, `readlink` and `shasum -a 256` gave the following digests.
+
+| File | SHA-256 |
+| --- | --- |
+| `h3hota HD.exe` | `5aaab925f06cccf23bb09814767590a95b84a557eb33d244800520be4f1f18de` |
+| `HotA.dll` | `1ed72766595ce5be50b0022fb42ed0369ec65ce0c5f2ef69bfcd76d3b6ceacc6` |
+| `HD_HOTA.dll` | `8532b6c9950ccfd3a3c617a145576e3f87deff24766c6ebf3b0a3f5352431f6b` |
+
+The [HotA plan](hota-roadmap.md) records the question and acceptance criteria
+before measurement. Can one M4 Max sustain 1,000 native maximum-difficulty
+games per hour or 5,000 neural self-play games per hour in separate full L
+workloads? The first unknowns are symmetric computer control, recovery of
+both decision streams and independent neural action execution.
+
+Claude Code received the assignment in English at 14:23 and permission
+for local offline HotA games, profiling and throughput comparisons at 14:24.
+An existing HotA instance was observed and excluded from research work.
+Hourly oversight was activated at 14:25. The requested private status file is
+`~/Projects/Heroes-artifacts/hota/status.md`. No HotA research outcome,
+training run, seed allocation or new checkpoint was verified at handoff.
+
+### 14:27 Kyiv — First implementation check
+
+Claude confirmed the cancellation and explicitly left the remaining
+comparison list and slice 13 unstarted. The process check showed no VCMI
+worker. Claude inspected the installed HotA bundle and launcher read-only
+and confirmed the live Wine prefix would be left alone. The next evidence
+needed is an isolated research instance and verification of both controllers.
+The existing game is excluded from both counts.
+
+## 2026-12-16 15:11 Kyiv — Move research to structured in-memory simulation
+
+Claude reported local revisions `fa7f5d4` and `59f0094`, with an isolated
+Wine launch, input controller and recording schema. The experiment reached
+an invisible window. The controller could not confirm screen contents.
+The last report was sent at 15:07 Kyiv according to its message timestamp,
+despite the 15:24 label in the status file. The profile for `probe4` allowed
+data writes to 13 original archives. Claude reported unchanged metadata.
+This setup is retired from research. No completed game was demonstrated.
+
+The user resolved the display question by removing the game client from
+the research path. No further screen capture, blind input or rendering is
+needed. The executable is optional as a source of reference information
+and absent from the simulation loop. The existing installation stays untouched.
+Claude received the revised instructions directly in English at 15:11:13
+Kyiv. The existing hourly monitor was updated in place.
+
+The new [milestones](hota-roadmap.md) require a versioned state, per-player
+observations and legal actions, checked state transitions, and deterministic
+reconstruction from recorded actions. The first check must show that an
+invalid action cannot alter the state or random stream. Save compact traces
+so a future viewer can replay selected losses. Defer the separate game client
+until an independently playing policy exists.
+
+The rules that change state and the teacher that selects actions require
+separate validation. We found no documented standalone AI interface in the
+[HotA manual](https://h3hota.com/en/documentation) or the
+[download listing](https://h3hota.com/en/download) reviewed today. That leaves
+teacher availability open. Results from a proxy or partial scenario must be
+identified separately. The requested two full-game rates and the restriction
+on training remain unchanged. No simulation throughput has been verified.
+
+### 15:12 Kyiv — Claude adopted the revised plan
+
+Claude Code marked the client work for suspension. The active plan lists
+the interface survey, C++ state and random streams, typed actions, replay
+hashes, local transition and rejection checks, and rate measurements.
+This verifies the plan change only. Implementation evidence is pending.
+
+## 2026-12-16 15:23–15:25 Kyiv — Switch to VCMI with the community HotA port
+
+The user stopped the standalone engine effort and selected headless VCMI with
+the [Horn of the Abyss port](https://github.com/vcmi-mods/horn-of-the-abyss).
+The earlier small-map performance queue and original HotA client work remain
+parked. The research question is whether one M4 Max can sustain 1,000 completed
+games per hour with maximum-difficulty Nullkiller in both seats and 5,000
+with real neural inference in both seats. These are separate runs on full
+random two-level L maps. The [plan](hota-roadmap.md) defines the workload,
+recording requirements and acceptance measurements.
+
+Codex stopped the previous Claude Code turn. The replacement task reached the
+Heroes session at 15:23:48 Kyiv. At 15:25 the live plan included pinning the
+port and engine, checking loaded content, lifting size and feature limits,
+tracing a complete L game per mode and measuring both rates. The existing
+hourly monitor was redirected in place. No standalone simulation process
+was observed. No new game result, weight update or throughput measurement was
+available at this checkpoint.
+
+### Configuration risks found during read-only review
+
+The local Codex checkout was at `7e51f66f94ee` with existing working changes.
+Claude was asked to verify equivalent settings against the active build.
+
+* `heroes/engine/process.py` defaults to difficulty 0 and disabled equipment.
+  `engine/NativeSession/EngineSession.cpp` also sets difficulty 0. Patch
+  `0023-builtin-opponent-evaluation.patch` enforces Easy in the historical
+  learner-vs-bot mode. Preserve that validation for its own experiments.
+  Confirm the actual players and King settings in the new two-teacher mode.
+* The local VCMI difficulty table maps 4 to King. The Nullkiller initializer
+  reads the start difficulty and separately logs effective open-map access.
+  Record both seats' visibility. Exclude hidden information from policy inputs.
+* `tools/freeze_runtime.py` takes Mods from the build. Verify active content
+  in each worker's runtime before timing a game.
+* `heroes/game/contract.py` accepts one level and `heroes/model/policy.py`
+  indexes tiles by x and y. Check that equal coordinates on different levels
+  stay distinct in views, action targets and replay data.
+
+### 15:25 Kyiv — Switch confirmed by Claude
+
+The private `~/Projects/Heroes-artifacts/hota/status.md` update reports
+local revision `1855adb`. Claude confirmed the standalone plan stopped
+before implementation, the source survey ended and the Wine and prior
+small-map jobs remain inactive. The update includes both requested rates,
+King for both Nullkiller seats and the configuration risks above. The next
+evidence is the pinned VCMI and port revisions, active content in a worker
+and a generated two-level L map. No rate has been measured.
+
+### 2026-12-16 16:27 Kyiv — First completed L game and partial baseline A
+
+Read-only review of `~/Projects/Heroes-artifacts/vcmi-hota`. Claude reports
+VCMI revision `6901839`. The replay identifies VCMI 1.7.5. The port manifest in
+`mods-1.7` specifies 1.8.005 and VCMI >= 1.7.3. The worker records HotA
+1.8.5, 12 town factions, both Nullkiller2 seats at difficulty 4, disabled
+cheats, closed maps and BattleAI. Seed 1001 failed at initialization.
+In `runs/first-l-a-20261216`, seed 1002 on Golems Aplenty ended in a red
+win on day 320 after 731.694 s including 2.033 s of generation. The
+38,389,693-byte replay contains requests from both seats and a game-end
+digest. Independent reproduction and training-label coverage remain open.
+
+At 16:27:20, 29 min 29 s into the six-worker, 2,400 s baseline,
+`runs/baseline-a-20261216/games.jsonl` and replay endings showed ten
+natural results on distinct 108×108×2 maps, seven red wins and three blue.
+Seed 2008 exited with signal 11 on day 117. Six games were outstanding.
+All ten completions used VCMI templates with the port active. Seeds 2013
+and 2014 used HotA templates and were pending. Water was randomized.
+These counts do not establish a sustained rate or full mechanics coverage.
+Claude inspected the crash and reported local two-level encoder checks.
+The neural path, delegated decisions and exact replay remain to be verified.
+No intervention was needed during active work.
+
+### 2026-12-16 17:24 Kyiv — Thread comparison and neural recruitment failures
+
+Read-only checkpoint under `~/Projects/Heroes-artifacts/vcmi-hota/runs`.
+The six-worker `baseline-a-20261216` summary covers 2,400 s, 18 starts,
+10 natural outcomes (15/h within this window), six cutoffs and two signal
+11 crashes (2002 and 2008). Both HotA templates hit the cutoff. The old
+per-game port flag was false. All 18 worker logs and engine metadata
+independently show HotA 1.8.5, the runtime spelling of 1.8.005.
+Claude reports a race fix in patch 0046. Its effectiveness remains open.
+
+In `threads4-a-20261216` (10 workers, four threads each, seeds 3001+),
+11 distinct map hashes had verified natural results by 17:24, six red
+and five blue wins. Both seats used Nullkiller2 at King with fog on,
+cheats off and BattleAI. All 11 maps used VCMI templates, 108×108×2,
+with random water. Seed 3017 has 32,315 red and 36,729 blue input records
+and a game-end digest of `b64f397382ea5d2f` in its compressed replay.
+These are engine requests. Label coverage and reproduction remain open.
+Concurrent B probes and unrelated CPU use limit comparisons.
+
+B used frozen SGa and SGb update 2240. Three seed 5001 probes failed
+on tavern IDs. The fourth hit the action limit on day 1,693. In
+`natural-b-20261216` seeds 5002 and 5003 failed on town economy data
+on day one and 5004 on recruitment merging on day 1,765. After support
+for mod identifiers and a temporary refusal of recruitment merges,
+`natural-b2-20261216` seed 5002 reached the 900 s wall limit on day
+3,866. It logged 2,712 red and 13,039 blue refusals, 142 BattleAI openings
+and no outcome. Both ExplorerRL seats initially saw 97 of 23,328 tiles.
+This does not verify hidden-state isolation throughout play.
+
+At 17:23 the existing Claude Code session received a request to check
+repeated refusals, support legal merges, recheck the same seed and fresh
+maps, reproduce a completed A trace without policies, verify B visibility
+and identify active optimizations from the earlier campaign. TBB is an
+available runner option. Its benefit here is unmeasured. Keep final
+timing windows independent. Both ongoing jobs were left running.
+
+### 2026-12-16 18:26 Kyiv — First verified replay and repeated invalid purchases
+
+Read-only review of `~/Projects/Heroes-artifacts/vcmi-hota/runs`.
+`threads4-a-20261216` ended after 2,400 s with 27 starts, 17 distinct
+natural outcomes (eight red, nine blue), ten cutoffs and zero crashes.
+Both Nullkiller2 seats ran at King with BattleAI, closed maps and HotA
+active. The mixed run implies 25.5/h over that interval. B ran alongside.
+Only eight of the 17 finished maps contained water tiles (`wt` in either
+terrain file of the worker's `.vmap`), including HotA Boomerang on 3004.
+In `game-3017/replay-check/report.json` the full replay verified 70,582
+inputs, 402,867 client packs, 475 battle ends, 512 turn ends and a blue
+win without divergence. Its 33.12 MB trace compressed to 5.66 MB.
+The 60 s TBB smoke run on 4901 ended at its cutoff.
+
+All three `natural-b2` probes reached 900 s. The first `merge-b` probe
+exited with signal 15 on day 321. In `merge-b2` on 5002, 13 merges
+succeeded before the cutoff on day 3,001. In `fresh-b-20261216` on
+5005 (HotA Black'n'Blue), both frozen networks ran with 62 active modules,
+12 town factions and 97 visible tiles each at the start. The trace contains
+both players' requests. Ten merges succeeded. Full armies still caused
+358,519 recruitment refusals across 1,144,065 decisions (31.3%). BattleAI
+handled 55 battle openings. The 900 s cutoff on day 1,339 yielded no
+outcome. Visibility across later turns and tactical control remain open.
+
+Claude reported local revision `dc7cc83`. At 18:26 Claude received
+directions to retain native random factions, check water on each map
+and compare an optional capacity filter on 5005 and fresh maps. It must
+preserve every legal purchase and depend only on visible information.
+Measure repeated refusals, travel between levels, encounters, town captures
+and natural outcomes. Keep diagnostics separate from target measurements.
+
+### 2026-12-16 18:42 Kyiv — Prioritize Nullkiller2 and its demonstrations
+
+The user deferred neural benchmarking until a new policy has learned
+from the recorded Nullkiller2 games. This supersedes the B work requested
+at 18:26. In Claude Code, Codex stopped the old policy turn and its
+`fresh-b-20261216` background task. Seeds 5005 and 5006 reached wall
+limits on days 1,339 and 1,174. Seed 5007 was interrupted by this change
+of priority. Its partial replay remains private. No result was counted.
+The runner and its child were absent from the process list at 18:42:33.
+
+Claude Code received the revised task at 18:42:22. The existing hourly
+monitor now checks A alone. The goal is 1,000 full games per hour on one
+M4 Max with both Nullkiller2 seats at King on fresh two-level L maps
+with water, full rules and the HotA port. Include generation, retries
+and recording. Preserve playing strength. Check that each side's actions
+can be paired with what it could observe immediately before acting.
+Report usable labels and gaps separately from replay verification and
+finished games. Seed 3017 has passed replay verification only.
+
+Training is unauthorized. The 5,000/h target applies only to self-play
+of a future checkpoint trained on these demonstrations after separate
+authorization. No new performance claim follows from this change.
+
+At 18:43 Claude checked the stopped process and retained the unfinished
+capacity filter, progress trace and local test files under
+`~/Projects/Heroes-artifacts/hota/suspended/`. The hourly schedule
+remains active in the original thread with the revised scope.
+
+### 2026-12-16 19:27 Kyiv — Allocator comparison and replay correction
+
+Read-only review of `~/Projects/Heroes-artifacts/vcmi-hota/runs`.
+In `tbb-cmp-{S,T}-20261216`, the system allocator finished 8/13 games
+and TBB 7/12 in concurrent 1,800 s windows with five workers each.
+Each arm had five cutoffs and no crashes. Both seats used Nullkiller2
+at King with BattleAI, fog on and HotA active. All 15 natural results
+had water. Only 12 terrain and object layouts were distinct. Across
+all starts the system used 3.069 CPU seconds per game day and TBB 3.182.
+Claude retained the system allocator. Seeds 4003, 4005, 4007 and 4009
+produced different layouts between arms. This diagnostic establishes
+neither a causal speedup nor an hourly rate.
+
+Full replay reports and terminal records agree for S-4001 (blue win,
+`96b7b0c89807b07c`) and T-4007 (red win, `b5254c6261227fac`). Their
+`replay-check/demonstrations.jsonl.zst` files have pre-action view
+digests for every player input with no flagged unseen references.
+Claude's interface classification covers 31,978/32,225 red and
+40,026/40,911 blue adventure commands. Gaps include 925 teleport choices,
+181 stack dismissals and 26 boat purchases. Combat and delegated commands
+were counted separately. These are action types. Reconstruction of exact
+executable labels and isolation from hidden state still need validation.
+
+Correction to the earlier 3017 checkpoint. Its first replay succeeded,
+but only one of three later plain replays verified. The latest report
+diverges at input sequence 45,861. Claude attributes this to target order
+in multi-target attacks and reports that patch 0048 orders by unit ID.
+Repeat verification on newly recorded games is pending.
+
+The serial versus parallel comparison began at 19:24. In four of the
+first five P/Q pairs, terrain and objects differed despite equal seeds.
+At 19:26 Claude received a request to keep the live runs undisturbed,
+use identical saved maps and starts for paired comparisons, and retain
+each verification report. Fresh hourly measurements remain separate.
+
+### 2026-12-16 20:24 Kyiv — Replay reproducibility and paired starts
+
+Read-only review of `~/Projects/Heroes-artifacts/vcmi-hota/runs`.
+In `serial-cmp-{P,Q}-20261216` the parallel and serial arms completed
+6/11 and 5/10 games respectively in 30 minutes, with five cutoffs each
+and no crashes. All 11 had water and both Nullkiller2 seats at King.
+CPU seconds per game day were 3.387 and 3.058. Different layouts make
+the comparison exploratory. The 6,744 recorded player turns across
+these games averaged 1,591 ms with 8.31 state updates per turn.
+
+After patch 0048, all 44 per-attempt reports under `replay-check/attempts`
+verified without an AI, two plain and two demonstration replays per game.
+Final digests and outcomes matched within each game. Demonstration runs
+agreed on both view and command sequences. The first demonstration per
+game paired 429,458 red and 492,440 blue inputs with pre-action views,
+with no flagged unseen references. Adventure action types covered
+385,548/390,880 red and 440,464/447,811 blue commands. The 12,679 gaps
+include 10,368 teleport choices. The reports separate 82,942 BattleAI
+commands, 243 retreats or surrenders and 17,306 neutral actions. Executable
+label counts are still null. Full visibility isolation remains unproven.
+
+At 20:24 the saved-map comparison had five P and three Q outcomes.
+For 4101–4107, map bytes, initial chains and randomizer digests matched.
+Only 4106 matched the raw start digest. The differing StartInfo bytes
+are consistent with the launch timestamp assigned in
+`vcmi/server/CVCMIServer.cpp` and serialized via `scenarioOps` and
+`initialOpts`. Claude received a request to verify this explanation
+separately from strict replay checks, exclude unresolved pairs and
+validate a sample of executable labels. Both jobs remained active.
+
+### 2026-12-16 21:24 Kyiv — Exact action labels and matched starts
+
+Read-only review of `~/Projects/Heroes-artifacts/vcmi-hota/runs`.
+`saved-cmp-decision-20261216.jsonl` resolves 4106 directly and 11 other
+pairs after isolating the start timestamp. The median serial/parallel
+CPU ratio at matched days was 0.861. Parallel completed 9/12 games and
+serial 8/12 with no failures. Claude retained parallel per the stated
+completion criterion. These saved maps do not measure fresh throughput.
+
+The fifth replay of `serial-cmp-P-20261216/game-4007` matched the
+recorded outcome and prior view and command hashes. In `labels-4007-20261216.out`
+exact legal arguments matched 5,891/6,594 red and 7,863/8,926 blue
+adventure commands. Of 15,520 commands, 13,754 matched (88.6%), 400
+failed the exact check and 1,366 remain unchecked. BattleAI, neutral
+actions and retreats were counted separately. This is a single game.
+
+In `fastverify-{P,Q}-20261216`, all eight pairs matched on map, start
+options and initial state with patch 0051. Checks for patches 0049/0050
+reported no mismatches in 7,551 game days across 16 starts, ten natural
+outcomes and six cutoffs. The two scheduling modes produced different
+winners in two of three fully completed pairs. Local calculation checks
+alone cannot establish identical play. The separate `fastspeed` comparison
+started at 21:20 with five parallel AI games per arm. No speed verdict yet.
+
+### 2026-12-16 22:22 Kyiv — Keep the baseline for hourly measurements
+
+In `~/Projects/Heroes-artifacts/vcmi-hota/runs/fastspeed-*-20261216`,
+all 12 pairs matched on map content, StartInfo and start state. OFF had
+8 finishes and 4 cutoffs, ON 11 and 1, with no failures. The median
+ON/OFF CPU ratio of 0.954 missed the registered 0.950 threshold.
+Claude retained parallel AI with shortcuts off.
+
+At 22:22:08, `hour-A1-20261216` had eight distinct natural results
+with water, three red and five blue wins, plus 16 active clients.
+All 24 metadata files showed two Nullkiller2 seats at King, 108×108×2,
+cheats off, 12 town factions and HotA 1.8.5. All eight compressed
+logs ended with matching winners. Replay and label checks follow
+both timed windows. This partial count establishes no hourly rate.
+
+### 2026-12-16 23:22 Kyiv — First full hour on fresh L maps
+
+Read-only check of `~/Projects/Heroes-artifacts/vcmi-hota/runs/hour-A1-20261216`.
+The summary and per-game records agree on 32 natural outcomes in 3,600 s
+from 48 unique starts, 14 red and 18 blue wins, 16 cutoffs and no failures
+or carryover. All 32 had water, 108×108×2 terrain, HotA active, King
+Nullkiller2 on both sides, closed maps, cheats off and BattleAI. Three
+used HotA templates. Generation and recording were enabled, with 263.9 MB
+of compressed logs for the finished games. The measured rate is 3.2%
+of the target. Reproduction and label checks on this sample remain pending.
+A2 was active with 16 workers and seven outcomes after about 21 minutes.
+
+### 2026-12-17 00:30 Kyiv — Second baseline hour and replay audit
+
+Read-only review of Heroes-artifacts/vcmi-hota/runs/hour-A{1,2}-20261216
+and labels-sample-20261217. A2 produced 29/45 natural outcomes in 3600 s,
+16 cutoffs and zero failures or crashes. Across both hours 93 distinct map
+hashes, 61 verified finishes with water and matching NK2 King settings.
+Seven of eight sampled games passed all three AI-free attempts. Seed 6504
+diverged on randomizer state at input 94009 in all three. Counting only
+attempt 2 per passing game, red and blue had pre-action views for all
+313177 and 369852 inputs. Exact executable adventure labels covered
+232929/286660 and 254083/330385 respectively, leaving 53731 and 76302
+unmatched. BattleAI actions separately numbered 26417 and 39408.
+No independent hidden-information audit. S1 active, serial AI verdict pending.
+
+### 2026-12-17 01:23 Kyiv — Interim S1 map overlap
+
+Read-only check of vcmi-hota/runs/hour-S1-20261217 against A1/A2
+games.jsonl. All 29 S1 finishes so far had distinct map content hashes
+within S1 and passed natural, bonus, water and controller checks. Twelve
+hashes also occurred among baseline starts, ten among baseline finishes.
+S1/S2 reuse the seed ranges for comparison. Do not pool repeated maps
+as fresh evidence. Require disjoint maps for target confirmation.
+
+### 2026-12-17 02:33 Kyiv — Serial comparison and strict replay
+
+Read-only review of vcmi-hota/runs/hour-S{1,2}-20261217. Each hour
+finished 31 of 47 starts with 16 cutoffs, no failures, crashes or dry
+maps. Both seats used NK2 King and BattleAI. Serial loops missed the
+65-game adoption threshold (62 versus 61 baseline). Across A/S, 123
+finishes represent 103 distinct map hashes. Counting one plain replay
+per recording from labels-sample-20261217 and replay-sweep-20261217,
+7/8 plus 108/115 verified with matching outcomes and zero AI log lines.
+Three randomizer and five output discrepancies require investigation.
+Replay success does not certify executable labels or fog isolation.
+
+### 2026-12-17 03:37 Kyiv — Replay diagnostic checkpoint
+
+Claude reported that rebuilding with extra diagnostics changed which
+records passed. The earlier 115/123 is build-specific. All three randomizer
+mismatches eventually affected server output when allowed to continue.
+Ten ASan replay processes were CPU-active for over 50 minutes with empty
+output files in replay-diagnostics-20261217. Possible stall, no confirmed
+memory error. The locked desktop prevented a direct follow-up.
+
+### 2026-12-17 23:46 Kyiv — Town Portal command identity
+
+Question: can the native spellbook reproduce a targeted Town Portal cast
+byte-for-byte at the action level? Require identical target coordinates on
+the initial cast, before any selection dialog. Static inspection only in
+Heroes-codex 7e51f66f, local VCMI 6901839. The local ReplayMain lacks
+the current label checker, so no parallel replay was launched.
+
+CSpellWindow.cpp:762–767 supplies no tile for non-ranged effects.
+TownPortalEffect inherits TownRelatedAdventureSpellEffect, not the ranged
+class. IGameActionCallback.h:39 defaults to (-1,-1,-1). Nullkiller2's
+Goals/AdventureSpellCast.cpp:64 instead forwards its tile. A concrete town
+coordinate therefore cannot match the spellbook's initial command, even if
+the final destination agrees. Keep those cases in the denominator. This
+source check does not establish runtime counts or build parity with Claude.
+
+### 2026-12-18 00:16 Kyiv — Transit and interaction order
+
+Question: can a checker drop the transit flag when both moves reach the
+same tile? Require identical visits and guard handling in addition to
+position for any diagnostic equivalence. Strict matches retain the flag.
+
+Static check at Heroes-codex 7e51f66f, VCMI 6901839. Nullkiller2
+AIGateway.cpp:1196–1216 sets transit for a teleport with a further node
+or an air step. HeroMovementController.cpp:380–419 uses air or water for
+both individual and batched moves. CGameHandler.cpp:1211–1232 suppresses
+the destination visit on teleport transit and can also ignore guards for
+flight or water walking. Thus even an identical landing tile cannot prove
+equivalence. Check the pending query and visit order before treating a
+subsequent own-tile visit as an automatic continuation. No replay launched
+or counts revised. The current checker is absent from this checkout.
+
+### 2026-12-18 00:46 Kyiv — Town Portal selection correction
+
+Check whether expert mastery alone permits destination selection. Local
+VCMI 6901839 under Heroes-codex 7e51f66f, static review only. Base
+config/spells/adventure.json:418–438 enables allowTownSelection at both
+advanced and expert. TownRelatedAdventureSpellEffect.cpp:112 opens a
+selection query only for a missing position when selection is allowed
+and eligible options exist. TownPortalEffect.cpp:68–90 and 164–171 use
+the nearest town when selection is disabled. Thus the earlier statement
+about later town selection applies only to selection-enabled casts.
+Use the effective effect flag for each hero, including mod overrides.
+The 724/119 split from Claude remains unverified here. If all 843
+reported casts supplied a town tile, the initial native spellbook
+command can match at most 374272/375115 across the original corpus
+even if every other command matches. This bound concerns the current
+spellbook interface only. No runtime or optimization work launched.
+
+### 2026-12-18 01:16 Kyiv — Observed server disposition
+
+Question: can we check actual server disposition independently of a
+pre-action prediction? Require a matching application record and agreement
+with the replayed handler. Static audit of Heroes-codex 7e51f66f and
+VCMI 6901839. CGameHandler.cpp:529–573 records input before application,
+then forwards blocked and result to replayRecorder->applied.
+engine/ExperimentReplay/ReplayMain.cpp:478–490 checks both fields after
+handleReceivedPack. NetPacksServer.cpp:93–99 propagates arrangeStacks'
+result. CGameHandler.cpp:4201–4206 rejects removing a required last stack.
+
+For compatible recordings, pair each input with its applied record by
+sequence within the game. Separate blocked, false result and successful
+handler returns. Missing pairs remain unresolved. Check action-specific
+side effects separately. Never feed disposition into decision inputs.
+Compare the 192 spellbook predictions and the two reported 7104 refusals
+against this evidence before drawing conclusions. Claude's recording
+format and counts remain unverified while the desktop is locked.
+
+### 2026-12-18 01:46 Kyiv — Spellbook transfer evidence
+
+Question: does non-tradability prove rejection of all 192 reported moves?
+Require evidence from the single-item handler. In local VCMI 6901839,
+CArtifact.cpp:168–177 marks the book non-tradable. NetPacksServer.cpp:191–198
+instead returns moveArtifact for ExchangeArtifacts. CGameHandler.cpp:2763–2839
+checks ownership, exchange, slots, locks and capacity without a direct
+isTradable gate. A trade restriction alone cannot classify these moves.
+
+ExperimentReplay.cpp:473–498 confirms that when writing is enabled the
+input and applied rows share seq before increment. The applied row carries
+blocked and result. For this handler success follows sendAndApply. Even a
+successful transfer would still require a native control to count as
+executable. No matching recordings or current checker verified locally,
+so acceptance counts remain unknown. No launch.
+
+### 2026-12-18 02:16 Kyiv — Teleport exit visibility
+
+Question: does an indexed teleport reply establish a visible destination
+choice? Require a matching stored path using player knowledge before the
+reply. Local VCMI 6901839, static inspection. MiscObjects.cpp:391–414
+assembles bidirectional monolith exit IDs and positions. Nullkiller2
+AIGateway.cpp:654–695 queues exits whose objects its callback cannot
+retrieve and may select an exit by ID while probing. In contrast,
+HeroMovementController.cpp:69–108 returns the first index matching the
+stored next coordinate or -1 if none matches, including absent paths.
+
+Keep the original list order for internal verification only. Filtering
+before indexing can change the reply. Never expose unknown entries or
+infer a chosen exit from the eventual landing. Check whether actual
+records contain probing separately. This code path alone establishes
+neither the frequency nor an observed leak. No new runtime results.
+
+### 2026-12-18 02:46 Kyiv — Monolith visibility boundary
+
+Question: does the engine filter the dialog list for the player's fog
+before dispatch? Static trace in VCMI 6901839. IGameInfoCallback.h:163
+defaults to UNFLAGGABLE. CGameInfoCallback.cpp:749–767 skips visibility
+filtering for that value. MiscObjects.cpp:394–400 uses this default
+for bidirectional monoliths. CGameHandler.cpp:1301–1306 sends the dialog
+and NetPacksClient.cpp:759–762 forwards pack.exits to the owner directly.
+CPathfinder.cpp:245,450,461 instead requests exits with hero->tempOwner.
+
+For validation, require that adding an unseen exit leaves the observable
+choices unchanged. An internal reply index may shift but must resolve to
+the same visible destination. Never use the raw list length as a feature.
+This confirms a difference in source-level visibility rules only. No
+evidence yet of hidden exits in the recorded observations or a seat bias.
+
+### 2026-12-18 03:16 Kyiv — Decision timing evidence
+
+Question: does a byte-identical request establish the observation at
+Nullkiller2 decision time? Require a player-specific snapshot or a proven
+client packet boundary at choice time. Static review at Heroes-codex
+7e51f66f. ContextualEvidence.cpp:61–80 records the player, request ID,
+type, bytes and transaction-derived source. RequestAccounting.h:58–96
+checks identity and ordering. Its native_opponent path requires a learner
+seat. That path alone cannot certify a two-bot recording.
+
+For each independent choice compare the last client packet incorporated
+when the AI chose with the packet boundary used to reconstruct the view.
+A server input sequence alone does not establish this equality. Keep
+unknown timing separate from executable command coverage. Do not infer
+a fresh decision for a continuation or a BattleAI response. No compatible
+two-bot traces verified locally and no new game launched.
+
+### 2026-12-18 03:46 Kyiv — battle attribution (static inspection)
+
+Can active stack choices be attributed to the adventure planner? Require
+a direct decision path. In VCMI 6901839, AI/Nullkiller2/AIGateway.cpp
+984–1014 delegates battle start and end to CAdventureAI. Its explicit
+end confirmation requires a query and a human player. In
+lib/callback/CAdventureAI.cpp 103–105, activeStack forwards to battleAI.
+Track tactical choices and confirmations separately while retaining the
+initiating map command. This establishes no runtime battle counts or
+coverage change. Claude Desktop remained locked.
+
+### 2026-12-18 04:16 Kyiv — route mismatch hypothesis
+
+Check whether the default pathfinder and NK2 permit identical transitions.
+VCMI 6901839 lib/pathfinder/PathfinderOptions.cpp:38 defaults
+allowLayerTransitioningAfterBattle to false. AI/Nullkiller2/Pathfinding/
+AIPathfinderConfig.cpp:43 enables it. CPathfinder.cpp:332 rejects layer
+changes from a BATTLE node under the default. For unmatched paths check
+the actual options and preceding node action, then reconstruct from the
+post-battle visible state if the command was issued there. A planned
+transition alone cannot count as an executable command. No trace evidence
+yet links this difference to any observed miss. No score adjustment.
+
+### 2026-12-18 04:46 Kyiv — correction to 04:16 route hypothesis
+
+Tracing actual movement in VCMI 6901839 narrows the previous finding.
+Nullkiller2/AIGateway.cpp:1073 obtains the route through Nullkiller.cpp
+652–654. The cache constructed at lines 79–84 sets teleport options and
+retains the default post-battle restriction. lib/pathfinder/PathfinderCache.cpp
+23–34 uses SingleHeroPathfinderConfig. The strategic planner override
+therefore does not directly explain movement execution. Do not enable
+it in reconstruction to recover misses. Compare teleport settings and
+the original route's AIR and next-object context (AIGateway.cpp:1198–1216)
+against the reconstructed steps. No runtime attribution or new counts.
+
+### 2026-12-18 05:16 Kyiv — compare movement defaults
+
+VCMI 6901839 config/gameConfig.json 772–776 enables two-way monoliths
+and disables both one-way modes. All five shipped NK2 difficulty profiles
+in config/ai/nk2ai/nk2ai-settings.json disable useOneWayMonoliths.
+Engine/Nullkiller.cpp 79–84 therefore matches stock teleport defaults
+and leaves PathfinderOptions.cpp flying defaults intact. No evidence for
+changing these flags. Verify effective mod settings and route continuation
+on recorded inputs before attributing misses. No new runtime data.
+
+### 2026-12-18 05:46 Kyiv — intermediate movement versus endpoint
+
+Can a lookup of one recorded movement tile recover its original layer?
+VCMI 6901839 lib/pathfinder/CGPathNode.cpp 69–100 selects reachable
+LAND or falls back to SAIL for both endpoint APIs. AIR and WATER can
+occur inside the predecessor chain. An endpoint lookup can therefore
+lose a valid intermediate step. In client/HeroMovementController.cpp
+380–402 both AIR and WATER set transit, whereas Nullkiller2/AIGateway.cpp
+1198–1216 sets it for AIR or qualifying teleport context. For diagnostics
+compare the full visible route to each legal endpoint, retaining layer,
+command boundaries and transit. A matching prefix alone is insufficient.
+No compatible traces available here to quantify the affected rows.
+
+### 2026-12-18 06:16 Kyiv — can the player interrupt a route?
+
+VCMI 6901839 client/HeroMovementController.cpp 246–255 and 329–337
+honor voluntary stops during continued movement only on accessible
+LAND or SAIL nodes. AIR and WATER packet boundaries therefore cannot
+by themselves prove a fresh player choice. Lines 355–420 batch moves
+when adventure.heroMoveTime is zero. Record that setting for native
+comparisons and retain exact packet boundaries. Forced stops require
+separate evidence. No new recordings or coverage measurements.
+
+### 2026-12-18 06:46 Kyiv — partial movement and server results
+
+Does server success prove that every requested tile executed? VCMI
+6901839 server/NetPacksServer.cpp 59–83 returns true when a blocking
+query interrupts a MoveHero path after a successful step. A later failed
+step may also return false after earlier steps took effect. For multi-tile
+commands pair each requested step with movement outcomes and query
+boundaries before crediting a full path. Keep interrupted requests in the
+denominator. This does not establish that NK2 issued any multi-tile
+requests in the target games. No compatible traces verified locally.
+
+### 2026-12-18 07:16 Kyiv — applicability of partial movement
+
+Checked all direct moveHero calls under VCMI 6901839 AI/Nullkiller2.
+AIGateway.cpp 1063, 1116 and 1129 pass a single coordinate.
+lib/callback/CCallback.cpp 31–35 wraps it in a one-element path.
+Thus the 06:46 early return cannot truncate a remaining suffix of
+these requests. Distinguish multi-step plans from individual packets
+and check path lengths in the original captures before generalizing
+to a different build. No change in measured coverage.
+
+### 2026-12-18 11:02 Kyiv — read-only reconciliation of r21 and n4
+
+User authorized read-only inspection of the Claude checkout. Cross-checked
+its Dec 17 research log against Heroes-artifacts/vcmi-hota/runs/
+fix0052-batch-20261217/r21-full.txt and fresh-labels-20261217/n4-summary.txt.
+Both report 5/5 matching terminals and zero regressions. Remote shipyard
+handling added nine exact matches per set. Exact labels 368769/375115
+and 565696/582126 include 2039 and 11365 prefix-only steps respectively.
+Fixed-destination counts are 366730 and 554331 with unchanged denominators.
+The reports classify 3173 and 3874 requests as unavailable natively,
+including two server refusals in the fresh set. These are reported results,
+not independent replays. No files modified after midnight found in the
+runs tree at inspection. No new launches.
+
+### 2026-12-18 — GitHub synchronization and date provenance
+
+The user authorized the entire local series including tests and tools,
+publication to main, and redistribution of author dates for profile display.
+The original 216-commit series after 34a03346 remains locally at
+codex/heroes-claude-local-20261218 (7c1abcf). The corresponding series
+ending afcd7fc2 has identical final tree contents. Author dates for 38
+commits are display dates only. Use committer dates and journal entries
+for experimental chronology. The 21 pending tracked files were captured
+in 8e4b6745. Both remote branches verified at this SHA and PR 41 merged.
+The exported tree passed 39 tests via uv run --no-project --with pytest
+python -m pytest -q tests/test_contract.py tests/test_guard.py. No new
+engine runs or training. Local Codex working changes remain separate.

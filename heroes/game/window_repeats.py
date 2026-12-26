@@ -1,6 +1,5 @@
 """Recognize successive empty visits to the same optional window in one seat's history."""
 from collections import deque
-from itertools import chain
 from typing import NamedTuple
 
 from . import contract, guard
@@ -62,7 +61,7 @@ class _Step(NamedTuple):
     target: tuple | None  # semantic target for an open, None for a close
 
 
-def _navigation_step(frames, start, stop):
+def _navigation_step(frames, start, stop, accepted_opens=None):
     before = frames[start]
     action = after = None
     context = before.observation.context
@@ -85,6 +84,9 @@ def _navigation_step(frames, start, stop):
                 target = guard.nav_key(action, before.observation, before.offers)
                 if target is None:  # mandatory navigation
                     return None
+                if accepted_opens is not None:
+                    # The acknowledgment settles the fee even if no later view arrives.
+                    accepted_opens.add(before.seq)
             elif action.kind in _CLOSE and frame.result.status == "closed":
                 target = None
             else:
@@ -169,27 +171,7 @@ def repeated_empty_opens(frames):
     Each visit must return to its original parent view and both visits must
     show identical content. Adjacent pairs overlap when a bot keeps cycling.
     """
-    decisions = (frame.seq for frame in frames if frame.kind == "decision")
-    start = next(decisions, None)
-    if start is None:
-        return ()
-    recent = deque(maxlen=4)
-    repeats = []
-    for stop in chain(decisions, (len(frames),)):
-        step = _navigation_step(frames, start, stop)
-        start = stop
-        if step is None:
-            recent.clear()
-            continue
-        recent.append(step)
-        if len(recent) == 4:
-            a, b, c, d = recent
-            if (a.target is not None and a.target == c.target and b.target is None and d.target is None
-                    and a.before.day == d.after.day
-                    and all(_same_view(a.before, view) for view in (b.after, c.before, d.after))
-                    and all(_same_view(a.after, view) for view in (b.before, c.after, d.before))):
-                repeats.append(c.before.seq)
-    return tuple(repeats)
+    return RepeatedOpens().finish(frames)
 
 
 class RepeatedOpens:
@@ -201,9 +183,10 @@ class RepeatedOpens:
     ``needed`` is not read again, so its observation may be dropped.
     """
 
-    def __init__(self):
+    def __init__(self, *, track_opens=False):
         self.recent = deque(maxlen=4)
         self.repeats = []
+        self.accepted_opens = set() if track_opens else None
         self.start = None  # the latest decision; its step is settled when the next decision is there
         self.scanned = 0  # frames looked at for decisions
 
@@ -228,7 +211,7 @@ class RepeatedOpens:
         return tuple(self.repeats)
 
     def _settle(self, frames, start, stop):
-        step = _navigation_step(frames, start, stop)
+        step = _navigation_step(frames, start, stop, self.accepted_opens)
         recent = self.recent
         if step is None:
             recent.clear()

@@ -3289,7 +3289,8 @@ bool same_view(const NFrame &left, const NFrame &right) {  // window_repeats._sa
 // window_repeats._navigation_step over the frames at positions [start, stop) of a sequence; ``at(i)`` is the frame
 // index at position i and ``size`` the sequence's length
 template <class At>
-bool navigation_step_of(const std::vector<NFrame> &all, At at, size_t size, size_t start, size_t stop, Step &out) {
+bool navigation_step_of(const std::vector<NFrame> &all, At at, size_t size, size_t start, size_t stop, Step &out,
+                        std::vector<int32_t> *accepted_opens = nullptr) {
     const NFrame &before = all[(size_t)at(start)];
     int32_t action = -1, after = -1;
     int32_t context = observation_context(before.observation);
@@ -3312,6 +3313,7 @@ bool navigation_step_of(const std::vector<NFrame> &all, At at, size_t size, size
             if (in_list(kind, OPEN_KINDS, 6) && str_is(status, "opened")) {
                 if (!nav_key(action, before.offers, target)) return false;
                 has_target = true;
+                if (accepted_opens) accepted_opens->push_back(before.seq);
             } else if (!(in_list(kind, CLOSE_KINDS, 3) && str_is(status, "closed"))) {
                 return false;
             }
@@ -5111,7 +5113,7 @@ PyObject *compact_arrays(const Recorder &r, const std::vector<int32_t> &decision
 
 // -- window_repeats.repeated_empty_opens over the native frames ------------------------------------------------------
 
-std::vector<int32_t> repeated_empty_opens(const std::vector<NFrame> &all) {
+std::vector<int32_t> repeated_empty_opens(const std::vector<NFrame> &all, std::vector<int32_t> *accepted_opens = nullptr) {
     std::vector<int32_t> decisions, repeats;
     for (size_t i = 0; i < all.size(); i++) if (all[i].kind == F_DECISION) decisions.push_back((int32_t)i);
     if (decisions.empty()) return repeats;
@@ -5123,7 +5125,7 @@ std::vector<int32_t> repeated_empty_opens(const std::vector<NFrame> &all) {
     stops.push_back(all.size());
     for (size_t stop : stops) {
         Step step;
-        const bool found = navigation_step_of(all, at, all.size(), start, stop, step);
+        const bool found = navigation_step_of(all, at, all.size(), start, stop, step, accepted_opens);
         start = stop;
         if (!found) { recent.clear(); continue; }
         recent.push_back(step);
@@ -5151,6 +5153,29 @@ PyObject *py_repeated_empty_opens(PyObject *, PyObject *object) {  // repeated_e
         for (size_t i = 0; i < found.size(); i++) PyTuple_SET_ITEM(out.get(), (Py_ssize_t)i, PyLong_FromLong(found[i]));
         Py_INCREF(out.get());
         return out.get();
+    } catch (Fail &) {
+        return nullptr;
+    }
+}
+
+PyObject *py_window_open_counts(PyObject *, PyObject *object) {
+    if (Py_TYPE(object) != &ProducerType) { PyErr_SetString(PyExc_TypeError, "a Producer"); return nullptr; }
+    try {
+        prepare_guard();
+        std::vector<int32_t> opens;
+        const auto repeats = repeated_empty_opens(*((Producer *)object)->frames, &opens);
+        const auto as_list = [](const std::vector<int32_t> &items) {
+            Ref out(PyList_New(0));
+            for (const auto item : items) {
+                Ref number(PyLong_FromLong(item));
+                if (PyList_Append(out.get(), number.get()) < 0) throw Fail{};
+            }
+            Py_INCREF(out.get());
+            return out.get();
+        };
+        Ref repeated(as_list(repeats));
+        Ref opened(as_list(opens));
+        return PyTuple_Pack(2, repeated.get(), opened.get());
     } catch (Fail &) {
         return nullptr;
     }
@@ -5947,6 +5972,7 @@ PyMethodDef methods[] = {
     {"window_memories", py_window_memories, METH_O, "window_memories(producer): WindowMemory keys at each decision (tests)"},
     {"configure_math", py_configure_math, METH_VARARGS, "configure_math(Sleef_expf4_u10, Sleef_logf4_u10)"},
     {"exact", py_exact, METH_VARARGS, "exact(what, float32 bytes[, seed, draws]): torch's arithmetic, emulated (tests)"},
+    {"window_open_counts", py_window_open_counts, METH_O, "Repeat and voluntary open decision sequences"},
     {"repeated_empty_opens", py_repeated_empty_opens, METH_O, "window_repeats.repeated_empty_opens of a producer's frames"},
     {"sample_frames", py_sample_frames, METH_O, "the frames actor.learner_samples reads, as (kind, seq, decision_seq, reason)"},
     {"reset_values", py_reset_values, METH_NOARGS, "drop the values and nodes of the games so far, when nothing holds them"},

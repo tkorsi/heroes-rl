@@ -38,7 +38,7 @@ import torch
 from . import checkpoint
 from .actor import Game, Job, compact_recipe, compile_recipe, play
 from .engine.env import COLORS, Env, NativeEnv
-from .learner.ppo import WINDOW_REPEAT_PENALTY
+from .learner.ppo import WINDOW_OPEN_PENALTY, WINDOW_REPEAT_PENALTY
 from .model.policy import weights_sha256
 
 
@@ -104,7 +104,7 @@ def _play_job(env, model, job, config, report):
             if config.backend == "mlx":
                 compiling = time.monotonic()
                 for trajectory in game.trajectories:
-                    if trajectory.compact is not None:  # recorded as arrays by native seats
+                    if trajectory.compact is not None:
                         continue
                     if trajectory.recipe is None:  # not recorded while playing
                         compile_recipe(model, trajectory)
@@ -473,6 +473,8 @@ class Batch:
                        policy_seeds=list(game.job.policy_seeds), learner=COLORS[game.job.learner],
                        status=game.status, reason=game.reason, outcomes=game.outcomes, day=game.day,
                        training_rewards={seat: t.reward for seat, t in seat_trajectories.items()},
+                       window_opens={seat: len(t.window_open_indices) for seat, t in seat_trajectories.items()},
+                       window_open_penalties={seat: t.window_open_penalty for seat, t in seat_trajectories.items()},
                        window_repeats={seat: len(t.window_repeat_indices) for seat, t in seat_trajectories.items()},
                        window_penalties={seat: t.window_penalty for seat, t in seat_trajectories.items()},
                        gold_mine_captures=(dict(zip(COLORS, game.gold_mine_captures))
@@ -561,7 +563,8 @@ def _train(config, games, update_policy, fresh, out, seed=None):
                      f"a start without a day limit of its own is stopped after day {config.limits.max_days}")
     log.write("start", games=games, games_per_update=config.games_per_update,
               backend=config.backend, workers=config.workers, progress=state.progress,
-              game_map=str(config.game_map), window_repeat_penalty=WINDOW_REPEAT_PENALTY,
+              game_map=str(config.game_map), window_open_penalty=WINDOW_OPEN_PENALTY,
+              window_repeat_penalty=WINDOW_REPEAT_PENALTY,
               ppo=config.ppo.to_dict(), limits=asdict(config.limits), guard=config.guard,
               both_seats=config.both_seats, weights=weights_sha256(state.model), seed=seed,
               new_optimizer=config.new_optimizer,

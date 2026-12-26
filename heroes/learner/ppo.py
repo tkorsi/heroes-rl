@@ -22,6 +22,7 @@ import time
 import torch
 
 
+WINDOW_OPEN_PENALTY = -0.000001
 WINDOW_REPEAT_PENALTY = -0.0001
 MAX_PENALIZED_WINDOW_REPEATS = 2000  # per seat per game, for a total of -0.2
 
@@ -84,7 +85,7 @@ class Trajectory:
 
     Rewards are undiscounted. The last action scores +1 for a win or -1 for a
     loss or a 365-day draw. Technical cutoffs bootstrap from the next decision.
-    Confirmed repeated empty window visits also score on their opening actions.
+    Accepted voluntary opens and confirmed empty repeats score on their opening actions.
     """
     decisions: tuple[int, ...]  # frame index of each trained decision, ascending
     log_probs: tuple[float, ...]  # behaviour log-probability of the action taken there
@@ -97,6 +98,7 @@ class Trajectory:
     recipe: object = None  # compiled ``heroes.learner.plan.History`` (MLX backend)
     window_repeat_indices: tuple[int, ...] = ()  # indices into decisions, in play order
     compact: object = None  # the recipe as arrays, ``heroes.learner.compact.Compact`` (MLX update by whole games)
+    window_open_indices: tuple[int, ...] = ()  # accepted voluntary opens among trained decisions
 
     def __post_init__(self):
         count = len(self.decisions)
@@ -106,18 +108,24 @@ class Trajectory:
             raise ValueError("Trajectory decisions must be strictly ascending")
         if self.reward not in (-1, 0, 1) or (self.reward and self.bootstrap):
             raise ValueError("A trajectory ends with a terminal reward or a bootstrap value, not both")
-        indices = self.window_repeat_indices
-        if indices and (indices[0] < 0 or indices[-1] >= count or
-                        any(a >= b for a, b in zip(indices, indices[1:]))):
-            raise ValueError("Window repeat indices must be distinct, ascending and within the trajectory")
+        for indices in (self.window_repeat_indices, self.window_open_indices):
+            if indices and (indices[0] < 0 or indices[-1] >= count or
+                            any(a >= b for a, b in zip(indices, indices[1:]))):
+                raise ValueError("Window indices must be distinct, ascending and within the trajectory")
 
     @property
     def window_penalty(self):
         return min(len(self.window_repeat_indices), MAX_PENALIZED_WINDOW_REPEATS) * WINDOW_REPEAT_PENALTY
 
+    @property
+    def window_open_penalty(self):
+        return len(self.window_open_indices) * WINDOW_OPEN_PENALTY
+
     def step_rewards(self):
         rewards = [0.0] * len(self.decisions)
         rewards[-1] = self.reward
+        for index in self.window_open_indices:
+            rewards[index] += WINDOW_OPEN_PENALTY
         for index in self.window_repeat_indices[:MAX_PENALIZED_WINDOW_REPEATS]:
             rewards[index] += WINDOW_REPEAT_PENALTY
         return rewards
