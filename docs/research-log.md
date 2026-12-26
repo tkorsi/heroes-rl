@@ -31530,3 +31530,75 @@ the user's decision.
 *Precision (23:50).* HeroMovementController::onMoveHeroApplied: any input during movement sets stoppingMovement,
 and the walk ends after a step only where canHeroStopAtNode allows it (so not in the air over a blocked tile); a
 dialog also aborts it (CPlayerInterface requestMovementAbort). A stop decision would have to respect that rule.
+
+## 2026-12-26 — First throughput milestone, original template mix (16:14 Kyiv)
+
+The user authorized local throughput work, including actual runs, and GitHub sync. The
+first milestone is 100 unique natural completions in 3,600 seconds from cold generation,
+all eligible templates, full L 108x108x2, normal water required, random factions and
+monsters, HotA, King Nullkiller2 vs Nullkiller2, BattleAI, fog, no cheats, both streams
+recorded and compressed. No training, paid compute, map selection or carryover.
+The 1,000/hour longer-term goal and the open demonstration coverage questions remain.
+Starting source 86fe89d3 (use journal/committer times, author dates were redistributed).
+The older local reward edits and local notes are separately preserved at 66c203ef.
+Verified the old dependency, advanced main, applied 0035–0052 and synchronized overlays,
+then checked against the root recipe. Release build with Nullkiller2 enabled, 12 jobs.
+Private evidence under Heroes-artifacts/vcmi-hota/runs/codex-100-20261226, including
+a local copy of the earlier hota_game_local.py runner. No checkpoint involved.
+
+Hypothesis: repeated route work, priority scoring and battle copies contribute to CPU
+cost. First collect a reference on saved maps 4101–4104, serial AI, 4 threads per game,
+fast paths enabled, fixed start 1797400000, 4 workers, 150 s limit. Compare matched
+starts and CPU by day on candidate builds. Sample stacks to guide further work. These
+truncated comparisons do not measure games/hour. Full windows require fresh seeds.
+
+Reference build note: the first compile overlapped the beginning of source edits to
+BattleAI. Treat base.sha as a diagnostic reference only. Stack samples of 4101 and
+4103 show node slot lookups, exploration visibility, heap consolidation, allocation
+and chain evaluation. Patches 0053–0056 target these searches, per-pass priority
+contexts, battle data copies and exploration distance tests. The exploration cache
+is per hero per planning scan and bypassed during actual hero movement. Recipe
+verification passed. Next: repeat the identical 150 s diagnostic as candidate,
+then check the optional verification mode separately.
+
+Candidate 4102 ended on day 62 vs 82 on the reference (same winner). Check saved
+4102 again, fast paths verify, limit 240 s, no throughput claim. Concurrent with
+candidate; check both shortcut mismatches and replayability.
+
+## 2026-12-26 — Separate mobile strategy experiment (16:18 Kyiv)
+
+User approved testing a different strategy for both sides, retaining the original
+full map pool. Several late games spend hundreds of days gathering even though
+the player has seen enemy towns. In a historical S1 game (6002), 17,706 of
+18,962 logged adventure task selections were tier 4. Test an opt-in Nullkiller2
+variant for recorded King games. Concentrate regular recruitment on two roaming
+heroes, prioritize discovering new territory and maintain pursuit of enemy towns
+across week boundaries. Plan local moves first, with weekly long-range planning
+and deep search on exhaustion. Do not change the game's hero cap, turn or victory
+rules, visibility, economy, BattleAI, or recorder. Measure a fresh mixed 16-worker
+trial from seed 8101 with the existing runner, 4 threads, serial AI, fast paths
+on, compression and normal water required. No fixed start or saved map. Inspect
+the early run before deciding whether to continue to 3600 s. A shorter trial
+cannot qualify. Compare separately from the default teacher. No claim of equal
+playing strength. Default candidate 4102 replayed all 12,497 inputs with equal
+terminal verification and no divergence (candidate/check-4102/report.json).
+
+Results of the four-map diagnostic. All start hashes, state digests and maps matched.
+One natural game and three planned time cutoffs per arm, zero crashes. Processor
+seconds to the last common sampled day in base vs candidate: 4101 day 100
+133.2 vs 126.5, 4102 day 50 20.4 vs 16.8, 4103 day 80 114.1 vs 121.4, 4104
+day 190 150.8 vs 146.0. 418.5 vs 410.7 combined. No credible factor-of-three
+speedup from these changes. Play is not deterministic. 4102 verify mode ended
+naturally on day 137 with no logged fast path mismatch. The replay check above
+was on the candidate, not the verify run. 39 passed in test_contract and test_guard
+(uv run --no-project --with pytest python -m pytest -q). The private window.py
+copy also requires the plan markers and map dimensions, and timestamps the game
+after verified compression. Other user processes can contend for CPU.
+
+The mobile window started at 16:19:42 Kyiv, seeds from 8101, local
+`HEROES_NK2_STRATEGY=mobile caffeinate -i python window.py mobile --bin
+<root>/vcmi/build/bin --seed 8101 --workers 16 --threads 4 --serial-ai
+--fast-paths 1 --compress --water normal --require-water --window 3600`.
+Runtime hashes in mobile.sha (Nullkiller2 27e4a9c30283, BattleAI a0f7cf3b5e7f,
+client 4806da94ec1c). All 32 initial seat markers report mobile. Other CPU
+workloads are present. Results pending.

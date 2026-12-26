@@ -1,0 +1,184 @@
+diff --git a/AI/Nullkiller2/Pathfinding/AINodeStorage.h b/AI/Nullkiller2/Pathfinding/AINodeStorage.h
+--- a/AI/Nullkiller2/Pathfinding/AINodeStorage.h
++++ b/AI/Nullkiller2/Pathfinding/AINodeStorage.h
+@@ -16,6 +16,7 @@
+ 
+ #include "../../../lib/ExperimentSwitches.h"
+ #include "../../../lib/pathfinder/CGPathNode.h"
++#include "../../../lib/pathfinder/CPathfinder.h"
+ #include "../../../lib/pathfinder/INodeStorage.h"
+ #include "Actions/SpecialAction.h"
+ #include "Actors.h"
+@@ -191,6 +192,8 @@
+ 	std::unique_ptr<boost::multi_array<EPathAccessibility, 4>> accessibility;
+ 	Nullkiller * aiNk; // TODO: Mircea: Replace with &
+ 	AISharedStorage nodes;
++	NeighbourTilesVector sourceNeighbours;
++	const CGPathNode * neighbourSource = nullptr;
+ 	std::vector<std::shared_ptr<ChainActor>> actors;
+ 	std::vector<CGPathNode *> heroChain;
+ 	EHeroChainPass heroChainPass; // true if we need to calculate hero chain
+@@ -244,7 +247,8 @@
+ 		return static_cast<const AIPathNode *>(node);
+ 	}
+ 
+-	inline void updateAINode(CGPathNode * node, std::function<void (AIPathNode *)> updater)
++	template<typename Fn>
++	inline void updateAINode(CGPathNode * node, Fn && updater)
+ 	{
+ 		auto * aiNode = static_cast<AIPathNode *>(node);
+ 
+@@ -318,6 +322,7 @@
+ 
+ 	/// Patch 0050, verify mode: whether a slot's own fields give the validity its key gave.
+ 	void experimentCheckSlot(const AIPathNode & node, bool validByKey, EPathfindingLayer layer) const;
++	void experimentCheckUnused(const int3 & pos, size_t firstUnused) const;
+ 
+ 	template<typename Fn>
+ 	void iterateValidNodes(const int3 & pos, EPathfindingLayer layer, Fn fn)
+@@ -332,7 +337,14 @@
+ 			auto keys = nodes.getKeys(pos);
+ 			for(size_t i = 0; i < chains.size(); i++)
+ 			{
+-				const bool valid = keys[i].version == AISharedStorage::version && keys[i].layer == layer;
++				// getOrCreateNode claims the first unused slot. A generation never releases individual slots.
++				if(keys[i].version != AISharedStorage::version)
++				{
++					if(experimentFastPaths() == ExperimentFastPaths::VERIFY)
++						experimentCheckUnused(pos, i);
++					break;
++				}
++				const bool valid = keys[i].layer == layer;
+ 				if(experimentFastPaths() == ExperimentFastPaths::VERIFY)
+ 					experimentCheckSlot(chains[i], valid, layer);
+ 
+@@ -364,7 +376,13 @@
+ 			auto keys = nodes.getKeys(pos);
+ 			for(size_t i = 0; i < chains.size(); i++)
+ 			{
+-				const bool valid = keys[i].version == AISharedStorage::version && keys[i].layer == layer;
++				if(keys[i].version != AISharedStorage::version)
++				{
++					if(experimentFastPaths() == ExperimentFastPaths::VERIFY)
++						experimentCheckUnused(pos, i);
++					break;
++				}
++				const bool valid = keys[i].layer == layer;
+ 				if(experimentFastPaths() == ExperimentFastPaths::VERIFY)
+ 					experimentCheckSlot(chains[i], valid, layer);
+ 
+diff --git a/AI/Nullkiller2/Pathfinding/AINodeStorage.cpp b/AI/Nullkiller2/Pathfinding/AINodeStorage.cpp
+--- a/AI/Nullkiller2/Pathfinding/AINodeStorage.cpp
++++ b/AI/Nullkiller2/Pathfinding/AINodeStorage.cpp
+@@ -449,16 +449,29 @@
+ 	const PathfinderConfig * pathfinderConfig,
+ 	const CPathfinderHelper * pathfinderHelper)
+ {
+-	NeighbourTilesVector accessibleNeighbourTiles;
+-
+ 	result.clear();
+-	pathfinderHelper->calculateNeighbourTiles(accessibleNeighbourTiles, source);
++	// CPathfinder expands the layers of one popped node consecutively, always starting with LAND.
++	// The list depends on the source (including its sailing/teleport state), never the target layer.
++	const auto mode = experimentFastPaths();
++	if(mode == ExperimentFastPaths::OFF || layer == EPathfindingLayer::LAND || neighbourSource != source.node)
++	{
++		pathfinderHelper->calculateNeighbourTiles(sourceNeighbours, source);
++		neighbourSource = source.node;
++	}
++	else if(mode == ExperimentFastPaths::VERIFY)
++	{
++		NeighbourTilesVector stock;
++		pathfinderHelper->calculateNeighbourTiles(stock, source);
++		if(stock != sourceNeighbours)
++			logAi->error("Experiment fast paths mismatch: source neighbours at %s", source.coord.toString());
++	}
+ 
+ 	const AIPathNode * srcNode = getAINode(source.node);
+ 
+-	for(auto & neighbour : accessibleNeighbourTiles)
++	for(const auto & neighbour : sourceNeighbours)
+ 	{
+-		if(getAccessibility(neighbour, layer) == EPathAccessibility::NOT_SET)
++		// Avoid entering the allocator for the wrong terrain layer or an inaccessible tile.
++		if(blocked(neighbour, layer))
+ 		{
+ #if NK2AI_PATHFINDER_TRACE_LEVEL >= 2
+ 			logAi->trace(
+@@ -1370,10 +1383,9 @@
+ 	const CGPathNode * source,
+ 	const AIPathNode & candidateNode) const
+ {
+-	if(experimentFastPaths() != ExperimentFastPaths::OFF)
++	if(experimentFastPaths() != ExperimentFastPaths::OFF && heroChainPass != EHeroChainPass::FINAL)
+ 	{
+-		// The candidate by reference instead of a copy per call (patch 0050): the comparison only reads it, and
+-		// nothing changes it during the scan.
++		// FINAL uses the address of the candidate copy as a tie-breaker in isOtherChainBetter.
+ 		return iterateValidNodesUntil(
+ 			candidateNode.coord,
+ 			candidateNode.layer,
+@@ -1398,6 +1410,14 @@
+ 	if(valid != validByKey)
+ 		logAi->error("Experiment fast paths mismatch: slot at %s layer %d valid %d, by key %d",
+ 			node.coord.toString(), static_cast<int>(layer), valid, validByKey);
++}
++
++void AINodeStorage::experimentCheckUnused(const int3 & pos, size_t firstUnused) const
++{
++	auto chains = nodes.get(pos);
++	for(size_t i = firstUnused; i < chains.size(); ++i)
++		if(chains[i].version == AISharedStorage::version)
++			logAi->error("Experiment fast paths mismatch: live slot after unused slot at %s", pos.toString());
+ }
+ 
+ template<class NodeRange>
+@@ -1501,8 +1521,15 @@
+ bool AINodeStorage::isTileAccessible(const HeroPtr & heroPtr, const int3 & pos, const EPathfindingLayer layer) const
+ {
+ 	auto chains = nodes.get(pos);
+-	for(const AIPathNode & node : chains)
++	for(size_t i = 0; i < chains.size(); ++i)
+ 	{
++		const AIPathNode & node = chains[i];
++		if(nodes.hasKeys() && node.version != AISharedStorage::version)
++		{
++			if(experimentFastPaths() == ExperimentFastPaths::VERIFY)
++				experimentCheckUnused(pos, i);
++			break;
++		}
+ 		if(node.version == AISharedStorage::version
+ 			&& node.layer == layer
+ 			&& node.action != EPathNodeAction::UNKNOWN
+@@ -1520,9 +1547,17 @@
+ {
+ 	auto layer = isOnLand ? EPathfindingLayer::LAND : EPathfindingLayer::SAIL;
+ 	auto chains = nodes.get(pos);
++	const auto mode = experimentFastPaths();
+ 
+-	for(const AIPathNode & node : chains)
++	for(size_t i = 0; i < chains.size(); ++i)
+ 	{
++		const AIPathNode & node = chains[i];
++		if(nodes.hasKeys() && node.version != AISharedStorage::version)
++		{
++			if(mode == ExperimentFastPaths::VERIFY)
++				experimentCheckUnused(pos, i);
++			break;
++		}
+ 		if(node.version != AISharedStorage::version
+ 			|| node.layer != layer
+ 			|| node.action == EPathNodeAction::UNKNOWN
+@@ -1549,7 +1584,12 @@
+ 		path.targetObjectDanger = aiNk->dangerEvaluator->evaluateDanger(pos, path.targetHero, !node.actor->allowBattle);
+ 		for(const auto & pathNode : path.nodes)
+ 		{
++			// fillChainInfo includes the destination. Its visitor and guard setting are identical.
++			if(mode == ExperimentFastPaths::ON && pathNode.coord == pos)
++				continue;
+ 			auto pathNodeDanger = aiNk->dangerEvaluator->evaluateDanger(pathNode.coord, path.targetHero, !node.actor->allowBattle);
++			if(mode == ExperimentFastPaths::VERIFY && pathNode.coord == pos && pathNodeDanger > path.targetObjectDanger)
++				logAi->error("Experiment fast paths mismatch: repeated danger at %s", pos.toString());
+ 			path.targetObjectDanger = std::max(pathNodeDanger, path.targetObjectDanger);
+ 		}
+ 

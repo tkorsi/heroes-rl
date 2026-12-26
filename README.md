@@ -1,5 +1,29 @@
 # Heroes RL
 
+## Current work on VCMI with the Horn of the Abyss port
+
+On 16 December 2026 the user selected headless VCMI with the
+[community HotA port](https://github.com/vcmi-mods/horn-of-the-abyss).
+Development of a standalone simulation engine has stopped. The original HotA
+client is reserved for a future transfer study. The research interface keeps
+player observations, actions and compact replay data independent of the UI.
+
+The first milestone is 100 verified natural completions in one hour on one
+Apple M4 Max, drawing fresh maps from the entire eligible template pool.
+The longer-term target is 1,000 games per hour. Both players use King difficulty on full random L maps with
+underground and water. Preserve both players' decisions and what each
+could see before acting. Verify that these examples can be recovered
+from the records for later training.
+
+Measurements and optimization of the old neural policies are paused.
+Training requires separate authorization. Only after a new policy has
+learned from these Nullkiller2 games will we measure it against itself
+at a target of 5,000 completed games per hour. Neither rate is verified.
+See the [current milestones](docs/hota-roadmap.md). The older small-map
+campaign and the training commands below remain inactive.
+
+## Earlier VCMI experiments
+
 Should a hero attack an enemy town today or wait a turn for reinforcements? Waiting gives the defender time to recruit, too. The value of that decision may only become clear days later, when the town changes hands. Heroes RL explores how a policy can learn to make those choices by playing *Heroes of Might and Magic III* against itself.
 
 ![A Heroes III battle beside terminal windows showing self-play and policy training.](docs/media/heroes-self-play.webp)

@@ -1,0 +1,83 @@
+--- a/AI/Nullkiller2/Engine/Settings.h
++++ b/AI/Nullkiller2/Engine/Settings.h
+@@ -40,10 +40,12 @@
+ 		bool updateHitmapOnTileReveal;
+ 		bool openMap;
+ 		bool useFuzzy;
++		bool mobileStrategy = false;
+ 
+ 	public:
+ 		explicit Settings(int difficultyLevel);
+ 
++		bool usesMobileStrategy() const { return mobileStrategy; }
+ 		int getMaxPass() const { return maxPass; }
+ 		int getMaxPriorityPass() const { return maxPriorityPass; }
+ 		float getMaxGoldPressure() const { return maxGoldPressure; }
+--- a/AI/Nullkiller2/Engine/Settings.cpp
++++ b/AI/Nullkiller2/Engine/Settings.cpp
+@@ -66,6 +66,17 @@
+ 		openMap = node["openMap"].Bool();
+ 		useFuzzy = node["useFuzzy"].Bool();
+ 		useTroopsFromGarrisons = node["useTroopsFromGarrisons"].Bool();
++
++		// Change only the AI's recruiting plan, never the map's player limits.
++		const char * strategy = std::getenv("HEROES_NK2_STRATEGY");
++		const char * experiment = std::getenv("VCMI_EXPERIMENT_DIR");
++		mobileStrategy = experiment && *experiment && difficultyName == "king"
++			&& strategy && std::string(strategy) == "mobile";
++		if(mobileStrategy)
++		{
++			maxRoamingHeroes = 2;
++			maxRoamingHeroesPerTown = 0;
++		}
+ 		useOneWayMonoliths = node["useOneWayMonoliths"].Bool();
+ 	}
+ }
+--- a/AI/Nullkiller2/Engine/Nullkiller.cpp
++++ b/AI/Nullkiller2/Engine/Nullkiller.cpp
+@@ -97,6 +97,8 @@
+ 	const char * experimentDirectory = std::getenv("VCMI_EXPERIMENT_DIR");
+ 	if((recordingDirectory && *recordingDirectory) || (experimentDirectory && *experimentDirectory))
+ 	{
++		logAi->info("Experiment AI strategy: player=%d plan=%s", playerID.getNum(),
++			settings->usesMobileStrategy() ? "mobile" : "default");
+ 		logAi->info("Experiment AI visibility: player=%d cheats_allowed=%d open_map=%d use_object_graph=%d",
+ 			playerID.getNum(), cc->getStartInfo()->extraOptionsInfo.cheatsAllowed, openMap, useObjectGraph);
+ 		logAi->info("Experiment AI module: player=%d adventure=Nullkiller2 difficulty=%d battle=%s",
+@@ -312,6 +314,15 @@
+ 			cfg.mainTurnDistanceLimit = settings->getMainHeroTurnDistanceLimit();
+ 		if(scanDepth != ScanDepth::ALL_FULL || isObjectGraphAllowed())
+ 			cfg.scoutTurnDistanceLimit = settings->getScoutHeroTurnDistanceLimit();
++
++		// Short searches for nearby work. Keep the ordinary long-range opening
++		// search each week and the full fallback when no local goal is viable.
++		if(settings->usesMobileStrategy() && scanDepth != ScanDepth::ALL_FULL
++			&& cc->getDate(Date::DAY_OF_WEEK) != 1)
++		{
++			cfg.mainTurnDistanceLimit = 3;
++			cfg.scoutTurnDistanceLimit = 1;
++		}
+ 
+ 		makingTurnInterruption.interruptionPoint();
+ 		startMethod = std::chrono::high_resolution_clock::now();
+--- a/AI/Nullkiller2/Engine/PriorityEvaluator.cpp
++++ b/AI/Nullkiller2/Engine/PriorityEvaluator.cpp
+@@ -1526,7 +1526,7 @@
+ 					// return 0;
+ 				if (evaluationContext.turn > 0 && evaluationContext.isHero)
+ 					return 0;
+-				if (arriveNextWeek && evaluationContext.isEnemy)
++				if (arriveNextWeek && evaluationContext.isEnemy && !aiNk->settings->usesMobileStrategy())
+ 					return 0;
+ 				score = evaluateConquestValue(score, evaluationContext.conquestValue, evaluationContext.armyInvolvement);
+ 				// TODO: Mircea: Last part of the if looks strange, to revisit
+@@ -1597,7 +1597,8 @@
+ 				score += evaluationContext.strategicalValue * 1000;
+ 				if(evaluationContext.explorePriority > 0)
+ 				{
+-					score = 600.0f / evaluationContext.explorePriority;
++					// Look beyond recurring resource pickups for new fronts.
++					score = (aiNk->settings->usesMobileStrategy() ? 6000.0f : 600.0f) / evaluationContext.explorePriority;
+ 
+ 					// Encourage exploration for MAIN that requires battles, so SCOUTs can continue exploring
+ 					if(evaluationContext.heroRole == MAIN && requiresBattle)

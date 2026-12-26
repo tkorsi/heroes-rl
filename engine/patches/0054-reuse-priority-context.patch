@@ -1,0 +1,129 @@
+diff --git a/AI/Nullkiller2/Engine/Nullkiller.h b/AI/Nullkiller2/Engine/Nullkiller.h
+--- a/AI/Nullkiller2/Engine/Nullkiller.h
++++ b/AI/Nullkiller2/Engine/Nullkiller.h
+@@ -146,7 +146,13 @@
+ 	void updateState();
+ 	void decompose(Goals::TGoalVec & results, const Goals::TSubgoal& behavior, int decompositionMaxDepth) const;
+ 	Goals::TTask choseBestTask(Goals::TGoalVec & tasks) const;
+-	Goals::TTaskVec buildPlanAndFilter(Goals::TGoalVec & tasks, int priorityTier) const;
++	struct TaskEvaluation
++	{
++		Goals::TSubgoal task;
++		std::optional<EvaluationContext> context;
++		float score;
++	};
++	Goals::TTaskVec buildPlanAndFilter(Goals::TGoalVec & tasks, int priorityTier, std::vector<TaskEvaluation> & evaluations) const;
+ 	bool executeTask(const Goals::TTask & task) const;
+ 	bool areAffectedObjectsPresent(const Goals::TTask & task) const;
+ 	HeroRole getTaskRole(const Goals::TTask & task) const;
+diff --git a/AI/Nullkiller2/Engine/Nullkiller.cpp b/AI/Nullkiller2/Engine/Nullkiller.cpp
+--- a/AI/Nullkiller2/Engine/Nullkiller.cpp
++++ b/AI/Nullkiller2/Engine/Nullkiller.cpp
+@@ -194,23 +194,28 @@
+ 	return taskptr(*bestTask);
+ }
+ 
+-Goals::TTaskVec Nullkiller::buildPlanAndFilter(TGoalVec & tasks, int priorityTier) const
++Goals::TTaskVec Nullkiller::buildPlanAndFilter(TGoalVec & tasks, int priorityTier, std::vector<TaskEvaluation> & evaluations) const
+ {
+ 	TaskPlan taskPlan;
+ 
+ 	experimentParallelFor(
+-		tbb::blocked_range<size_t>(0, tasks.size()),
+-		[this, &tasks, priorityTier](const tbb::blocked_range<size_t> & r)
++		tbb::blocked_range<size_t>(0, evaluations.size()),
++		[this, &evaluations, priorityTier](const tbb::blocked_range<size_t> & r)
+ 		{
+ 			const auto evaluator = this->priorityEvaluators->acquire();
+ 			for(size_t i = r.begin(); i != r.end(); i++)
+ 			{
+-				const auto & task = tasks[i];
+-				if(task->asTask()->priority <= 0 || priorityTier != PriorityEvaluator::PriorityTier::BUILDINGS)
+-					task->asTask()->priority = evaluator->evaluate(task, priorityTier);
++				auto & entry = evaluations[i];
++				if(!entry.context)
++					entry.context.emplace(evaluator->buildEvaluationContext(entry.task));
++				entry.score = evaluator->evaluate(entry.task, priorityTier, *entry.context);
+ 			}
+ 		}
+ 	);
++
++	// Workers write disjoint slots, even if two goals reference the same task.
++	for(const auto & entry : evaluations)
++		entry.task->asTask()->priority = entry.score;
+ 
+ 	boost::range::sort(
+ 		tasks,
+@@ -422,12 +427,19 @@
+ 		if(!isOpenMap())
+ 			decompose(tasks, sptr(ExplorationBehavior()), MAX_DEPTH);
+ 
++		// The tiers score the same state. Keep the contexts in decomposition order
++		// while sorting tasks as before, and never reuse them across planning passes.
++		std::vector<TaskEvaluation> evaluations;
++		evaluations.reserve(tasks.size());
++		for(const auto & task : tasks)
++			evaluations.push_back({task, std::nullopt, 0});
++
+ 		TTaskVec selectedTasks;
+ 		int prioOfTask = 0;
+ 		for(int prio = PriorityEvaluator::PriorityTier::INSTAKILL; prio <= PriorityEvaluator::PriorityTier::MAX_PRIORITY_TIER; ++prio)
+ 		{
+ 			prioOfTask = prio;
+-			selectedTasks = buildPlanAndFilter(tasks, prio);
++			selectedTasks = buildPlanAndFilter(tasks, prio, evaluations);
+ 			if (!selectedTasks.empty() || settings->isUseFuzzy())
+ 			{
+ 				// Activate for deep debugging, otherwise too noisy even for trace level 2
+diff --git a/AI/Nullkiller2/Engine/PriorityEvaluator.h b/AI/Nullkiller2/Engine/PriorityEvaluator.h
+--- a/AI/Nullkiller2/Engine/PriorityEvaluator.h
++++ b/AI/Nullkiller2/Engine/PriorityEvaluator.h
+@@ -107,7 +107,9 @@
+ 	~PriorityEvaluator();
+ 	void initVisitTile();
+ 
++	EvaluationContext buildEvaluationContext(const Goals::TSubgoal & goal) const;
+ 	float evaluate(Goals::TSubgoal task, int priorityTier = BUILDINGS);
++	float evaluate(const Goals::TSubgoal & task, int priorityTier, EvaluationContext & evaluationContext);
+ 
+ 	enum PriorityTier : int32_t
+ 	{
+@@ -144,7 +146,6 @@
+ 	fl::OutputVariable * value;
+ 	std::vector<std::shared_ptr<IEvaluationContextBuilder>> evaluationContextBuilders;
+ 
+-	EvaluationContext buildEvaluationContext(const Goals::TSubgoal & goal) const;
+ 	static float evaluateMovement(float score, float movementCost);
+ 	static float evaluateArmyLossRatio(float score, float armyLossRatio, HeroRole heroRole);
+ 	static float evaluateSkillReward(float score, float skillReward, float armyInvolvement, float armyLossRatio);
+diff --git a/AI/Nullkiller2/Engine/PriorityEvaluator.cpp b/AI/Nullkiller2/Engine/PriorityEvaluator.cpp
+--- a/AI/Nullkiller2/Engine/PriorityEvaluator.cpp
++++ b/AI/Nullkiller2/Engine/PriorityEvaluator.cpp
+@@ -1313,12 +1313,12 @@
+ 		parts.push_back(goal);
+ 	}
+ 
+-	for(auto subgoal : parts)
++	for(const auto & subgoal : parts)
+ 	{
+ 		context.goldCost += subgoal->goldCost;
+ 		context.buildingCost += subgoal->buildingCost;
+ 
+-		for(auto builder : evaluationContextBuilders)
++		for(const auto & builder : evaluationContextBuilders)
+ 		{
+ 			builder->buildEvaluationContext(context, subgoal);
+ 		}
+@@ -1370,7 +1370,11 @@
+ float PriorityEvaluator::evaluate(Goals::TSubgoal task, int priorityTier)
+ {
+ 	auto evaluationContext = buildEvaluationContext(task);
+-
++	return evaluate(task, priorityTier, evaluationContext);
++}
++
++float PriorityEvaluator::evaluate(const Goals::TSubgoal & task, int priorityTier, EvaluationContext & evaluationContext)
++{
+ 	int rewardType = (evaluationContext.goldReward > 0 ? 1 : 0)
+ 		+ (evaluationContext.armyReward > 0 ? 1 : 0)
+ 		+ (evaluationContext.skillReward > 0 ? 1 : 0)

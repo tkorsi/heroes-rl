@@ -1,0 +1,123 @@
+# Heroes RL on VCMI with the Horn of the Abyss port
+
+**Decision, 16 December 2026 at 15:23 Kyiv** — Use headless VCMI with the
+[community port](https://github.com/vcmi-mods/horn-of-the-abyss) as the
+research environment. The standalone C++ engine, the Wine controller and
+the earlier small-map 10× queue are parked. No screen capture, rendering or
+input emulation during research games. Keep compact records for a future
+viewer. A client for the original HotA remains a later transfer project.
+
+**Priority change, 16 December 2026 at 18:42 Kyiv** — Focus only on
+Nullkiller2 throughput and two-sided demonstrations. Measurements and
+optimization of the old SGa and SGb policies have stopped. Keep their
+partial records. Training is pending separate user authorization.
+
+**02:33 Kyiv checkpoint, Dec 17** — Serial AI yielded 31 and 31 games
+against 32 and 29 by default, below the 65-game adoption threshold.
+Strict AI-free replay passed for 115 of 123 recordings across 103 distinct
+maps. Full action coverage and the speed target remain open.
+
+**26 December 2026** — The user prioritized 100 completed games in a cold
+hour on the original template mix as a first step. The 1,000 goal remains
+longer term. The 0052 replay check passed ten repeats on five maps.
+Conservative adventure coverage was 366,730/375,115 on those maps and
+554,331/582,126 on five fresh maps. This is not training admission.
+
+## Targets on one Apple M4 Max
+
+| Run | Valid finished games in one hour | Average interval across all workers |
+| --- | ---: | ---: |
+| A · Active · Nullkiller2 vs Nullkiller2 at King | 1,000 | 3.60 s |
+| B · Deferred · Self-play by a policy trained on A demonstrations | 5,000 | 0.72 s |
+
+Measure A independently. Revisit B only after the new policy has been
+trained on the collected games. The interval between completions across
+workers can be much shorter than the duration of an individual game.
+
+## Research interface
+
+VCMI owns the complete state and applies the rules. Keep the following
+operations as an interface over the existing engine. Each neural policy
+receives only the facts its player may know. Record the teacher's choices
+with the corresponding player-visible state and mark any missing labels.
+
+| Operation | Contract |
+| --- | --- |
+| `reset(seed, config)` | Create independent state with identified rules, map and random streams. |
+| `observe(state, side)` | Return a structured player view with fog of war and remembered information. |
+| `legal_actions(state, side)` | Enumerate available choices without revealing hidden objects or opponents. |
+| `apply(state, action)` | Check the acting side and the action. Apply a valid action exactly once. Reject invalid actions without changing state or advancing the random stream. |
+| `result(state)` | Distinguish an ongoing match, a natural outcome, an administrative cutoff and a failure. |
+| `state_hash(state)` | Compare the same logical state across runs using a stable representation. Keep this check private to the simulator. |
+
+Use compact C-compatible structures and direct function calls. Keep encoding,
+file I/O and any future visualization outside individual decision calls where
+possible. Include the cost of writing required records in throughput.
+
+## Milestones
+
+| Step | Work | Evidence required to advance |
+| --- | --- | --- |
+| 1 | Load the port in VCMI | Pin engine, patches, dependencies and mod versions. Verify the enabled modules in each worker profile and identify port-specific content in the running engine. Record any differences from original HotA. |
+| 2 | Validate full L support | Confirm 108×108 on each level. Check distinct surface and underground tiles with the same x and y, transitions between levels, fog of war, water, spells, artifacts, factions and map options. Verify that early experiment restrictions are inactive. |
+| 3 | Complete A on a fresh map | Verify Nullkiller controls both colors at King (difficulty 4 in this checkout). Record effective difficulty, visibility, resource bonuses, tactical controller, map identity, days, battle count, outcome and elapsed time. |
+| 4 | Verify both sides' demonstrations | Save the initial state or reproducible configuration, seeds, versions, ordered actions, controller, outcome and hashes. Replay without either AI. Pair each decision with its player's view immediately before acting, recorded directly or reconstructed deterministically. Check fog and legal choices. Quantify usable and missing labels by side, with BattleAI and other delegated actions separate. |
+| 5 | Profile and optimize A | Separate generation, initialization, Nullkiller2 decisions, transitions, battles and recording. Compare performance on matched workloads while preserving AI strength and full game rules. |
+| 6 | Verify A | Repeat one-hour measurements on fresh maps with recording enabled. Verify results and report demonstration coverage separately. Report readiness to the user and wait for training authorization. |
+| 7 | Learn from the recorded games, deferred | Only after explicit authorization, train a new policy on validated decisions from both sides. Record the dataset, training run and checkpoint identity. Reserve unseen maps for evaluation. |
+| 8 | Measure B, deferred | Only after step 7, verify the new checkpoint controls both sides with real inference. Check visibility, legal actions, battle ownership and a full replay before repeated hour-long measurements. Report BattleAI and other delegated actions separately. |
+
+## Match conditions
+
+Target random maps, 1v1, L (108 by 108 on each of two levels),
+with underground, water, all factions available, artifacts, spells, full
+town and hero mechanics and battles. Record the template, map hash, seed
+when exposed, colors, factions, start bonuses and effective options. Distinguish
+fresh layouts of a known template from previously unseen templates. Check
+that the template supports the requested combination. Preserve native
+random faction selection and report its distribution by starting level.
+Check actual water tiles across both levels and report dry layouts
+separately. Include time spent on rejected layouts. Report conflicting
+settings explicitly, including tournament rules that change starting resources.
+
+The [VCMI FAQ](https://vcmi.eu/faq/) identifies Nullkiller as the adventure
+AI. Verify the loaded player modules at runtime. The original game's AI and
+the previous learner vs Pawn Nullkiller trials are outside both benchmarks.
+Keep the [port](https://vcmi.eu/Mod%20Repository/Expansion/Horn%20of%20the%20Abyss/)
+in isolated local runtime data. Preserve the user's original game and saves.
+
+## Measurement and review
+
+* Time each run from the start of map generation. Include startup, actions,
+  battles, retries and writing the result, plus inference in the future B run.
+  Count only unique games that start and reach a verified terminal outcome
+  within the window. Exclude carryover from warm-up. Report started,
+  finished, still running, failed, timed out and duplicate counts separately.
+* Report partial scenarios and provisional policies separately from either
+  target. Report usable two-sided demonstration records separately from finished games.
+  For B include network size, weights, decisions per game and inference times.
+  Label partial control and network fallbacks. Never infer playing strength
+  from throughput.
+* Keep raw data under the private Heroes artifacts directory. For each run
+  record Kyiv time, source and runtime identities, command, exact settings,
+  worker count, duration, validation results, bottleneck and next test.
+  Preserve failed attempts. A short run gives an estimate only.
+* For paired diagnostics verify identical terrain, objects and starting
+  state. Equal seeds can produce different maps. Save each replay check
+  separately so a later attempt cannot overwrite evidence of a divergence.
+
+Local offline profiling and benchmark runs for A are authorized. Training,
+paid compute and online play remain out of scope. Keep game files, saves,
+private traces and weights out of version control.
+
+## Optional mobile plan
+
+Patch 0057 enables a separate strategy for King Nullkiller2 with
+`HEROES_NK2_STRATEGY=mobile` in an experiment profile. Unset it for default
+planning. Check both `Experiment AI strategy` lines at runtime. The mobile
+plan aims to concentrate recruitment on two roaming heroes, favors exploring
+over repeated pickups and can pursue enemy towns beyond the current week.
+It searches three turns for main heroes and one for scouts, retaining the
+normal weekly opening search and the full fallback when local work runs out.
+The King economy, fog, battle controller and game rules are unchanged.
+Report this plan separately. Its strength relative to the default is unknown.

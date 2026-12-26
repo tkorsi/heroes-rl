@@ -1,0 +1,114 @@
+--- a/lib/pathfinder/CPathfinder.cpp
++++ b/lib/pathfinder/CPathfinder.cpp
+@@ -715,7 +715,8 @@
+ 	
+ 	bool isAirLayer = (hero->inBoat() && hero->getBoat()->layer == EPathfindingLayer::AIR) || ti->hasFlyingMovement();
+ 
+-	int movementCost = getTileMovementCost(*dt, *ct, ti);
++	const int tileCost = getTileMovementCost(*dt, *ct, ti);
++	int movementCost = tileCost;
+ 	if(isSailLayer)
+ 	{
+ 		if(ct->hasFavorableWinds())
+@@ -745,9 +746,7 @@
+ 	const int pointsLeft = remainingMovePoints - movementCost;
+ 	if(checkLast && pointsLeft > 0)
+ 	{
+-		int minimalNextMoveCost = getTileMovementCost(*dt, *ct, ti);
+-
+-		if (pointsLeft < minimalNextMoveCost)
++		if (pointsLeft < tileCost)
+ 			return remainingMovePoints;
+ 	}
+ 
+--- a/AI/Nullkiller2/Helpers/ExplorationHelper.h
++++ b/AI/Nullkiller2/Helpers/ExplorationHelper.h
+@@ -33,6 +33,10 @@
+ 	int3 ourPos;
+ 	bool allowDeadEndCancellation;
+ 	bool useCPathfinderAccessibility;
++	// Only a planning scan has a fixed hero, path graph and fog. The execution
++	// helper moves between calls and must always query its current paths.
++	int3 mapSize;
++	mutable std::vector<int8_t> reachableNeighbors;
+ 
+ public:
+ 	ExplorationHelper(const CGHeroInstance * hero, const Nullkiller * aiNk, bool useCPathfinderAccessibility = false);
+--- a/AI/Nullkiller2/Helpers/ExplorationHelper.cpp
++++ b/AI/Nullkiller2/Helpers/ExplorationHelper.cpp
+@@ -28,6 +28,7 @@
+ 	:aiNk(aiNk), cc(aiNk->cc.get()), hero(hero), useCPathfinderAccessibility(useCPathfinderAccessibility)
+ {
+ 	ts = cc->getPlayerTeam(aiNk->playerID);
++	mapSize = cc->getMapSize();
+ 	sightRadius = hero->getSightRadius();
+ 	bestGoal = sptr(Goals::Invalid());
+ 	bestValue = 0;
+@@ -65,7 +66,6 @@
+ 
+ bool ExplorationHelper::scanMap()
+ {
+-	int3 mapSize = cc->getMapSize();
+ 	int perimeter = 2 * sightRadius * (mapSize.x + mapSize.y);
+ 
+ 	std::vector<int3> edgeTiles;
+@@ -190,13 +190,15 @@
+ 
+ 	const auto & fow = ts->fogOfWarMap;
+ 
+-	for(npos.x = pos.x - sightRadius; npos.x <= pos.x + sightRadius; npos.x++)
+-	{
+-		for(npos.y = pos.y - sightRadius; npos.y <= pos.y + sightRadius; npos.y++)
+-		{
+-			if(cc->isInTheMap(npos)
+-				&& pos.dist2d(npos) - 0.5 < sightRadius
+-				&& !fow[npos])
++	// Squared distances are integers. d < r + 0.5 iff d*d <= r*r + r.
++	const int maxX = std::min<int>(mapSize.x - 1, pos.x + sightRadius);
++	const int maxY = std::min<int>(mapSize.y - 1, pos.y + sightRadius);
++	const auto radiusSquared = static_cast<ui32>(sightRadius * (sightRadius + 1));
++	for(npos.x = std::max(0, pos.x - sightRadius); npos.x <= maxX; ++npos.x)
++	{
++		for(npos.y = std::max(0, pos.y - sightRadius); npos.y <= maxY; ++npos.y)
++		{
++			if(!fow[npos] && pos.dist2dSQ(npos) <= radiusSquared)
+ 			{
+ 				if(allowDeadEndCancellation
+ 					&& !hasReachableNeighbor(npos))
+@@ -214,6 +216,16 @@
+ 
+ bool ExplorationHelper::hasReachableNeighbor(const int3 & pos) const
+ {
++	int8_t * cached = nullptr;
++	if(!useCPathfinderAccessibility)
++	{
++		if(reachableNeighbors.empty())
++			reachableNeighbors.assign(mapSize.x * mapSize.y * mapSize.z, -1);
++		cached = &reachableNeighbors[(pos.z * mapSize.x + pos.x) * mapSize.y + pos.y];
++		if(*cached >= 0)
++			return *cached != 0;
++	}
++
+ 	for(const int3 & dir : int3::getDirs())
+ 	{
+ 		int3 tile = pos + dir;
+@@ -224,10 +236,16 @@
+ 				: aiNk->pathfinder->isTileAccessible(HeroPtr(hero, aiNk->cc.get()), tile);
+ 
+ 			if(isAccessible)
++			{
++				if(cached)
++					*cached = 1;
+ 				return true;
+-		}
+-	}
+-
++			}
++		}
++	}
++
++	if(cached)
++		*cached = 0;
+ 	return false;
+ }
+ 
