@@ -9,17 +9,23 @@ client is reserved for a future transfer study. The research interface keeps
 player observations, actions and compact replay data independent of the UI.
 
 On 26 December 2026 one Apple M4 Max completed **180 games in a full
-hour**, exceeding the first target of 100. Of the 180 recordings, 178
-passed strict replay. This was one measured hour using the optional
-mobile plan. The active workload is eight independent King Nullkiller2
+hour**, exceeding the first target of 100. The initial replay check passed
+178 games. After two engine fixes, **180/180** original recordings passed
+strict replay offline. One legacy recording (14028) needs the original
+order of ten simultaneous obstacle removals in a separate file. The
+other 179 replay directly. The measured hour used the optional mobile
+plan. The active workload is eight independent King Nullkiller2
 players with BattleAI on fresh Ring layouts (108×108, surface only, water
 required). A game needs seven eliminations and one winner in any seat.
 Mobile changes AI decisions. Its strength relative to default planning is
 unknown. Keep this result separate from earlier two-player measurements.
-Record all eight players and identify the winner for a possible future
-imitation dataset. Winner identity is a selection label only. Reserve the
-standard Brave New World scenario for evaluation only. The longer-term
-target is 1,000 games per hour.
+Across all 180 winners, **1,876,765 of 2,043,543 adventure commands**
+(91.84%) passed the conservative candidate checks. These are command
+references. Training still needs complete observations for all owned
+heroes and a check of the legal choices available at each decision.
+Keep winner identity out of model inputs and reserve the standard
+Brave New World scenario for evaluation only. The longer-term target
+is 1,000 games per hour.
 
 Measurements and optimization of the old neural policies are paused.
 Training requires separate authorization. Only after a new policy has

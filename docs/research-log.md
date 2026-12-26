@@ -31955,3 +31955,117 @@ paired sequence, packet digest alone, chain alone, or order metadata
 a complete game. 77 tests passed in test_contract, test_guard,
 test_check_replay and test_experiment_reports, and the engine recipe
 matched. The label and final strict passes remain in progress.
+
+At 18:22 Kyiv, 937d3e40 on codex/hota-100 contains the two engine fixes
+and stricter reader. Additional control games on byte-identical copies
+of the original maps finished on day 273 (14028, Red, 175.086 s) and day
+444 (14032, Pink, 244.521 s) with 8/8 seats, the same mobile settings,
+and the fixed binaries in fresh.sha. New trajectories, outside the 180.
+All six plain replays (three per new recording, 18:19–18:21) passed with
+no order file and the same ordered eight outcomes as their respective
+recordings. A first accounting check mistook the eight seat counts for
+all inputs. Recounting the recorded senders found 1,371 and 643 extra
+battle commands of type 198 from player -1. Totals of 44,183 and 57,081
+match every full report, and all eight seat counts agree. Check this
+distinction across the archive as well. No evidence that the new games
+followed exactly the same battle paths as the two historical failures.
+
+Additional label repeatability check. On the final reader re-export both
+original affected games under native-commands-v1, using the legacy order
+only where required. Compare the entire labelled files byte for byte
+with the first successful exports. Also compare the original 14016 pilot
+with its full batch export. These three controls are not new samples.
+
+18:23 Kyiv. On all 180 recordings, matched the maps against the archived
+map SHA-256 values, verified eight player input counts per game, and
+recounted all 7,933,632 inputs. There were 7,761,747 attributed to the
+eight seats and 171,885 neutral battle inputs (-1, type 198), with
+46,431,856 outgoing packets recorded. Reconfirmed 18 isolated post-loss
+EndTurns by eliminated players. No winner sent an input after victory.
+Private evidence in seat-summary.json. Keep the existing 178-row index
+for the first replay sweep intact. Write the updated audit to replay-fix,
+with a separate private list of candidate sequence numbers for each game.
+Resolve all referenced paths relative to replay-fix. Validate the counts
+by seat, faction and command type, including the two recovered matches.
+
+18:30:46 Kyiv. Final strict release completed all 180 in about 1,005 s
+with five workers alongside the label pass. All 180 verified without a
+prefix or tolerance. 179 replayed directly. The only legacy order was
+the private entry for 14028, which still fails without it. Matched the
+archive's 7,933,632 inputs, 46,431,856 outgoing packets, 58,152 battle
+ends, 220,087 end turns, 1,260 game-end boundaries and 1,440 ordered seat
+outcomes, with exactly one victory in every game. This supersedes the
+earlier 178/180 replay result, without changing the one-hour measurement.
+It is a result on this sample. It does not establish deterministic replay
+for every possible game. With the final reader, both label repeats
+(18:22:24–18:29:59) matched the earlier exports byte for byte on all
+66,709 and 62,313 lines respectively. Both full reports also matched the
+strict inputs, packets, boundaries and terminals.
+
+18:37 Kyiv. In the first 86 completed winner audits, 43 winner commands
+were refused or blocked. The original archive audit flags 485 in total,
+399 of them in a single remaining game (14015). The raw trace confirms
+all 399 are type 200 adventure spell inputs by Pink with result false,
+including 379 immediately following another refused input by that player.
+When all exports finish, independently check the candidate lists against
+every failed winner input, identify the spell and compare the rejection
+counts with the archive. Do not infer that a successful replay implies
+every recorded command was accepted.
+
+18:51:02 Kyiv. The 15-worker label pass ended after about 2,648 s.
+179 direct exports and the separate verified legacy export for 14028
+matched the final replay reports. The failed direct export for 14028
+was retained and excluded. The 31,788 lines of the original 14016 pilot
+matched its batch export byte for byte. Re-linked the normal CMake
+vcmireplay target after all workers exited. It matches the final reader
+byte for byte (SHA-256 prefix 112b1998706d). The linker ignored a
+duplicate libvcmiservercommon.a. tools/prepare_vcmi.py --check verified
+the pinned dependency against the canonical sources and patches.
+
+All 180 winner audits passed, including the archive, ownership, terminal,
+sequence and pre-action view checks. Of 2,416,669 winner inputs, separate
+372,946 battle actions and 180 technical inputs. Of 2,043,543 adventure
+inputs, 1,983,034 (97.039%) mapped to exact interface commands under
+native-commands-v1 with adventure-capabilities-v1. This includes 18,713
+steps that could only be matched to route prefixes. Excluding those
+leaves 1,964,321. After server acceptance and visibility checks 1,964,309
+remain. No additional visibility or ownership flags at that step.
+The largest non-exact groups were different transit (27,736), no known
+route (17,800) and different target (7,471). Two DismissHero requests
+(type 181, seeds 14081 and 14127) had no label check and are excluded.
+
+The narrower index has 1,876,765 candidates (91.8388%). Disjoint
+exclusions from the adventure denominator were 475 rejected inputs,
+60,046 other non-exact inputs, 33,070 continuations, 20,169 teleport
+replies, 19,173 window closures, 17,380 paired teleport visits, 8,318
+multi-step starts and 8,147 incomplete starts. A second raw-input scan
+checked every candidate against its player, payload type, sequence,
+label, visibility, acceptance and route flags. Zero overlap with the
+485 rejected or blocked winner inputs (428 spells, 35 moves without
+movement points, 12 other moves judged exact, 10 battle actions). All
+399 failures in 14015 were Summon Boat (ID 0, cannot_cast_now) on 11
+days from day 252 to day 324. No change to teacher behavior for this.
+
+All winners contributed at least 4,123 candidates. The original 14028
+and 14032 contributed 18,448 and 20,492. Per-game coverage ranged from
+75.94% to 97.40%, by winning seat from 89.73% to 92.96% and by winning
+faction from 88.32% (Tower) to 93.43% (Cove). These are pooled coverage
+rates, not win rates. Of 19 command kinds, moves account for 1,400,722
+and recruitment in town for 181,325. 92,861 candidates explicitly
+assume the expanded profile. The 9,050 level-up answers passed the
+offered-answer check but the export omits the number of choices.
+
+Private evidence in replay-fix relative to codex-100-20261226. Read back
+180 rows in winner-validation.csv (SHA-256 prefix cf0d532f8b1201) and
+winner-index.jsonl (b31beba5a4f3fc). See summary.json (52df38989a0136)
+for counts and the winner-decisions directory for zero-based sequence
+lists. The gate checked the compressed hashes, corresponding unpacked
+bytes, map hashes, ordered terminal events, last digest, original
+counts, and sorted unique references. All training_admitted flags
+are false. The export includes a reconstructed view digest rather than
+the full policy observation. VisibleWorld captures detailed army and
+movement for the first owned hero only. Before using the commands,
+support all owned heroes and verify complete legal action masks,
+including forced replies. Individual accepted commands do not establish
+strategic quality or the number of independent planning decisions.
+No training, model updates or games on the evaluation holdout.

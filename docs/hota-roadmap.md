@@ -73,10 +73,25 @@ possible. Include the cost of writing required records in throughput.
 plan and 16 workers produced 180 natural finishes on 180 fresh layouts.
 Of 201 starts, five reached the individual 20-minute limit and 16 were
 still running at the cutoff. Time includes generation and recording.
-The hundredth game finished in 30 min 35 s. Strict AI-free replay passed
-for 178 of the 180, including 175 verified before the hour ended.
-Both replay failures remain excluded from demonstration candidates.
-This measures throughput only. The 1,000-game target remains open.
+The hundredth game finished in 30 min 35 s. The first strict AI-free
+replay sweep passed 178 of the 180, including 175 verified before the
+hour ended. The 1,000-game target remains open.
+
+The subsequent offline sweep passed **180/180** unchanged recordings.
+Patch 0061 invalidates cached speeds when a battle-wide bonus disappears.
+Patch 0062 makes simultaneous obstacle removals follow ID order. The
+reader checks each packet, rolling chain, state boundary, command sender,
+request and paired sequence. It reproduced all 1,440 player results.
+
+179 recordings replay directly. For 14028 only, add
+`--legacy-removals legacy-14028.jsonl` to the replay command. Its
+pre-fix Dispel followed allocation order. The private file contains
+one JSON line with the starting digest (`start`), outgoing packet count
+before the removal (`out`) and the original ordered obstacle IDs (`ids`).
+Only a permutation of those same removals is accepted. All comparisons
+remain active. Without the file this recording still diverges. Two new
+recordings on the affected maps each passed three plain replays without
+the file. They are outside the original 180.
 
 The user selected eight independent players on Ring only. Each match
 starts with a fresh 108×108 surface layout, normal water checked on the
@@ -102,6 +117,32 @@ decisions by player ID only after replaying the complete match. Separate
 combat, automatic responses and unsupported commands. Never give the
 policy the result or hidden information. Track coverage by seat and
 faction because a favorable start can influence which player wins.
+
+**Winner commands on the 180 completed Ring games**
+
+Of 2,416,669 inputs from winners, 372,946 were battle commands and 180
+were technical. The remaining 2,043,543 adventure commands are the
+denominator throughout this table. Each row narrows the previous one.
+
+| Check | Commands | Share |
+| --- | ---: | ---: |
+| The player's interface offered the recorded command and arguments | 1,983,034 | 97.04% |
+| Exclude incomplete route prefixes | 1,964,321 | 96.12% |
+| Require server acceptance, visibility and ownership | 1,964,309 | 96.12% |
+| Exclude all segmented moves, paired teleport inputs and window closures | 1,876,765 | 91.84% |
+
+All 180 winners contribute candidates. The index refers to original
+input numbers and uses the player's view before each action. It excludes
+all 485 rejected or blocked winner inputs, including 12 moves the
+interface offered. The largest coverage gaps are transit flags that
+differ from the planner and destinations with no route known to it.
+
+This validates individual commands for further preparation. It does
+not measure decision quality. A movement step can belong to a longer
+plan. The export records a view digest. Before training, reconstruct
+the complete visible state for every owned hero and the legal action
+mask, including how many choices each prompt offered. Keep outcomes,
+later route information and diagnostic fields out of the model inputs.
 
 **Permanent evaluation holdout.** Keep `Brave New World.h3m` (standard
 scenario, excluding Allies) only in private storage under
