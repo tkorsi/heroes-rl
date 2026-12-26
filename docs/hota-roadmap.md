@@ -69,6 +69,15 @@ possible. Include the cost of writing required records in throughput.
 
 ## Active workload and evaluation split (26 December 2026)
 
+**First milestone reached.** One cold hour on the M4 Max with the mobile
+plan and 16 workers produced 180 natural finishes on 180 fresh layouts.
+Of 201 starts, five reached the individual 20-minute limit and 16 were
+still running at the cutoff. Time includes generation and recording.
+The hundredth game finished in 30 min 35 s. Strict AI-free replay passed
+for 178 of the 180, including 175 verified before the hour ended.
+Both replay failures remain excluded from demonstration candidates.
+This measures throughput only. The 1,000-game target remains open.
+
 The user selected eight independent players on Ring only. Each match
 starts with a fresh 108×108 surface layout, normal water checked on the
 terrain, random factions and monsters. Use the explicit template
@@ -83,6 +92,10 @@ fog, the active port, distinct layouts, eight input streams and a natural
 result for every seat. Match the winner in the client log to the sole
 victory across **all** terminal events in the recording. An elimination
 can also produce a game-end boundary during play.
+
+The surface generator selected nine of the twelve loaded factions across
+1,440 starting seats. Dungeon, Inferno and Necropolis prefer underground
+placement and had no starts under these settings.
 
 Retain all commands for replay. Select the winner's validated adventure
 decisions by player ID only after replaying the complete match. Separate

@@ -31742,3 +31742,103 @@ matched byte for byte. Orange remained active past day 146 this time.
 FFA2 started at 16:53:30 Kyiv with no map carried over. In the first
 122 seconds 43 of 81 losses were logged between the player's end-turn
 call and its return. No rejected EndTurn messages observed in that sample.
+
+13010 finished on day 426 with Red winning, 201.711 s play, no rejected
+EndTurn or post-elimination EndTurn. This saved-map run is separate.
+First three ffa2 completions 14016, 14012, 14005 each passed strict
+replay (31,788 + 35,423 + 31,494 inputs). Expand verification to the
+first 100 completions in finish order. Run vcmireplay without prefix or
+tolerance, storing each report separately in ffa2/check-SEED/. Use
+low-priority replay jobs concurrently with the measurement, which can
+reduce measured throughput. Separately report games finished, structured
+recording checks, strict replay results and demonstration readiness.
+
+At 17:14:39 Kyiv ffa2 had 73 completed games and the first 51 had
+49 strict replay successes. The first mismatches were 14032 on applied
+input 45305 (outgoing type 134) and 14028 on input 61238 (type 151).
+Preserve failures and exclude them from possible demonstrations. Extend
+the series beyond the first hundred if needed, in the same finish order,
+so we also measure whether at least 100 distinct within-hour recordings
+pass strict replay. No relaxed comparison and no retries to replace
+failures. Record the denominators for both tests.
+
+The 100th ffa2 completion was 14108 at 17:24:06.15 Kyiv, ~1,835 s
+from start, including map generation, simulation and compression. All
+first 100 maps had different content hashes, surface hashes and start
+digests. Input/result pairing, map identity, setup and eight terminal
+results passed on all 100. The same 100 games contained 4,320,300 inputs
+and 31,809 battle-end boundaries. Of 1,309,169 raw winner commands, 460
+were blocked or rejected. Six EndTurn inputs occurred after a terminal
+event for the same player. The 0060 fix can still leave an isolated
+in-flight request. Check for repeated rejections at the end. First 100
+strict replays passed 98/100. Both failures are retained. The first
+outgoing differences were BattleSetActiveStack after WAIT (14032) and
+BattleObstaclesChanged after Dispel (14028). The cause of neither is
+established. RemoveObstacle uses a pointer-ordered set, a possible source
+of unstable ordering for the second. No replay checks were disabled.
+
+Extend strict replay checking to every finish of this one hour to give
+an exact denominator for candidate recordings. Do not use failed replays
+in a future learning set. Report validation after the hour separately
+from generation time. No demonstrations or training requested here.
+
+The hundredth passing replay report appeared at 17:28:20.94 Kyiv
+(~2,090 s after start, file modification time). In finish order, the
+hundredth passing game had completed in ~1,919 s. Selection is still by
+finish order, with replay coverage reported separately from command
+quality. No model inferred or updated. These overlapping checks cost CPU.
+
+Five wall-limit cases through 17:42. Seeds 14036, 14083, 14091 and 14103
+reached days 1436, 2766, 3928 and 3189 with two players still competing.
+Each had repeated hero exchange attempts and chain failures in the last
+500 kB of its client log. This is a lead for further investigation. On
+14110 the server ledger includes all eight results but the client log
+stops after opening BattleAI on day 257 with only six losses delivered.
+No clean exit or winner acknowledgment. Exclude all five. Keep the
+1,200 s charged to each worker. The observed missing starts for Dungeon,
+Inferno and Necropolis are consistent with the preferUndergroundPlacement
+filter in TownPlacer::getRandomTownType(true) on a surface-only layout.
+
+## 2026-12-26 — First full eight-player Ring hour (17:55 Kyiv)
+
+Source c1f49d41, private run codex-100-20261226/ffa2, summary-1798296811.json.
+The measured interval was 16:53:31 to 17:53:31 Kyiv (3,600 s). The times
+quoted at launch above refer to the shell start. All ffa2.sha identities
+still matched at completion. Release client, mobile King Nullkiller2, no
+cheats, fog, BattleAI, normal water, random factions and monsters, one
+M4 Max. Replay checks ran alongside games at low priority in batches
+of up to three. The 13010 saved-map regression also overlapped the start.
+
+* 201 new games (14001–14201), 180 verified finishes, five per-game
+  timeouts and 16 stopped at the window boundary. No crashes, dry maps,
+  carryover, other failures or missing workers. Generation averaged
+  2.23 s. The median completed game took 235.34 s. The mean was 264.4 s
+  wall and 185.6 s client CPU. Median 300.5 days, mean 336.5.
+* All 180 have distinct map content, surface and initial state digests.
+  Every one has eight independent teams, eight input streams, water and
+  one winner confirmed by both the client and the recorded server events.
+  Wins by seat 0–7 were 21, 25, 14, 33, 14, 22, 21, 30. The recordings
+  have 7,933,632 inputs, 58,152 battle-end boundaries and 645,647,747
+  compressed bytes. Eighteen EndTurn requests followed a player's own
+  terminal, at most one per affected player per game. No repeat loop.
+* Strict replay passed 178/180 (98.89%). Of these, 175 reports finished
+  within the hour, three after it. No additional mismatches beyond the
+  two recorded above. All 180 were checked once. The first private index
+  attempt mishandled a per-player counter on the 18 affected records.
+  Preserved those incomplete outputs, fixed the counter and repeated the
+  offline archive audit for all 180. This did not rerun any replay.
+* Private recording-audit.jsonl has 180 rows. Winner-index file
+  winner-index.jsonl (SHA-256 prefix c3297bf02ca1) retains the 178
+  strict passes. Rechecked every winner ID, attributed command count,
+  file path and recording hash. The passing recordings have 7,804,610
+  inputs, 2,367,546 from winners including 482 refused or blocked.
+  These include battle and automatic commands. No training admission.
+  Bulwark won 40/166 starts and Factory 6/169 across all completions.
+  Winner-only sampling changes the faction distribution. Before learning,
+  reconstruct each actor's visible context and validate legal action
+  coverage, separating battle decisions from adventure decisions.
+
+This meets the 100-game milestone for mobile on Ring in one observed
+hour. Strength vs default and repeatability remain unmeasured. The
+mixed-template 1v1 run is a different workload. No training, external
+compute or evaluation on the private holdout.

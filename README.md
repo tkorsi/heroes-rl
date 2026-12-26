@@ -8,12 +8,14 @@ Development of a standalone simulation engine has stopped. The original HotA
 client is reserved for a future transfer study. The research interface keeps
 player observations, actions and compact replay data independent of the UI.
 
-The first milestone is 100 verified natural completions in one hour on one
-Apple M4 Max. The active workload is eight independent King Nullkiller2
+On 26 December 2026 one Apple M4 Max completed **180 games in a full
+hour**, exceeding the first target of 100. Of the 180 recordings, 178
+passed strict replay. This was one measured hour using the optional
+mobile plan. The active workload is eight independent King Nullkiller2
 players with BattleAI on fresh Ring layouts (108×108, surface only, water
 required). A game needs seven eliminations and one winner in any seat.
-The optional mobile plan changes AI decisions. Report its results separately
-from default planning and from the earlier two-level mixed-template runs.
+Mobile changes AI decisions. Its strength relative to default planning is
+unknown. Keep this result separate from earlier two-player measurements.
 Record all eight players and identify the winner for a possible future
 imitation dataset. Winner identity is a selection label only. Reserve the
 standard Brave New World scenario for evaluation only. The longer-term
