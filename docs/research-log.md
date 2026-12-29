@@ -31530,3 +31530,4 @@ the user's decision.
 *Precision (23:50).* HeroMovementController::onMoveHeroApplied: any input during movement sets stoppingMovement,
 and the walk ends after a step only where canHeroStopAtNode allows it (so not in the air over a blocked tile); a
 dialog also aborts it (CPlayerInterface requestMovementAbort). A stop decision would have to respect that rule.
+- We are testing a branch push from Codex Cloud and a draft PR without running any games or training.
