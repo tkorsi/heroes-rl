@@ -8,6 +8,21 @@ Development of a standalone simulation engine has stopped. The original HotA
 client is reserved for a future transfer study. The research interface keeps
 player observations, actions and compact replay data independent of the UI.
 
+### Player-visible strategic inputs
+
+[The Ring encoder](heroes/model/strategic.py) turns a pre-choice player
+view, public town listings and a matching rules catalog into integer
+features and a menu of construction and recruitment commands. Legal
+options stay available even when the stock planner skips them. A
+purchase command alone cannot identify the strategic plan behind it.
+
+[The town adapter](heroes/model/town_source.py) checks a native
+inspection against an independent witness before returning those
+inputs. Missing evidence or an unsupported state must leave control
+with the stock AI. Callers must establish the witness independently.
+Matching snapshots alone cannot prove continuous observation or
+recorder neutrality. Neither module admits examples or trains a model.
+
 On 26 December 2026 one Apple M4 Max completed **180 games in a full
 hour**, exceeding the first target of 100. The initial replay check passed
 178 games. After two engine fixes, **180/180** original recordings passed
