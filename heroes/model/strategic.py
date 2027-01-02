@@ -14,6 +14,7 @@ from heroes.game import contract as game
 SIDE = 108
 BUILD, RECRUIT = 0, 1
 TOWN, GARRISON = 0, 1
+TAVERN, SHIPYARD, CAPITOL = 5, 6, 13  # BuildingID
 MAX_INT = 2**31 - 1
 
 
@@ -282,7 +283,23 @@ def _displayed(town_type, built, catalog):
     return tuple(result)
 
 
-def _hall(listing, town, catalog, resources, buildings, actions):
+def _satisfied(requirement, local_ids, built):
+    """Evaluate all displayed branches, including those after a decisive child."""
+    if requirement.op == "building":
+        if requirement.name_text_id not in local_ids:
+            raise Unsupported("Unresolved prerequisite for this town type")
+        return local_ids[requirement.name_text_id] in built
+    values = [_satisfied(child, local_ids, built) for child in requirement.children]
+    if requirement.op == "all":
+        return all(values)
+    if requirement.op == "any":
+        return any(values)
+    if requirement.op == "none":
+        return not any(values)
+    raise Unsupported("Unknown prerequisite expression")
+
+
+def _hall(listing, town, catalog, resources, owns_capitol, buildings, actions):
     pos, today, built = town[:3]
     at_limit = today >= _int(catalog.daily_build_limit)
     if type(listing.hall) is not tuple or type(listing.details) is not tuple:
@@ -294,6 +311,9 @@ def _hall(listing, town, catalog, resources, buildings, actions):
         hall[card.ref] = card
     if {card.name_text_id for card in hall.values()} != set(_displayed(listing.town_type, built, catalog)):
         raise Unsupported("Hall census differs from public town definition")
+    local_ids = {name: _int(catalog.buildings[name][0])
+                 for slot in catalog.hall_slots[listing.town_type] for name, _ in slot
+                 if name in catalog.buildings}
     seen = set()
     for detail in listing.details:
         if type(detail) is not game.BuildingDetails:
@@ -309,6 +329,17 @@ def _hall(listing, town, catalog, resources, buildings, actions):
         seen.add(bid)
         if (bid in built) != (card.status == "already_present"):
             raise ValueError("Inconsistent built structure")
+        # The pinned canBuildStructure checks map prohibitions before the
+        # kingdom-wide Capitol limit, then shipyard water and prerequisites.
+        if card.status not in ("already_present", "forbidden"):
+            if (card.status == "have_capital") != (bid == CAPITOL and owns_capitol):
+                raise ValueError("Inconsistent Capitol availability")
+            if card.status == "no_water" and bid != SHIPYARD:
+                raise ValueError("Water restriction on a non-shipyard")
+            if card.status in ("missing_base", "add_mages_guild"):
+                raise Unsupported("Status unavailable from the pinned town callback")
+            if card.status == "prerequires" and _satisfied(detail.requirements, local_ids, built):
+                raise ValueError("Displayed prerequisites already met")
         # canBuildStructure checks prerequisites before the daily cap, then resources.
         if card.status in ("allowed", "cant_build_today", "no_resources"):
             affordable = all(cost <= have for cost, have in zip(detail.cost, resources))
@@ -414,7 +445,7 @@ def encode(snapshot: Snapshot, economy: Economy, catalog: Catalog) -> Inputs:
     for town in towns:
         if any(i != -1 and heroes[i][0] != town[0] for i in town[3:5]):
             raise Unsupported("Cannot bind a resident to this town position")
-    if any(5 in town[2] for town in towns) != ("offer_portraits" in obs):  # BuildingID::TAVERN
+    if any(TAVERN in town[2] for town in towns) != ("offer_portraits" in obs):
         raise ValueError("Inconsistent public tavern pool")
     portraits = None
     if "offer_portraits" in obs:
@@ -432,9 +463,10 @@ def encode(snapshot: Snapshot, economy: Economy, catalog: Catalog) -> Inputs:
     if set(listings) != {town[0] for town in towns}:
         raise Unsupported("Economic census differs from own towns")
     buildings, creatures, actions = [], [], []
+    owns_capitol = any(CAPITOL in town[2] for town in towns)
     for town in towns:
         listing = listings[town[0]]
-        _hall(listing, town, catalog, resources, buildings, actions)
+        _hall(listing, town, catalog, resources, owns_capitol, buildings, actions)
         _recruits(listing, town, heroes, catalog, resources, creatures, actions)
     if not actions:
         raise Unsupported("No supported public economic action")
